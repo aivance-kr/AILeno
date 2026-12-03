@@ -9,6 +9,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "base64",
  "chrono",
  "clap",
  "cron",
@@ -25,6 +26,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-stream",
+ "tower",
  "tower-sessions",
  "uuid",
 ]

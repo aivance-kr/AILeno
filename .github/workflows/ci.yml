@@ -95,6 +95,7 @@ jobs:
             HOSTPORT="127.0.0.1:$(docker port "$DB" 3306/tcp | head -n1 | sed 's/.*://')"
           fi
           echo "DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
+          echo "TEST_DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
 
       - name: cargo test
         run: cargo test --all-targets
