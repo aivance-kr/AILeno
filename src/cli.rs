@@ -1,0 +1,465 @@
+//! `cargo spark ...` CLI — 코드 생성기, 마이그레이션, 시더, 개발 서버.
+//! 생성 템플릿은 `stubs/` 폴더에 있으며 컴파일 시 바이너리에 포함된다.
+
+use crate::framework::{config::AppConfig, db::MIGRATOR};
+use chrono::Local;
+use clap::{Parser, Subcommand};
+use sqlx::MySqlPool;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+const STUB_CONTROLLER: &str = include_str!("../stubs/controller.rs.stub");
+const STUB_VIEW_INDEX: &str = include_str!("../stubs/view_index.html.stub");
+const STUB_MODEL: &str = include_str!("../stubs/model.rs.stub");
+const STUB_FILTER: &str = include_str!("../stubs/filter.rs.stub");
+const STUB_JOB: &str = include_str!("../stubs/job.rs.stub");
+const STUB_SEEDER: &str = include_str!("../stubs/seeder.rs.stub");
+const STUB_MIGRATION_UP: &str = include_str!("../stubs/migration.up.sql.stub");
+const STUB_MIGRATION_DOWN: &str = include_str!("../stubs/migration.down.sql.stub");
+const STUB_USERS_UP: &str = include_str!("../stubs/auth/users.up.sql.stub");
+const STUB_USERS_DOWN: &str = include_str!("../stubs/auth/users.down.sql.stub");
+const STUB_USER_MODEL: &str = include_str!("../stubs/auth/user_model.rs.stub");
+const STUB_AUTH_FILTER: &str = include_str!("../stubs/auth/auth_filter.rs.stub");
+const STUB_AUTH_CONTROLLER: &str = include_str!("../stubs/auth/auth_controller.rs.stub");
+const STUB_LOGIN_VIEW: &str = include_str!("../stubs/auth/login.html.stub");
+const STUB_REGISTER_VIEW: &str = include_str!("../stubs/auth/register.html.stub");
+
+#[derive(Parser)]
+#[command(name = "spark", about = "AILeno — CI4 감성의 Rust 경량 웹 프레임워크 CLI")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+pub enum Commands {
+    /// 웹 서버 실행 (기본값)
+    Serve {
+        /// .rs 변경 시 자동 재시작 (cargo-watch 필요)
+        #[arg(long, default_value_t = false)]
+        watch: bool,
+    },
+    /// 새 컨트롤러 생성 (예: make:controller Post)
+    #[command(name = "make:controller")]
+    MakeController { name: String },
+    /// 새 모델 생성 (예: make:model Post --table posts)
+    #[command(name = "make:model")]
+    MakeModel {
+        name: String,
+        #[arg(long)]
+        table: Option<String>,
+    },
+    /// 새 필터(미들웨어) 생성 (예: make:filter AdminAuth)
+    #[command(name = "make:filter")]
+    MakeFilter { name: String },
+    /// 새 백그라운드 작업(Job) 생성 (예: make:job SendEmail)
+    #[command(name = "make:job")]
+    MakeJob { name: String },
+    /// 새 마이그레이션 SQL 쌍(.up.sql/.down.sql) 생성
+    #[command(name = "make:migration")]
+    MakeMigration { name: String },
+    /// 새 시더 생성 (예: make:seeder PostSeeder)
+    #[command(name = "make:seeder")]
+    MakeSeeder { name: String },
+    /// 로그인/회원가입/인증필터/뷰/마이그레이션 일괄 스캐폴딩
+    #[command(name = "make:auth")]
+    MakeAuth,
+    /// 대기 중인 모든 마이그레이션 실행
+    Migrate,
+    /// 가장 최근 마이그레이션 1단계 롤백
+    #[command(name = "migrate:rollback")]
+    MigrateRollback,
+    /// 시더 실행 (예: db:seed PostSeeder)
+    #[command(name = "db:seed")]
+    DbSeed { name: String },
+}
+
+pub async fn handle_cli<F, Fut>(start_server: F)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    match Cli::parse().command {
+        None | Some(Commands::Serve { watch: false }) => start_server().await,
+        Some(Commands::Serve { watch: true }) => serve_watch(),
+        Some(Commands::MakeController { name }) => generate_controller(&name),
+        Some(Commands::MakeModel { name, table }) => generate_model(&name, table),
+        Some(Commands::MakeFilter { name }) => generate_filter(&name),
+        Some(Commands::MakeJob { name }) => generate_job(&name),
+        Some(Commands::MakeMigration { name }) => {
+            generate_migration(&name);
+        }
+        Some(Commands::MakeSeeder { name }) => generate_seeder(&name),
+        Some(Commands::MakeAuth) => generate_auth_scaffold(),
+        Some(Commands::Migrate) => run_migrate().await,
+        Some(Commands::MigrateRollback) => run_migrate_rollback().await,
+        Some(Commands::DbSeed { name }) => run_db_seed(&name).await,
+    }
+}
+
+// ───────────────────────────── 유틸 ─────────────────────────────
+
+/// "UserProfile" → "user_profile"
+fn to_snake_case(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_uppercase() {
+            if i > 0 && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.extend(ch.to_lowercase());
+        } else if ch == '-' || ch == ' ' {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// "user_profile" → "UserProfile"
+fn to_pascal_case(s: &str) -> String {
+    to_snake_case(s)
+        .split('_')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect()
+}
+
+/// Rust 식별자/파일명으로 안전한 이름인지 검사
+fn validate_name(name: &str) -> bool {
+    let ok = !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.starts_with(|c: char| c.is_ascii_digit());
+    if !ok {
+        eprintln!("❌ 이름은 영문/숫자/밑줄만 사용할 수 있고 숫자로 시작할 수 없습니다: {name}");
+    }
+    ok
+}
+
+/// 프로젝트 루트에서 실행했는지 확인
+fn ensure_project_root() -> bool {
+    let ok = Path::new("src/app").is_dir() && Path::new("Cargo.toml").is_file();
+    if !ok {
+        eprintln!("❌ 프로젝트 루트(Cargo.toml, src/app 존재)에서 실행해주세요.");
+    }
+    ok
+}
+
+fn render(stub: &str, name: &str, snake: &str, table: &str) -> String {
+    stub.replace("__NAME__", name)
+        .replace("__SNAKE__", snake)
+        .replace("__TABLE__", table)
+}
+
+/// 새 파일 작성(이미 있으면 거절). 성공 시 true.
+fn write_new(path: &str, content: &str) -> bool {
+    if Path::new(path).exists() {
+        eprintln!("❌ 이미 존재합니다: {path}");
+        return false;
+    }
+    if let Some(parent) = Path::new(path).parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            eprintln!("❌ 폴더 생성 실패 ({}): {e}", parent.display());
+            return false;
+        }
+    }
+    match fs::write(path, content) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("❌ 파일 쓰기 실패 ({path}): {e}");
+            false
+        }
+    }
+}
+
+/// `mod.rs`에 `pub mod xxx;` 자동 등록
+fn register_mod(dir: &str, mod_name: &str) {
+    let mod_file = format!("{dir}/mod.rs");
+    let decl = format!("pub mod {mod_name};\n");
+    let existing = fs::read_to_string(&mod_file).unwrap_or_default();
+    if existing.lines().any(|l| l.trim() == decl.trim()) {
+        return;
+    }
+    match OpenOptions::new().create(true).append(true).open(&mod_file) {
+        Ok(mut f) => {
+            if !existing.is_empty() && !existing.ends_with('\n') {
+                let _ = f.write_all(b"\n");
+            }
+            if let Err(e) = f.write_all(decl.as_bytes()) {
+                eprintln!("❌ {mod_file} 쓰기 실패: {e}");
+            }
+        }
+        Err(e) => eprintln!("❌ {mod_file} 열기 실패: {e}"),
+    }
+}
+
+// ───────────────────────────── 서버 ─────────────────────────────
+
+fn serve_watch() {
+    println!("👀 핫 리로드 개발 서버 시작 (src/, Cargo.toml 감시)...");
+    let status = Command::new("cargo")
+        .args(["watch", "-w", "src", "-w", "Cargo.toml", "-x", "run -- serve"])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status();
+    if status.is_err() {
+        eprintln!("⚠️ 'cargo-watch'가 설치되어 있지 않습니다. 먼저 설치하세요:");
+        eprintln!("   cargo install cargo-watch");
+    }
+}
+
+// ───────────────────────────── 생성기 ─────────────────────────────
+
+fn generate_controller(name: &str) {
+    if !validate_name(name) || !ensure_project_root() {
+        return;
+    }
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    let path = format!("src/app/controllers/{snake}.rs");
+    if !write_new(&path, &render(STUB_CONTROLLER, &pascal, &snake, &snake)) {
+        return;
+    }
+    register_mod("src/app/controllers", &snake);
+    println!("✅ 컨트롤러 생성: {path}");
+
+    let view = format!("views/{snake}/index.html");
+    if !Path::new(&view).exists() && write_new(&view, STUB_VIEW_INDEX) {
+        println!("✅ 뷰 생성: {view}");
+    }
+    println!("👉 src/main.rs 에 라우트를 등록하세요: .get(\"/{snake}\", app::controllers::{snake}::index)");
+}
+
+fn generate_model(name: &str, table: Option<String>) {
+    if !validate_name(name) || !ensure_project_root() {
+        return;
+    }
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    let table = table.unwrap_or_else(|| format!("{snake}s"));
+    if !validate_name(&table) {
+        return;
+    }
+    let path = format!("src/app/models/{snake}.rs");
+    if !write_new(&path, &render(STUB_MODEL, &pascal, &snake, &table)) {
+        return;
+    }
+    register_mod("src/app/models", &snake);
+    println!("✅ 모델 생성: {path} (테이블: {table})");
+}
+
+fn generate_filter(name: &str) {
+    if !validate_name(name) || !ensure_project_root() {
+        return;
+    }
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    let path = format!("src/app/filters/{snake}.rs");
+    if !write_new(&path, &render(STUB_FILTER, &pascal, &snake, &snake)) {
+        return;
+    }
+    register_mod("src/app/filters", &snake);
+    println!("✅ 필터 생성: {path}  (바인딩: {pascal}Filter::boxed())");
+}
+
+fn generate_job(name: &str) {
+    if !validate_name(name) || !ensure_project_root() {
+        return;
+    }
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    let path = format!("src/app/jobs/{snake}.rs");
+    if !write_new(&path, &render(STUB_JOB, &pascal, &snake, &snake)) {
+        return;
+    }
+    register_mod("src/app/jobs", &snake);
+    println!("✅ 작업 생성: {path}  (사용: ctx.dispatch({pascal}Job {{ .. }}).await)");
+}
+
+/// 마이그레이션 쌍 생성. 성공 시 (up, down) 경로 반환.
+fn generate_migration(name: &str) -> Option<(String, String)> {
+    if !validate_name(name) || !ensure_project_root() {
+        return None;
+    }
+    let snake = to_snake_case(name);
+    let ts = Local::now().format("%Y%m%d%H%M%S");
+    let up = format!("migrations/{ts}_{snake}.up.sql");
+    let down = format!("migrations/{ts}_{snake}.down.sql");
+    // `create_posts` → 테이블 `posts` 생성 스텁, 그 외 이름은 빈 SQL 파일(직접 작성)
+    let (up_sql, down_sql) = match snake.strip_prefix("create_") {
+        Some(table) if !table.is_empty() => (
+            render(STUB_MIGRATION_UP, &snake, table, table),
+            render(STUB_MIGRATION_DOWN, &snake, table, table),
+        ),
+        _ => (
+            format!("-- Migration UP: {snake}\n"),
+            format!("-- Migration DOWN: {snake}\n"),
+        ),
+    };
+    if !write_new(&up, &up_sql) || !write_new(&down, &down_sql) {
+        return None;
+    }
+    println!("✅ 마이그레이션 생성:\n   📄 {up}\n   📄 {down}");
+    Some((up, down))
+}
+
+fn generate_seeder(name: &str) {
+    if !validate_name(name) || !ensure_project_root() {
+        return;
+    }
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    let dir = "src/app/database/seeds";
+    let path = format!("{dir}/{snake}.rs");
+    if !write_new(&path, &render(STUB_SEEDER, &pascal, &snake, &snake)) {
+        return;
+    }
+    // seeds/mod.rs 의 마커에 모듈 선언과 이름 매칭을 자동 삽입 (Pascal/snake 이름 모두 인식)
+    let mod_file = format!("{dir}/mod.rs");
+    let Ok(existing) = fs::read_to_string(&mod_file) else {
+        eprintln!("❌ {mod_file} 을 읽을 수 없습니다.");
+        return;
+    };
+    let pattern = if pascal == snake {
+        format!("\"{snake}\"")
+    } else {
+        format!("\"{pascal}\" | \"{snake}\"")
+    };
+    let updated = existing
+        .replace("// [MODULES]", &format!("pub mod {snake};\n// [MODULES]"))
+        .replace(
+            "// [MATCHES]",
+            &format!("{pattern} => {snake}::run(db).await,\n        // [MATCHES]"),
+        );
+    if let Err(e) = fs::write(&mod_file, updated) {
+        eprintln!("❌ {mod_file} 갱신 실패: {e}");
+        return;
+    }
+    println!("✅ 시더 생성: {path}  (실행: cargo spark db:seed {pascal})");
+}
+
+fn generate_auth_scaffold() {
+    if !ensure_project_root() {
+        return;
+    }
+    println!("🔐 인증(Auth) 스타터 킷을 생성합니다...\n");
+    let ts = Local::now().format("%Y%m%d%H%M%S");
+    let up = format!("migrations/{ts}_create_users.up.sql");
+    let down = format!("migrations/{ts}_create_users.down.sql");
+
+    let files: [(&str, &str); 7] = [
+        (&up, STUB_USERS_UP),
+        (&down, STUB_USERS_DOWN),
+        ("src/app/models/user.rs", STUB_USER_MODEL),
+        ("src/app/filters/auth.rs", STUB_AUTH_FILTER),
+        ("src/app/controllers/auth.rs", STUB_AUTH_CONTROLLER),
+        ("views/auth/login.html", STUB_LOGIN_VIEW),
+        ("views/auth/register.html", STUB_REGISTER_VIEW),
+    ];
+    // 하나라도 이미 있으면 아무것도 만들지 않는다(부분 생성 방지)
+    if let Some((existing, _)) = files.iter().find(|(p, _)| Path::new(p).exists()) {
+        eprintln!("❌ 이미 존재하는 파일이 있어 중단합니다: {existing}");
+        return;
+    }
+    for (path, content) in files {
+        if !write_new(path, content) {
+            return;
+        }
+        println!("   📄 {path}");
+    }
+    register_mod("src/app/models", "user");
+    register_mod("src/app/filters", "auth");
+    register_mod("src/app/controllers", "auth");
+
+    println!("\n👉 다음 단계:");
+    println!("   1. cargo spark migrate");
+    println!("   2. src/main.rs 에 라우트 등록:");
+    println!("      .get(\"/login\", app::controllers::auth::login_form)");
+    println!("      .post(\"/login\", app::controllers::auth::login_process)");
+    println!("      .get(\"/register\", app::controllers::auth::register_form)");
+    println!("      .post(\"/register\", app::controllers::auth::register_process)");
+    println!("      .get(\"/logout\", app::controllers::auth::logout)");
+    println!("   3. 보호할 라우트: .group(\"/admin\", &[AuthFilter::boxed()], |g| ...)");
+}
+
+// ───────────────────────────── DB 명령 ─────────────────────────────
+
+async fn connect_db() -> Option<MySqlPool> {
+    let url = AppConfig::init().require_database_url();
+    match MySqlPool::connect(url).await {
+        Ok(pool) => Some(pool),
+        Err(e) => {
+            eprintln!("❌ DB 연결 실패: {e}");
+            None
+        }
+    }
+}
+
+async fn run_migrate() {
+    let Some(db) = connect_db().await else { return };
+    println!("🔄 마이그레이션 실행 중...");
+    match MIGRATOR.run(&db).await {
+        Ok(()) => println!("✅ 모든 마이그레이션이 최신 상태입니다."),
+        Err(e) => eprintln!("❌ 마이그레이션 실패: {e}"),
+    }
+}
+
+/// 가장 최근 적용된 마이그레이션 1개만 되돌린다.
+async fn run_migrate_rollback() {
+    let Some(db) = connect_db().await else { return };
+    let applied: Result<Vec<i64>, _> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2")
+            .fetch_all(&db)
+            .await;
+    let versions = match applied {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("❌ 적용된 마이그레이션을 조회할 수 없습니다 (먼저 migrate 실행 필요): {e}");
+            return;
+        }
+    };
+    let Some(latest) = versions.first() else {
+        println!("ℹ️ 롤백할 마이그레이션이 없습니다.");
+        return;
+    };
+    // undo(target)은 target 버전보다 큰 마이그레이션을 모두 되돌린다 → 직전 버전(없으면 0)을 목표로 지정
+    let target = versions.get(1).copied().unwrap_or(0);
+    println!("⏪ 마이그레이션 {latest} 롤백 중...");
+    match MIGRATOR.undo(&db, target).await {
+        Ok(()) => println!("✅ 롤백 완료."),
+        Err(e) => eprintln!("❌ 롤백 실패: {e}"),
+    }
+}
+
+async fn run_db_seed(name: &str) {
+    let Some(db) = connect_db().await else { return };
+    println!("🌱 시더 실행 중: {name}...");
+    match crate::app::database::seeds::run_seeder(name, &db).await {
+        Ok(()) => println!("✅ 시딩 완료!"),
+        Err(e) => eprintln!("❌ 시딩 실패: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_conversion() {
+        assert_eq!(to_snake_case("UserProfile"), "user_profile");
+        assert_eq!(to_snake_case("PostSeeder"), "post_seeder");
+        assert_eq!(to_pascal_case("post_seeder"), "PostSeeder");
+        assert_eq!(to_pascal_case("Post"), "Post");
+    }
+
+    #[test]
+    fn name_validation() {
+        assert!(validate_name("Post"));
+        assert!(!validate_name("../etc"));
+        assert!(!validate_name("1abc"));
+    }
+}

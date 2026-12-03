@@ -136,6 +136,7 @@
 ```rust
 use crate::app::models::post::Post;
 use crate::framework::core::{AppResult, Ctx};
+use crate::framework::db::Model; // find/insert/query 등 사용 시 필수
 use axum::http::StatusCode;
 
 /// 목록 조회 (페이지네이션)

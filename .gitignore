@@ -22,3 +22,10 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# 환경 변수 (비밀 정보) — .env.example만 커밋
+.env
+
+# 사용자 업로드 파일 (폴더 유지용 .gitkeep만 커밋)
+public/uploads/*
+!public/uploads/.gitkeep

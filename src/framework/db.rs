@@ -1,0 +1,340 @@
+use crate::framework::core::{AppError, Ctx};
+use async_trait::async_trait;
+use minijinja::value::{Enumerator, Object, Value};
+use serde::{Serialize, Serializer};
+use sqlx::{migrate::Migrator, mysql::MySqlRow, FromRow, MySql, MySqlPool, QueryBuilder};
+use std::{collections::BTreeMap, fmt::Display, sync::Arc};
+
+/// 바이너리에 내장되는 마이그레이션 (`migrations/` 폴더)
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// 컬럼/테이블 식별자 검증 (SQL 인젝션 방지). 영숫자, `_`, `.`만 허용.
+fn check_ident(s: &str) -> Result<(), AppError> {
+    let ok = !s.is_empty()
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && !s.starts_with(|c: char| c.is_ascii_digit());
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::msg(format!("허용되지 않는 식별자입니다: {s}")))
+    }
+}
+
+#[async_trait]
+pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, MySqlRow> {
+    const TABLE: &'static str;
+    const PRIMARY_KEY: &'static str = "id";
+
+    /// 체이닝 쿼리 빌더 시작
+    fn query() -> ModelBuilder<Self> {
+        ModelBuilder::new(Self::TABLE)
+    }
+
+    async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
+        let sql = format!("SELECT * FROM {} WHERE {} = ? LIMIT 1", Self::TABLE, Self::PRIMARY_KEY);
+        Ok(sqlx::query_as::<_, Self>(&sql).bind(id).fetch_optional(db).await?)
+    }
+
+    async fn all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
+        let sql = format!("SELECT * FROM {}", Self::TABLE);
+        Ok(sqlx::query_as::<_, Self>(&sql).fetch_all(db).await?)
+    }
+
+    /// 삽입 후 `last_insert_id` 반환. 값은 모두 같은 타입이어야 한다(예: `&String`끼리, `&str`끼리).
+    async fn insert<V: ToString + Send + Sync>(db: &MySqlPool, data: &[(&str, V)]) -> Result<u64, AppError> {
+        if data.is_empty() {
+            return Err(AppError::msg("insert 데이터가 비어 있습니다."));
+        }
+        let mut b: QueryBuilder<MySql> = QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        let mut cols = b.separated(", ");
+        for (col, _) in data {
+            check_ident(col)?;
+            cols.push(*col);
+        }
+        cols.push_unseparated(") VALUES (");
+        let mut vals = b.separated(", ");
+        for (_, v) in data {
+            vals.push_bind(v.to_string());
+        }
+        vals.push_unseparated(")");
+        Ok(b.build().execute(db).await?.last_insert_id())
+    }
+
+    async fn update<V: ToString + Send + Sync>(db: &MySqlPool, id: i64, data: &[(&str, V)]) -> Result<bool, AppError> {
+        if data.is_empty() {
+            return Err(AppError::msg("update 데이터가 비어 있습니다."));
+        }
+        let mut b: QueryBuilder<MySql> = QueryBuilder::new(format!("UPDATE {} SET ", Self::TABLE));
+        for (i, (col, v)) in data.iter().enumerate() {
+            check_ident(col)?;
+            if i > 0 {
+                b.push(", ");
+            }
+            b.push(format!("{col} = "));
+            b.push_bind(v.to_string());
+        }
+        b.push(format!(" WHERE {} = ", Self::PRIMARY_KEY));
+        b.push_bind(id);
+        Ok(b.build().execute(db).await?.rows_affected() > 0)
+    }
+
+    async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
+        let sql = format!("DELETE FROM {} WHERE {} = ?", Self::TABLE, Self::PRIMARY_KEY);
+        Ok(sqlx::query(&sql).bind(id).execute(db).await?.rows_affected() > 0)
+    }
+}
+
+pub struct ModelBuilder<T> {
+    table: &'static str,
+    wheres: Vec<(String, &'static str, String)>,
+    orders: Vec<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    error: Option<AppError>,
+    _marker: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> ModelBuilder<T>
+where
+    T: Send + Unpin + for<'r> FromRow<'r, MySqlRow>,
+{
+    pub fn new(table: &'static str) -> Self {
+        Self {
+            table,
+            wheres: Vec::new(),
+            orders: Vec::new(),
+            limit: None,
+            offset: None,
+            error: None,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    fn push_where(mut self, col: &str, op: &'static str, val: String) -> Self {
+        if let Err(e) = check_ident(col) {
+            self.error.get_or_insert(e);
+        }
+        self.wheres.push((col.to_string(), op, val));
+        self
+    }
+
+    pub fn where_eq(self, col: &str, val: impl Display) -> Self {
+        self.push_where(col, "=", val.to_string())
+    }
+
+    pub fn where_ne(self, col: &str, val: impl Display) -> Self {
+        self.push_where(col, "<>", val.to_string())
+    }
+
+    pub fn where_gt(self, col: &str, val: impl Display) -> Self {
+        self.push_where(col, ">", val.to_string())
+    }
+
+    pub fn where_lt(self, col: &str, val: impl Display) -> Self {
+        self.push_where(col, "<", val.to_string())
+    }
+
+    /// `LIKE` 검색 (`%`는 직접 포함: `where_like("title", "%공지%")`)
+    pub fn where_like(self, col: &str, pattern: impl Display) -> Self {
+        self.push_where(col, "LIKE", pattern.to_string())
+    }
+
+    /// `dir`은 ASC/DESC만 허용 (그 외는 오류)
+    pub fn order_by(mut self, col: &str, dir: &str) -> Self {
+        let dir = dir.to_ascii_uppercase();
+        if let Err(e) = check_ident(col) {
+            self.error.get_or_insert(e);
+        } else if dir != "ASC" && dir != "DESC" {
+            self.error.get_or_insert(AppError::msg(format!("정렬 방향은 ASC/DESC만 가능합니다: {dir}")));
+        } else {
+            self.orders.push(format!("{col} {dir}"));
+        }
+        self
+    }
+
+    pub fn limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    pub fn offset(mut self, offset: u32) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    fn push_wheres(&self, b: &mut QueryBuilder<'static, MySql>) {
+        for (i, (col, op, val)) in self.wheres.iter().enumerate() {
+            b.push(if i == 0 { " WHERE " } else { " AND " });
+            b.push(format!("{col} {op} "));
+            b.push_bind(val.clone());
+        }
+    }
+
+    fn build_select(&self) -> QueryBuilder<'static, MySql> {
+        let mut b = QueryBuilder::new(format!("SELECT * FROM {}", self.table));
+        self.push_wheres(&mut b);
+        if !self.orders.is_empty() {
+            b.push(format!(" ORDER BY {}", self.orders.join(", ")));
+        }
+        if let Some(limit) = self.limit {
+            b.push(format!(" LIMIT {limit}"));
+            if let Some(offset) = self.offset {
+                b.push(format!(" OFFSET {offset}"));
+            }
+        }
+        b
+    }
+
+    fn take_error(&mut self) -> Result<(), AppError> {
+        self.error.take().map_or(Ok(()), Err)
+    }
+
+    pub async fn get(mut self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
+        self.take_error()?;
+        Ok(self.build_select().build_query_as::<T>().fetch_all(db).await?)
+    }
+
+    pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
+        self.take_error()?;
+        self.limit = Some(1);
+        Ok(self.build_select().build_query_as::<T>().fetch_optional(db).await?)
+    }
+
+    pub async fn count(mut self, db: &MySqlPool) -> Result<u64, AppError> {
+        self.take_error()?;
+        let mut b: QueryBuilder<'static, MySql> =
+            QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
+        self.push_wheres(&mut b);
+        let n: i64 = b.build_query_scalar().fetch_one(db).await?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// URL의 `?page=N`을 읽어 페이지네이션한다. `(항목들, Pager)` 반환 — 템플릿에서 `{{ pager.links() | safe }}`.
+    pub async fn paginate(mut self, ctx: &Ctx, per_page: u32) -> Result<(Vec<T>, Pager), AppError> {
+        self.take_error()?;
+        let per_page = per_page.max(1);
+        let current = ctx.get("page").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).max(1);
+
+        let mut count_b: QueryBuilder<'static, MySql> =
+            QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
+        self.push_wheres(&mut count_b);
+        let total: i64 = count_b.build_query_scalar().fetch_one(&ctx.db).await?;
+        let total = total.max(0) as u64;
+        let total_pages = (total.div_ceil(per_page as u64) as u32).max(1);
+
+        self.limit = Some(per_page);
+        self.offset = Some((current - 1).saturating_mul(per_page));
+        let items = self.get(&ctx.db).await?;
+
+        let query = ctx
+            .query
+            .iter()
+            .filter(|(k, _)| k.as_str() != "page")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        Ok((
+            items,
+            Pager {
+                current_page: current,
+                per_page,
+                total_items: total,
+                total_pages,
+                base_path: ctx.path.clone(),
+                query,
+            },
+        ))
+    }
+}
+
+/// 페이지네이션 정보. 템플릿: `pager.current_page`, `pager.total_items` …, `{{ pager.links() | safe }}`
+#[derive(Debug, Clone)]
+pub struct Pager {
+    pub current_page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub total_pages: u32,
+    base_path: String,
+    query: BTreeMap<String, String>,
+}
+
+impl Pager {
+    fn url(&self, page: u32) -> String {
+        let mut pairs: Vec<(&str, String)> = self.query.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        pairs.push(("page", page.to_string()));
+        let qs = serde_urlencoded::to_string(&pairs).unwrap_or_default();
+        // href 속성 안에서 안전하도록 HTML 이스케이프
+        format!("{}?{}", self.base_path, qs).replace('&', "&amp;").replace('"', "&quot;")
+    }
+
+    /// Bootstrap 호환 페이지 네비게이션 HTML
+    pub fn links(&self) -> String {
+        if self.total_pages <= 1 {
+            return String::new();
+        }
+        let cur = self.current_page;
+        let mut html = String::from(r#"<nav aria-label="Page navigation"><ul class="pagination">"#);
+        if cur > 1 {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">&laquo; 이전</a></li>"#,
+                self.url(cur - 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">&laquo; 이전</span></li>"#);
+        }
+        for p in cur.saturating_sub(2).max(1)..=(cur + 2).min(self.total_pages) {
+            if p == cur {
+                html.push_str(&format!(r#"<li class="page-item active"><span class="page-link">{p}</span></li>"#));
+            } else {
+                html.push_str(&format!(
+                    r#"<li class="page-item"><a class="page-link" href="{}">{p}</a></li>"#,
+                    self.url(p)
+                ));
+            }
+        }
+        if cur < self.total_pages {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">다음 &raquo;</a></li>"#,
+                self.url(cur + 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">다음 &raquo;</span></li>"#);
+        }
+        html.push_str("</ul></nav>");
+        html
+    }
+}
+
+impl Object for Pager {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        match key.as_str()? {
+            "current_page" => Some(Value::from(self.current_page)),
+            "per_page" => Some(Value::from(self.per_page)),
+            "total_items" => Some(Value::from(self.total_items)),
+            "total_pages" => Some(Value::from(self.total_pages)),
+            _ => None,
+        }
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(&["current_page", "per_page", "total_items", "total_pages"])
+    }
+
+    fn call_method(
+        self: &Arc<Self>,
+        _state: &minijinja::State,
+        method: &str,
+        _args: &[Value],
+    ) -> Result<Value, minijinja::Error> {
+        match method {
+            "links" => Ok(Value::from_safe_string(self.links())),
+            _ => Err(minijinja::Error::from(minijinja::ErrorKind::UnknownMethod)),
+        }
+    }
+}
+
+/// `context! { pager }`에 그대로 넣을 수 있도록 Serialize 시 MiniJinja 객체로 전달한다.
+impl Serialize for Pager {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Value::from_object(self.clone()).serialize(s)
+    }
+}
