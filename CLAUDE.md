@@ -155,7 +155,7 @@
 - 메서드: `get` `post` `put` `delete` `ws`, `group(prefix, &[필터..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. 경로 파라미터는 `/:id`.
 - 필터는 `#[derive(Default)]` + `impl Filter`(`before`/`after`) 후 `XxxFilter::boxed()`로 바인딩. 배열의 **첫 필터가 먼저** 실행됩니다. `make:filter`를 쓰세요.
 - `CsrfFilter`는 전역 등록(`/api/*`는 자동 제외). 폼은 `_csrf_token` 필드, HTMX/fetch는 `X-CSRF-TOKEN` 헤더(레이아웃 `hx-headers`에 이미 설정됨).
-- **Rate limit**: `RateLimitFilter::from_config(app.cache_handle(), "global")`(또는 `build(cache, scope, max, window_secs, trust_proxy, fail_open)`)를 `global_filter`/`group`에 바인딩. 초과 시 429 + `Retry-After`(`/api`는 `api_fail` JSON 포맷). 첫 필터로 등록해 폭주 요청을 먼저 차단. `/public/*`은 제외. 캐시 오류 시 `RATE_LIMIT_FAIL_OPEN`(기본 true)에 따라 통과/차단. `scope`가 다르면 카운터 분리.
+- **Rate limit**: `RateLimitFilter::from_config(app.cache_handle(), "global")`(또는 `build(cache, scope, max, window_secs, trust_proxy, fail_open)`)를 `global_filter`/`group`에 바인딩. 초과 시 429 + `Retry-After`(`/api`는 `api_fail` JSON 포맷). 첫 필터로 등록해 폭주 요청을 먼저 차단. `/public/*`은 제외. 캐시 오류 시 `RATE_LIMIT_FAIL_OPEN`(기본: production=false 차단, 그 외 true 통과)에 따라 통과/차단. `scope`가 다르면 카운터 분리.
 - **로그인 시도 제한**: 컨트롤러에서 `LoginThrottle::from_config(&ctx.cache)` → `check(email, &ctx.ip)`(잠김이면 `Some(남은초)`, 캐시 오류도 `Some` = fail-closed) → 실패 시 `record_failure`, 성공 시 `clear`. 계정+IP 기준(타인이 남의 계정을 잠그지 못함). `make:auth` 스캐폴딩에 포함. `ctx.ip`는 `TRUST_PROXY=true`일 때만 `X-Forwarded-For`의 가장 오른쪽 값(신뢰 프록시 1단이 덧붙인 값) 신뢰(프록시 뒤에서만 켤 것).
 - 보호 그룹 예: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
 
@@ -181,7 +181,7 @@
 - 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
 
 ### ⑨ 설정 (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `LOGIN_LOCK_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
+`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `LOGIN_LOCK_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(production=false, 그 외 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 
