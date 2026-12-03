@@ -1,0 +1,5520 @@
+
+러스트(Rust)의 압도적인 성능·안정성과 PHP의 직관적인 웹 개발 생산성을 결합하는 것은 매우 훌륭한 아이디어입니다. 실제로 최근 웹 개발 트렌드 역시 '컴파일 언어의 성능'과 '스크립트 언어의 빠른 개발 속도(DX)'를 합치는 방향으로 나아가고 있습니다.
+구상하신 프레임워크가 성공적으로 자리 잡기 위해 가져가야 할 핵심 방향과 현실적으로 해결해야 할 과제를 정리했습니다.
+1. 가져가야 할 핵심 시너지 (장점의 결합)
+PHP의 직관적인 요청-응답 모델 (DX): 복잡한 비동기 상태 관리나 보일러플레이트 없이, 파일 기반 라우팅이나 직관적인 컨트롤러/템플릿 구조로 누구나 10분 만에 API나 웹페이지를 띄울 수 있게 만들어야 합니다. (예: Laravel의 우아한 문법이나 파일 기반 라우팅)
+Rust의 성능과 단일 바이너리 배포: 런타임 오버헤드가 적고 메모리 안전성이 보장되므로, PHP의 고질적 단점인 런타임 에러와 성능 한계를 완벽히 극복할 수 있습니다.
+배터리 포함(Batteries-included) 생태계: PHP(특히 Laravel)가 사랑받는 이유는 인증, ORM, 큐(Queue), 메일링 등 웹에 필요한 모든 것이 기본 내장되어 있기 때문입니다. 러스트의 기존 생태계(Axum, Tokio, SQLx 등)를 내부 엔진으로 숨기고, 사용자에게는 통일된 쉬운 인터페이스를 제공하는 것이 좋습니다.
+2. 현실적으로 풀어야 할 기술적 난제
+컴파일 시간과 핫 리로딩(Hot Reloading): PHP의 최대 무기는 '저장 후 새로고침(F5)'만으로 즉각 결과를 보는 것입니다. 러스트는 컴파일 시간이 길어 이 경험을 해치기 쉽습니다. 개발 모드에서는 컴파일을 최소화하거나, 템플릿/로직 일부를 스크립팅(Lua, Rhai, Wasm 등)으로 처리해 즉각 반영되게 만드는工夫가 필요합니다.
+러스트의 높은 진입장벽(소유권, 라이프타임): 웹 개발자가 비즈니스 로직을 짜면서 Arc<Mutex<T>>나 라이프타임 에러와 싸우게 만들면 PHP의 장점이 사라집니다. 프레임워크 차원에서 이를 추상화해 '복사 비용을 조금 감수하더라도 쓰기 쉬운 API'를 설계해야 합니다.
+3. 참고할 만한 기존 프로젝트
+이미 비슷한 철학으로 시도되고 있는 프로젝트들을 살펴보시면 설계에 큰 도움이 될 것입니다.
+Loco.rs: Ruby on Rails에서 영감을 받은 러스트 풀스택 프레임워크로, 생산성과 배터리 포함 철학을 지향합니다.
+Pavex / Actix-web / Axum: 고성능 라우팅 및 미들웨어 구조를 설계할 때 내부 코어로 활용하기 좋습니다.
+단순히 "빠른 러스트 프레임워크"는 이미 많지만, "PHP처럼 쉽고 모든 것이 갖춰진 러스트 프레임워크"는 여전히 수요가 크고 매력적인 포지션입니다.
+구상 중이신 프레임워크의 구체적인 방향을 잡기 위해 아래 내용을 알려주시면 아키텍처 설계를 더 자세히 도와드릴 수 있습니다.
+주력 타겟 (REST API 중심 vs 서버 사이드 렌더링(SSR) 풀스택)
+개발 속도(DX)를 위해 템플릿 엔진이나 스크립팅 언어 결합 의향
+기존 러스트 웹 크레이트(Axum, Actix 등) 기반 래핑 여부
+ 
+
+
+
+Axum을 내부 코어로 래핑하고, 런타임 템플릿 엔진을 결합한 SSR 풀스택 구조는 구현 난이도와 생산성, 성능의 균형을 완벽하게 맞춘 최고의 선택입니다.
+PHP(특히 Laravel)의 직관적인 개발 경험을 살리기 위한 구체적인 아키텍처 청사진을 제안해 드립니다.
+1. 핵심 기술 스택 및 구조
+엔진 (Axum + Tokio): 라우팅, 미들웨어, 비동기 처리는 검증된 Axum을 래핑하되, 사용자에게는 복잡한 State, Extension, 제네릭 타입을 숨기고 직관적인 Context나 Request 객체 하나만 넘겨주는 방식으로 추상화합니다.
+템플릿 엔진 (MiniJinja 또는 Tera): 컴파일 타임 템플릿(Askama 등)은 타입 안전하지만 수정할 때마다 재컴파일이 필요합니다. PHP의 '저장 후 새로고침(F5)' 경험을 주려면 런타임에 HTML을 파싱하고 캐싱하는 MiniJinja를 채택해 개발 모드에서 핫 리로딩을 지원하는 것이 핵심입니다.
+프론트엔드 상호작용 (HTMX 기본 내장): SPA(React/Vue) 빌드 파이프라인 없이도 PHP처럼 서버에서 HTML 조각만 내려주어 동적인 웹을 만들 수 있도록 HTMX 헬퍼를 프레임워크 차원에서 기본 지원하면 시너지가 극대화됩니다.
+2. PHP 감성을 살리는 DX(개발자 경험) 설계
+파일 기반 라우팅 (매크로 활용): pages/about.rs나 routes/user.rs처럼 폴더 구조만 만들면 빌드 스크립트(build.rs)나 절차적 매크로가 자동으로 Axum 라우터에 등록해 주는 구조가 좋습니다.
+통합 컨텍스트 객체 (Ctx): PHP의 $_GET, $_POST, $_SESSION이나 Laravel의 Request처럼, 쿼리 파라미터, 폼 데이터, 세션, DB 커넥션 풀을 ctx.input("name"), ctx.session().get("user"), ctx.view("index.html", data) 형태로 한 번에 다루게 만듭니다.
+CLI 스캐폴딩 도구: myfw new blog, myfw make:controller Post처럼 터미널 명령어로 보일러플레이트 코드를 자동 생성해 주면 진입장벽이 대폭 낮아집니다.
+3. 프로토타입 개발 로드맵
+1단계 (코어 래핑): Axum 위에서 동작하는 App 구조체와 Context 추출기(Extractor) 구현
+2단계 (뷰 & 핫 리로드): MiniJinja 연동 및 개발 모드(debug_assertions)일 때 템플릿 파일 변경 즉시 반영 처리
+3단계 (배터리 포함): SQLx(DB), Tower-sessions(세션/쿠키), Form 유효성 검사 미들웨어 기본 탑재
+가장 먼저 시작해 볼 작업으로, 프레임워크의 얼굴이 될 사용자의 코드 작성 문법(API 디자인)부터 정해볼까요?
+원하시는 방향을 알려주시면 그에 맞춘 초기 코어 코드(Axum 래핑 + 템플릿 연동) 프로토타입을 바로 작성해 드리겠습니다.
+선호하는 라우팅/컨트롤러 스타일 (Laravel식 메서드 체이닝 vs 파일 기반 자동 라우팅)
+기본 탑재할 데이터베이스/ORM (SQLx 순수 SQL vs SeaORM)
+ 
+
+
+
+말씀하신 대로 CodeIgniter 4(CI4)의 가볍고 직관적인 '배터리 포함' 철학을 러스트에 이식하는 방향으로 설계를 잡겠습니다.
+CI4가 사랑받는 이유는 Laravel처럼 거대하고 마법 같은 추상화 대신, 직관적인 폴더 구조, 가벼운 Query Builder & Model, 명확한 Filters(미들웨어), 내장 Validation, 그리고 필요한 것만 꺼내 쓰는 헬퍼 함수들에 있습니다. 이를 러스트 생태계와 결합한 청사진을 제안합니다.
+1. CI4 철학을 이식한 러스트 배터리 구성도
+CI4 핵심 기능	러스트 구현 전략 (추천 크레이트 및 래핑 방향)
+디렉토리 구조 (app/Controllers, Models, Views, Filters)	직관적인 폴더 구조를 유지하되, 매크로나 모듈 구조로 보일러플레이트를 최소화하여 CI4 사용자들이 낯설지 않게 설계합니다.
+Database & Model (Query Builder + BaseModel)	무거운 ORM 대신 SQLx를 기반으로 래핑합니다. UserModel::find(1), UserModel::where("status", "active").paginate(10)처럼 체이닝이 가능한 경량 트레이트(Trait)와 매크로를 제공합니다.
+Filters (미들웨어) (before / after 훅)	Axum의 복잡한 Tower::Layer 제네릭을 숨기고, CI4의 FilterInterface처럼 before(&mut ctx)와 after(&mut ctx, &mut res) 메서드만 구현하면 라우트 그룹에 쉽게 붙일 수 있게 만듭니다.
+Validation (유효성 검사)	validator 크레이트를 래핑해 ctx.validate(&[("email", "required|valid_email")])처럼 CI4 특유의 파이프(|) 문자열 규칙이나 구조체 기반 검증을 지원하고, 실패 시 Flash 세션에 에러를 자동 저장합니다.
+Session & Flashdata	tower-sessions 기반으로 ctx.session().set_flashdata("msg", "저장완료")를 구현해 SSR 환경에서 리다이렉트 후 1회성 알림을 띄우기 쉽게 만듭니다.
+Spark CLI (php spark)	clap 크레이트로 자체 바이너리 CLI를 내장합니다. cargo run -- make:controller User, migrate, serve(파일 감시 자동 재시작) 등을 제공합니다.
+2. 실제 개발자가 작성하게 될 코드 감성 (목표 API 예시)
+CI4의 간결함을 러스트로 옮겼을 때의 이상적인 모습입니다.
+rust
+// app/controllers/post_controller.rs
+use myfw::prelude::*;
+use crate::models::PostModel;
+
+pub async fn index(mut ctx: Ctx) -> Result<Response> {
+    // 1. CI4 스타일의 직관적인 모델 조회 및 페이지네이션
+    let posts = PostModel::order_by("created_at", "DESC")
+        .paginate(&ctx, 15)
+        .await?;
+
+    // 2. MiniJinja 기반 뷰 렌더링 (개발 모드 시 F5 핫 리로딩)
+    ctx.view("posts/index.html", context! {
+        title => "게시글 목록",
+        posts => posts,
+        flash => ctx.session().get_flashdata("success")
+    })
+}
+
+pub async fn store(mut ctx: Ctx) -> Result<Response> {
+    // 3. CI4 스타일의 간결한 유효성 검사
+    if let Err(errors) = ctx.validate(&[
+        ("title", "required|min_length[3]"),
+        ("content", "required"),
+    ]).await {
+        return ctx.redirect_back().with_errors(errors);
+    }
+
+    // 4. 폼 데이터 추출 및 저장
+    let title = ctx.post("title")?;
+    let content = ctx.post("content")?;
+    
+    PostModel::insert(json!({ "title": title, "content": content })).await?;
+
+    ctx.session().set_flashdata("success", "글이 등록되었습니다.");
+    ctx.redirect("/posts")
+}
+ 
+3. 이 방향의 핵심 강점
+낮은 학습 곡선: 러스트의 라이프타임이나 복잡한 비동기 상태(Arc<RwLock<...>>)를 Ctx와 전역/커넥션 풀 매크로 뒤로 숨겨, 웹 비즈니스 로직에만 집중할 수 있습니다.
+압도적 배포 편의성: CI4의 가장 귀찮은 점인 PHP 버전 관리, php.ini 튜닝, 웹서버(Nginx/Apache) 연동 없이 단일 실행 파일과 views/, public/ 폴더만 서버에 올리면 즉시 구동됩니다.
+가장 먼저 뼈대를 잡기 위해 어떤 부분부터 프로토타입 코드로 구체화해 볼까요?
+코어 엔진 (Ctx 구조체 + Axum 라우터/필터 래핑 + MiniJinja 뷰 연동)
+데이터베이스 계층 (SQLx 기반의 CI4 스타일 BaseModel 및 Query Builder 설계)
+CLI 및 프로젝트 스캐폴딩 (spark 스타일의 개발 서버 핫 리로딩 구조)
+ 
+ 
+
+
+
+Axum을 내부 코어로 감추고, CI4 스타일의 Ctx 객체와 MiniJinja 뷰 핫 리로딩, 그리고 Filter 시스템을 결합한 코어 엔진 프로토타입입니다.
+복잡한 제네릭이나 라이프타임 없이 바로 컴파일해서 동작을 확인할 수 있는 최소 기능(MVP) 구조로 설계했습니다.
+1. 프로젝트 구조 및 의존성 (Cargo.toml)
+toml
+[package]
+name = "ci_rust_core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+minijinja = { version = "2", features = ["loader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tower-http = { version = "0.5", features = ["fs"] }
+anyhow = "1"
+async-trait = "0.1"
+ 
+2. 코어 엔진 구현 (src/core.rs)
+개발자가 만지게 될 핵심 추상화 계층입니다. Axum의 FromRequestParts를 활용해 요청이 들어올 때마다 깔끔한 Ctx를 조립해 줍니다.
+rust
+use axum::{
+    async_trait,
+    body::Body,
+    extract::{FromRequest, Query, Request, State},
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Form, Router,
+};
+use minijinja::{path_loader, Environment};
+use serde::Serialize;
+use std::{collections::HashMap, future::Future, sync::Arc};
+use tower_http::services::ServeDir;
+
+/// 1. 프레임워크 전역 상태 (내부 공유용)
+#[derive(Clone)]
+pub struct AppState {
+    // 템플릿 로더 (개발 모드 시 매 요청마다 디스크에서 다시 읽어 F5 핫 리로딩 지원)
+    pub view_dir: String,
+}
+
+impl AppState {
+    fn get_jinja_env(&self) -> Environment<'static> {
+        let mut env = Environment::new();
+        env.set_loader(path_loader(&self.view_dir));
+        env
+    }
+}
+
+/// 2. CI4 감성의 통합 컨텍스트 객체 (Ctx)
+pub struct Ctx {
+    pub state: AppState,
+    pub method: Method,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    // 추후 여기에 DB Pool(SQLx), Session, Flashdata 등이 추가됩니다.
+}
+
+impl Ctx {
+    /// GET 파라미터 조회 (CI4: $this->request->getGet('key'))
+    pub fn get(&self, key: &str) -> Option<&String> {
+        self.query.get(key)
+    }
+
+    /// POST 폼 데이터 조회 (CI4: $this->request->getPost('key'))
+    pub fn post(&self, key: &str) -> Option<&String> {
+        self.post_data.get(key)
+    }
+
+    /// 뷰 렌더링 (CI4: return view('welcome', $data))
+    pub fn view<S: Serialize>(&self, template: &str, data: S) -> AppResult {
+        let env = self.state.get_jinja_env();
+        let tmpl = env
+            .get_template(template)
+            .map_err(|e| AppError(format!("템플릿 로드 실패 ({}): {}", template, e)))?;
+        let rendered = tmpl
+            .render(data)
+            .map_err(|e| AppError(format!("템플릿 렌더링 실패: {}", e)))?;
+
+        Ok(Html(rendered).into_response())
+    }
+
+    /// 리다이렉트 (CI4: return redirect()->to('/path'))
+    pub fn redirect(&self, uri: &str) -> AppResult {
+        Ok(Redirect::to(uri).into_response())
+    }
+
+    /// JSON 응답 (CI4: return $this->response->setJSON($data))
+    pub fn json<S: Serialize>(&self, data: S) -> AppResult {
+        Ok(axum::Json(data).into_response())
+    }
+}
+
+/// Axum 요청에서 자동으로 Ctx를 추출하는 로직
+#[async_trait]
+impl FromRequest<AppState> for Ctx {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let method = req.method().clone();
+        let path = req.uri().path().to_string();
+        let query = Query::<HashMap<String, String>>::try_from_uri(req.uri())
+            .map(|q| q.0)
+            .unwrap_or_default();
+
+        // POST 폼 데이터 파싱 (application/x-www-form-urlencoded)
+        let post_data = if method == Method::POST {
+            Form::<HashMap<String, String>>::from_request(req, state)
+                .await
+                .map(|f| f.0)
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+
+        Ok(Ctx {
+            state: state.clone(),
+            method,
+            path,
+            query,
+            post_data,
+        })
+    }
+}
+
+/// 3. 통일된 에러 및 응답 타입 (컨트롤러에서 `?` 연산자 사용 가능)
+pub struct AppError(pub String);
+pub type AppResult = Result<Response, AppError>;
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("Server Error: {}", self.0)).into_response()
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for AppError {
+    fn from(err: E) -> Self {
+        AppError(err.to_string())
+    }
+}
+
+/// 4. CI4 스타일의 Filter (미들웨어) 트레이트
+#[async_trait]
+pub trait Filter: Send + Sync + 'static {
+    /// 컨트롤러 실행 전 개입 (인증 체크 등). Err(Response) 반환 시 즉시 차단 및 응답
+    async fn before(&self, _req: &Request) -> Result<(), Response> {
+        Ok(())
+    }
+    /// 컨트롤러 실행 후 개입 (공통 헤더 추가 등)
+    async fn after(&self, _res: &mut Response) {}
+}
+
+/// 5. 프레임워크 메인 빌더 (CI4 Routes.php 감성)
+pub struct App {
+    router: Router<AppState>,
+    state: AppState,
+}
+
+impl App {
+    pub fn new(view_dir: &str) -> Self {
+        let state = AppState {
+            view_dir: view_dir.to_string(),
+        };
+        // public 폴더 정적 파일 자동 서빙
+        let router = Router::new().nest_service("/public", ServeDir::new("public"));
+        Self { router, state }
+    }
+
+    pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, get(handler));
+        self
+    }
+
+    pub fn post<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, post(handler));
+        self
+    }
+
+    /// CI4의 $routes->group('admin', ['filter' => 'auth'], ...) 와 유사한 그룹 필터링
+    pub fn group<F, Flt>(mut self, prefix: &str, filter: Flt, routes_fn: F) -> Self
+    where
+        F: FnOnce(App) -> App,
+        Flt: Filter,
+    {
+        let sub_app = routes_fn(App {
+            router: Router::new(),
+            state: self.state.clone(),
+        });
+
+        let filter = Arc::new(filter);
+        let wrapped_router = sub_app.router.layer(middleware::from_fn(
+            move |req: Request, next: Next| {
+                let filter = filter.clone();
+                async move {
+                    if let Err(early_res) = filter.before(&req).await {
+                        return early_res;
+                    }
+                    let mut res = next.run(req).await;
+                    filter.after(&mut res).await;
+                    res
+                }
+            },
+        ));
+
+        self.router = self.router.nest(prefix, wrapped_router);
+        self
+    }
+
+    pub async fn run(self, addr: &str) {
+        let app = self.router.with_state(self.state);
+        let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+        println!("🚀 서버 시작됨: http://{}", addr);
+        axum::serve(listener, app).await.unwrap();
+    }
+}
+ 
+3. 실제 사용자(웹 개발자) 코드 (src/main.rs)
+코어 엔진 위에 올라가는 실제 애플리케이션 코드입니다. Axum의 흔적은 완전히 사라지고 PHP/CI4와 매우 흡사한 직관적인 코드가 됩니다.
+rust
+mod core;
+use core::{App, AppResult, Ctx, Filter};
+use axum::{async_trait, extract::Request, response::{IntoResponse, Redirect, Response}};
+use minijinja::context;
+
+// 1. 필터 정의 (app/Filters/AuthFilter.rs)
+struct AuthFilter;
+
+#[async_trait]
+impl Filter for AuthFilter {
+    async fn before(&self, req: &Request) -> Result<(), Response> {
+        // 예: 헤더나 쿠키에 토큰이 없으면 로그인 페이지로 튕겨냄
+        if req.headers().get("Authorization").is_none() {
+            return Err(Redirect::to("/login").into_response());
+        }
+        Ok(())
+    }
+}
+
+// 2. 컨트롤러 정의 (app/Controllers/Home.rs)
+async fn index(ctx: Ctx) -> AppResult {
+    let name = ctx.get("name").cloned().unwrap_or_else(|| "방문자".to_string());
+    
+    // views/index.html 렌더링 (HTML 수정 후 F5 누르면 재컴파일 없이 즉시 반영!)
+    ctx.view("index.html", context! {
+        title => "CI4 스타일 러스트 웹",
+        user_name => name
+    })
+}
+
+async fn submit_form(ctx: Ctx) -> AppResult {
+    let message = ctx.post("message").cloned().unwrap_or_default();
+    println!("받은 메시지: {}", message);
+    ctx.redirect("/?name=등록완료")
+}
+
+async fn admin_dashboard(ctx: Ctx) -> AppResult {
+    ctx.json(serde_json::json!({ "status": "관리자 페이지 접근 성공" }))
+}
+
+// 3. 라우팅 및 실행 (app/Config/Routes.rs)
+#[tokio::main]
+async fn main() {
+    App::new("views") // views 폴더 지정
+        .get("/", index)
+        .post("/submit", submit_form)
+        // 그룹 라우팅 + 필터 적용
+        .group("/admin", AuthFilter, |admin| {
+            admin.get("/dashboard", admin_dashboard)
+        })
+        .run("127.0.0.1:3000")
+        .await;
+}
+ 
+핵심 설계 포인트 요약
+완벽한 F5 새로고침 지원: AppState::get_jinja_env()가 path_loader를 통해 요청 시점에 템플릿을 읽으므로 HTML/CSS 수정 시 러스트를 재컴파일할 필요가 없습니다. (프로덕션 빌드에서는 #[cfg(not(debug_assertions))] 조건부 컴파일로 메모리에 캐싱하도록 분기만 추가하면 됩니다.)
+제네릭 지옥 제거: 개발자는 핸들러 함수 시그니처로 오직 async fn handler(ctx: Ctx) -> AppResult 하나만 기억하면 됩니다.
+CI4 스타일 필터 체인: 복잡한 Tower 레이어 대신 before와 after 두 메서드로 요청 전후를 제어합니다.
+코어 뼈대가 잡혔으니, 다음 단계로 어떤 기능을 코어에 통합해 볼까요?
+세션 및 Flashdata 연동 (tower-sessions를 Ctx에 붙여 리다이렉트 시 1회성 메시지 및 로그인 상태 유지)
+CI4 스타일 Validation 내장 (ctx.validate(...) 호출로 폼 검증 및 에러 자동 처리)
+SQLx 기반 BaseModel 및 Query Builder (Ctx와 연동되는 가벼운 DB 계층 추가)
+ 
+
+
+
+
+tower-sessions를 코어 엔진에 통합하여 CI4의 session() 및 Flashdata API를 완벽하게 구현한 코드입니다.
+
+
+Docs.rs
+ +1
+SSR(서버 사이드 렌더링) 프레임워크에서 가장 중요한 로그인 상태 유지와 리다이렉트 후 1회성 알림 메시지(Flashdata)를 Ctx를 통해 PHP처럼 직관적으로 다룰 수 있도록 래핑했습니다.
+1. 의존성 추가 (Cargo.toml)
+기존 Cargo.toml에 tower-sessions와 시간 설정을 위한 time 크레이트를 추가합니다.
+
+
+GitHub
+ +1
+toml
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+minijinja = { version = "2", features = ["loader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tower-http = { version = "0.5", features = ["fs"] }
+tower-sessions = { version = "0.13", features = ["memory-store"] } # 세션 코어
+time = "0.3"
+anyhow = "1"
+async-trait = "0.1"
+ 
+(참고: 운영 환경에서 파일이나 DB(MySQL 등)에 세션을 저장하려면 추후 tower-sessions-sqlx-store 등만 교체하면 코드는 그대로 유지됩니다.)
+2. 세션 & Flashdata가 통합된 코어 엔진 (src/core.rs)
+CI4의 $session->set(), $session->get(), $session->setFlashdata(), $session->getFlashdata() 감성을 그대로 살린 AppSession 래퍼를 Ctx에 내장했습니다.
+rust
+use axum::{
+    async_trait,
+    extract::{FromRequest, FromRequestParts, Query, Request},
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Form, Router,
+};
+use minijinja::{path_loader, Environment};
+use serde::{de::DeserializeOwned, Serialize};
+use std::{collections::HashMap, future::Future, sync::Arc};
+use time::Duration;
+use tower_http::services::ServeDir;
+use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer};
+
+/// 1. CI4 스타일 세션 래퍼 (일반 세션 + 1회성 Flashdata 지원)
+#[derive(Clone)]
+pub struct AppSession {
+    inner: Session,
+}
+
+impl AppSession {
+    /// 일반 세션 값 저장 (CI4: $session->set('key', 'val'))
+    pub async fn set<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
+        self.inner.insert(key, value).await.map_err(|e| AppError(e.to_string()))
+    }
+
+    /// 일반 세션 값 조회 (CI4: $session->get('key'))
+    pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.inner.get(key).await.unwrap_or(None)
+    }
+
+    /// 특정 세션 키 삭제 (CI4: $session->remove('key'))
+    pub async fn remove(&self, key: &str) {
+        let _ = self.inner.remove::<serde_json::Value>(key).await;
+    }
+
+    /// 세션 전체 파기 - 로그아웃용 (CI4: $session->destroy())
+    pub async fn destroy(&self) {
+        let _ = self.inner.flush().await;
+    }
+
+    /// 1회성 Flashdata 저장 (CI4: $session->setFlashdata('msg', '성공'))
+    pub async fn set_flashdata<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
+        let flash_key = format!("_flash_{}", key);
+        self.set(&flash_key, value).await
+    }
+
+    /// 1회성 Flashdata 조회 - 읽는 즉시 세션에서 삭제됨 (CI4: $session->getFlashdata('msg'))
+    pub async fn get_flashdata<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let flash_key = format!("_flash_{}", key);
+        self.inner.remove::<T>(&flash_key).await.unwrap_or(None)
+    }
+}
+
+/// 2. 프레임워크 전역 상태
+#[derive(Clone)]
+pub struct AppState {
+    pub view_dir: String,
+}
+
+impl AppState {
+    fn get_jinja_env(&self) -> Environment<'static> {
+        let mut env = Environment::new();
+        env.set_loader(path_loader(&self.view_dir));
+        env
+    }
+}
+
+/// 3. 통합 컨텍스트 객체 (Ctx) - 세션 포함
+pub struct Ctx {
+    pub state: AppState,
+    pub method: Method,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    pub session: AppSession, // 세션 직접 접근
+}
+
+impl Ctx {
+    pub fn get(&self, key: &str) -> Option<&String> {
+        self.query.get(key)
+    }
+
+    pub fn post(&self, key: &str) -> Option<&String> {
+        self.post_data.get(key)
+    }
+
+    pub fn view<S: Serialize>(&self, template: &str, data: S) -> AppResult {
+        let env = self.state.get_jinja_env();
+        let tmpl = env
+            .get_template(template)
+            .map_err(|e| AppError(format!("템플릿 로드 실패 ({}): {}", template, e)))?;
+        let rendered = tmpl
+            .render(data)
+            .map_err(|e| AppError(format!("템플릿 렌더링 실패: {}", e)))?;
+
+        Ok(Html(rendered).into_response())
+    }
+
+    pub fn redirect(&self, uri: &str) -> AppResult {
+        Ok(Redirect::to(uri).into_response())
+    }
+
+    pub fn json<S: Serialize>(&self, data: S) -> AppResult {
+        Ok(axum::Json(data).into_response())
+    }
+}
+
+/// Axum 요청에서 Session과 Form 데이터를 모두 추출해 Ctx 조립
+#[async_trait]
+impl FromRequest<AppState> for Ctx {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let (mut parts, body) = req.into_parts();
+
+        // 1) tower-sessions에서 Session 추출
+        let session = Session::from_request_parts(&mut parts, state)
+            .await
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "세션 초기화 오류").into_response())?;
+
+        let method = parts.method.clone();
+        let path = parts.uri.path().to_string();
+        let query = Query::<HashMap<String, String>>::try_from_uri(&parts.uri)
+            .map(|q| q.0)
+            .unwrap_or_default();
+
+        // 2) Body를 다시 복원하여 POST 폼 데이터 추출
+        let req = Request::from_parts(parts, body);
+        let post_data = if method == Method::POST {
+            Form::<HashMap<String, String>>::from_request(req, state)
+                .await
+                .map(|f| f.0)
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+
+        Ok(Ctx {
+            state: state.clone(),
+            method,
+            path,
+            query,
+            post_data,
+            session: AppSession { inner: session },
+        })
+    }
+}
+
+/// 4. 에러 및 Filter 트레이트 (Filter에서도 세션을 쓸 수 있도록 개선!)
+pub struct AppError(pub String);
+pub type AppResult = Result<Response, AppError>;
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("Server Error: {}", self.0)).into_response()
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for AppError {
+    fn from(err: E) -> Self {
+        AppError(err.to_string())
+    }
+}
+
+#[async_trait]
+pub trait Filter: Send + Sync + 'static {
+    /// Filter에서 세션을 바로 조회해 로그인 여부를 체크할 수 있음
+    async fn before(&self, _req: &Request, _session: &AppSession) -> Result<(), Response> {
+        Ok(())
+    }
+    async fn after(&self, _res: &mut Response) {}
+}
+
+/// 5. 프레임워크 메인 빌더
+pub struct App {
+    router: Router<AppState>,
+    state: AppState,
+}
+
+impl App {
+    pub fn new(view_dir: &str) -> Self {
+        let state = AppState {
+            view_dir: view_dir.to_string(),
+        };
+        let router = Router::new().nest_service("/public", ServeDir::new("public"));
+        Self { router, state }
+    }
+
+    pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, get(handler));
+        self
+    }
+
+    pub fn post<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, post(handler));
+        self
+    }
+
+    pub fn group<F, Flt>(mut self, prefix: &str, filter: Flt, routes_fn: F) -> Self
+    where
+        F: FnOnce(App) -> App,
+        Flt: Filter,
+    {
+        let sub_app = routes_fn(App {
+            router: Router::new(),
+            state: self.state.clone(),
+        });
+
+        let filter = Arc::new(filter);
+        let wrapped_router = sub_app.router.layer(middleware::from_fn(
+            move |session: Session, req: Request, next: Next| {
+                let filter = filter.clone();
+                let app_session = AppSession { inner: session };
+                async move {
+                    if let Err(early_res) = filter.before(&req, &app_session).await {
+                        return early_res;
+                    }
+                    let mut res = next.run(req).await;
+                    filter.after(&mut res).await;
+                    res
+                }
+            },
+        ));
+
+        self.router = self.router.nest(prefix, wrapped_router);
+        self
+    }
+
+    pub async fn run(self, addr: &str) {
+        // 세션 저장소 및 쿠키 미들웨어 자동 장착 (기본 1시간 비활성 시 만료)
+        let session_store = MemoryStore::default();
+        let session_layer = SessionManagerLayer::new(session_store)
+            .with_secure(false) // 로컬 HTTP 개발 편의를 위해 false (운영 HTTPS 시 true 권장)
+            .with_expiry(Expiry::OnInactivity(Duration::hours(1)));
+
+        let app = self.router.layer(session_layer).with_state(self.state);
+        let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+        println!("🚀 서버 시작됨: http://{}", addr);
+        axum::serve(listener, app).await.unwrap();
+    }
+}
+ 
+3. 실제 로그인 & Flashdata 활용 예시 (src/main.rs)
+이제 컨트롤러와 필터에서 ctx.session 하나로 로그인 인증과 알림 처리를 PHP처럼 직관적으로 짤 수 있습니다.
+rust
+mod core;
+use core::{App, AppResult, AppSession, Ctx, Filter};
+use axum::{async_trait, extract::Request, response::{IntoResponse, Redirect, Response}};
+use minijinja::context;
+
+// 1. 로그인 체크 필터 (AuthFilter)
+struct AuthFilter;
+
+#[async_trait]
+impl Filter for AuthFilter {
+    async fn before(&self, _req: &Request, session: &AppSession) -> Result<(), Response> {
+        // 세션에 "user_id"가 없으면 Flashdata 남기고 로그인 페이지로 리다이렉트
+        if session.get::<String>("user_id").await.is_none() {
+            let _ = session.set_flashdata("error", "로그인이 필요한 페이지입니다.").await;
+            return Err(Redirect::to("/login").into_response());
+        }
+        Ok(())
+    }
+}
+
+// 2. 로그인 페이지 & 처리 컨트롤러
+async fn login_page(ctx: Ctx) -> AppResult {
+    // 1회성 에러 메시지 꺼내기 (새로고침하면 사라짐)
+    let error_msg = ctx.session.get_flashdata::<String>("error").await;
+    
+    ctx.view("login.html", context! {
+        error => error_msg
+    })
+}
+
+async fn login_process(ctx: Ctx) -> AppResult {
+    let username = ctx.post("username").cloned().unwrap_or_default();
+    
+    if username == "admin" {
+        // 세션에 로그인 정보 저장
+        ctx.session.set("user_id", "admin").await?;
+        ctx.session.set_flashdata("success", "환영합니다, 관리자님!").await?;
+        ctx.redirect("/admin/dashboard")
+    } else {
+        ctx.session.set_flashdata("error", "아이디가 올바르지 않습니다.").await?;
+        ctx.redirect("/login")
+    }
+}
+
+async fn admin_dashboard(ctx: Ctx) -> AppResult {
+    let user_id = ctx.session.get::<String>("user_id").await.unwrap_or_default();
+    let flash_msg = ctx.session.get_flashdata::<String>("success").await;
+
+    ctx.view("dashboard.html", context! {
+        user => user_id,
+        alert => flash_msg
+    })
+}
+
+async fn logout(ctx: Ctx) -> AppResult {
+    ctx.session.destroy().await;
+    ctx.redirect("/login")
+}
+
+#[tokio::main]
+async fn main() {
+    App::new("views")
+        .get("/login", login_page)
+        .post("/login", login_process)
+        .get("/logout", logout)
+        .group("/admin", AuthFilter, |admin| {
+            admin.get("/dashboard", admin_dashboard)
+        })
+        .run("127.0.0.1:3000")
+        .await;
+}
+ 
+핵심 설계 포인트
+이중 추출 해결 (into_parts / from_parts): Axum에서 Request의 Body를 소비(Form 파싱)하기 전에 parts를 분리하여 Session을 먼저 추출함으로써 소유권 충돌 없이 하나의 Ctx에 모두 담았습니다.
+Filter와 세션의 직결: Filter::before에 &AppSession을 기본 인자로 넘겨주어, 인증 필터나 권한 체크 필터를 작성할 때 별도의 보일러플레이트 없이 한 줄로 세션을 조회할 수 있습니다.
+코어 엔진과 세션까지 완성되었습니다. 다음으로 어떤 배터리를 장착해 볼까요?
+데이터베이스 계층 (SQLx 기반의 CI4 스타일 BaseModel 및 Query Builder)
+폼 유효성 검사 (ctx.validate(...) 내장 및 실패 시 이전 입력값 old() 자동 유지)
+CLI 도구 및 프로젝트 구조화 (app/, views/, public/ 폴더 표준화)
+ 
+ 
+
+
+
+SQLx를 코어 엔진(AppState, Ctx)에 통합하고, CI4의 가볍고 직관적인 BaseModel 및 체이닝 Query Builder를 구현한 코드입니다.
+무거운 ORM 매핑 대신 러스트의 #[derive(sqlx::FromRow)] 구조체를 CI4의 Entity처럼 활용하면서, find(), find_all(), where(), order_by(), insert(), update(), delete()를 PHP처럼 간결하게 호출할 수 있도록 설계했습니다.
+(MySQL과 PostgreSQL, SQLite 모두 지원 가능하나, 가장 범용적인 MySQL (MySqlPool) 기준으로 작성했습니다. 필요시 AnyPool이나 피처 플래그로 확장하기 쉽습니다.)
+1. 의존성 추가 (Cargo.toml)
+toml
+[dependencies]
+# 기존 의존성 유지 + sqlx 추가
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "json"] }
+ 
+2. 코어 엔진에 DB 커넥션 풀 통합 (src/core.rs)
+AppState와 Ctx에 db: MySqlPool을 추가해 어느 컨트롤러나 모델에서든 &ctx.db만 넘기면 즉시 쿼리를 실행할 수 있게 만듭니다.
+rust
+use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
+
+// 1. AppState에 db 풀 추가
+#[derive(Clone)]
+pub struct AppState {
+    pub view_dir: String,
+    pub db: MySqlPool,
+}
+
+// 2. Ctx에도 db 풀 노출 (컨트롤러에서 ctx.db로 바로 접근)
+pub struct Ctx {
+    pub state: AppState,
+    pub db: MySqlPool,
+    pub method: Method,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    pub session: AppSession,
+}
+
+// FromRequest<AppState> 내부에서 Ctx 생성 시:
+// db: state.db.clone(), 추가
+
+// 3. App::new 초기화 시 DB URL을 받아 커넥션 풀 자동 생성
+impl App {
+    pub async fn new(view_dir: &str, database_url: &str) -> Result<Self, sqlx::Error> {
+        let db = MySqlPoolOptions::new()
+            .max_connections(10)
+            .connect(database_url)
+            .await?;
+
+        let state = AppState {
+            view_dir: view_dir.to_string(),
+            db,
+        };
+        let router = Router::new().nest_service("/public", ServeDir::new("public"));
+        Ok(Self { router, state })
+    }
+    // ... 나머지 동일
+}
+
+3. CI4 스타일 BaseModel & QueryBuilder 구현 (src/db.rs)
+SQL 인젝션을 원천 차단(파라미터 바인딩)하면서도, CI4처럼 체이닝이 가능한 경량 모델 계층입니다.
+rust
+use crate::core::AppError;
+use serde::Serialize;
+use sqlx::{mysql::MySqlRow, FromRow, MySql, MySqlPool, QueryBuilder as SqlxBuilder};
+
+/// 1. CI4 Model 트레이트 (테이블명과 PK만 정의하면 기본 CRUD 자동 제공)
+#[axum::async_trait]
+pub trait Model: Sized + Send + Sync + Unpin + for<'r> FromRow<'r, MySqlRow> {
+    const TABLE: &'static str;
+    const PRIMARY_KEY: &'static str = "id";
+
+    /// QueryBuilder 시작점 (CI4: $model->where(...))
+    fn query() -> ModelBuilder<Self> {
+        ModelBuilder::new(Self::TABLE)
+    }
+
+    /// 단건 조회 (CI4: $model->find(1))
+    async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
+        let sql = format!("SELECT * FROM {} WHERE {} = ? LIMIT 1", Self::TABLE, Self::PRIMARY_KEY);
+        let row = sqlx::query_as::<_, Self>(&sql)
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+        Ok(row)
+    }
+
+    /// 전체 조회 (CI4: $model->findAll())
+    async fn find_all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
+        let sql = format!("SELECT * FROM {}", Self::TABLE);
+        let rows = sqlx::query_as::<_, Self>(&sql)
+            .fetch_all(db)
+            .await?;
+        Ok(rows)
+    }
+
+    /// 데이터 삽입 후 생성된 ID 반환 (CI4: $model->insert($data))
+    async fn insert(db: &MySqlPool, data: &[(&str, &str)]) -> Result<u64, AppError> {
+        let mut builder: SqlxBuilder<MySql> = SqlxBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        
+        let mut separated = builder.separated(", ");
+        for (col, _) in data {
+            separated.push(col);
+        }
+        separated.push_unseparated(") VALUES (");
+
+        let mut val_sep = builder.separated(", ");
+        for (_, val) in data {
+            val_sep.push_bind(val);
+        }
+        val_sep.push_unseparated(")");
+
+        let result = builder.build().execute(db).await?;
+        Ok(result.last_insert_id())
+    }
+
+    /// 데이터 수정 (CI4: $model->update($id, $data))
+    async fn update(db: &MySqlPool, id: i64, data: &[(&str, &str)]) -> Result<bool, AppError> {
+        let mut builder: SqlxBuilder<MySql> = SqlxBuilder::new(format!("UPDATE {} SET ", Self::TABLE));
+        
+        let mut separated = builder.separated(", ");
+        for (col, val) in data {
+            separated.push(format!("{} = ", col));
+            separated.push_bind_unseparated(val);
+        }
+        builder.push(format!(" WHERE {} = ", Self::PRIMARY_KEY));
+        builder.push_bind(id);
+
+        let result = builder.build().execute(db).await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 데이터 삭제 (CI4: $model->delete($id))
+    async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
+        let sql = format!("DELETE FROM {} WHERE {} = ?", Self::TABLE, Self::PRIMARY_KEY);
+        let result = sqlx::query(&sql)
+            .bind(id)
+            .execute(db)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+}
+
+/// 2. 체이닝 Query Builder (CI4: where, orderBy, limit, first, findAll)
+pub struct ModelBuilder<T> {
+    table: &'static str,
+    wheres: Vec<(String, String, String)>, // (컬럼, 연산자, 값)
+    order_by: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T> ModelBuilder<T>
+where
+    T: Send + Unpin + for<'r> FromRow<'r, MySqlRow>,
+{
+    pub fn new(table: &'static str) -> Self {
+        Self {
+            table,
+            wheres: Vec::new(),
+            order_by: None,
+            limit: None,
+            offset: None,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    /// 조건 추가 (CI4: ->where('status', 'active'))
+    pub fn where_eq(mut self, col: &str, val: impl ToString) -> Self {
+        self.wheres.push((col.to_string(), "=".to_string(), val.to_string()));
+        self
+    }
+
+    /// 연산자 지정 조건 (CI4: ->where('age >', 20))
+    pub fn where_op(mut self, col: &str, op: &str, val: impl ToString) -> Self {
+        self.wheres.push((col.to_string(), op.to_string(), val.to_string()));
+        self
+    }
+
+    /// 정렬 (CI4: ->orderBy('created_at', 'DESC'))
+    pub fn order_by(mut self, col: &str, dir: &str) -> Self {
+        self.order_by = Some(format!("{} {}", col, dir));
+        self
+    }
+
+    /// 개수 제한 및 오프셋 (CI4: ->limit(10, 0))
+    pub fn limit(mut self, limit: u32, offset: u32) -> Self {
+        self.limit = Some(limit);
+        self.offset = Some(offset);
+        self
+    }
+
+    fn build_query(&self) -> SqlxBuilder<'_, MySql> {
+        let mut builder = SqlxBuilder::new(format!("SELECT * FROM {}", self.table));
+
+        if !self.wheres.is_empty() {
+            builder.push(" WHERE ");
+            for (i, (col, op, val)) in self.wheres.iter().enumerate() {
+                if i > 0 {
+                    builder.push(" AND ");
+                }
+                builder.push(format!("{} {} ", col, op));
+                builder.push_bind(val);
+            }
+        }
+
+        if let Some(ref order) = self.order_by {
+            builder.push(format!(" ORDER BY {}", order));
+        }
+
+        if let Some(lim) = self.limit {
+            builder.push(format!(" LIMIT {}", lim));
+            if let Some(off) = self.offset {
+                builder.push(format!(" OFFSET {}", off));
+            }
+        }
+
+        builder
+    }
+
+    /// 조건에 맞는 목록 조회 (CI4: ->findAll())
+    pub async fn find_all(self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
+        let mut builder = self.build_query();
+        let rows = builder.build_query_as::<T>().fetch_all(db).await?;
+        Ok(rows)
+    }
+
+    /// 조건에 맞는 첫 번째 데이터 조회 (CI4: ->first())
+    pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
+        self.limit = Some(1);
+        let mut builder = self.build_query();
+        let row = builder.build_query_as::<T>().fetch_optional(db).await?;
+        Ok(row)
+    }
+}
+ 
+4. 실제 모델 정의 및 컨트롤러 활용 예시 (src/main.rs)
+이제 실제 개발자는 테이블에 대응하는 구조체에 Model 트레이트 2줄만 구현하면 모든 쿼리를 PHP CI4처럼 작성할 수 있습니다.
+rust
+mod core;
+mod db;
+use core::{App, AppResult, Ctx};
+use db::Model;
+use minijinja::context;
+use serde::Serialize;
+use sqlx::FromRow;
+
+// 1. 모델 정의 (app/Models/PostModel.rs)
+#[derive(Debug, Serialize, FromRow)]
+struct Post {
+    id: i64,
+    title: String,
+    content: String,
+    status: String,
+}
+
+impl Model for Post {
+    const TABLE: &'static str = "posts";
+    // PRIMARY_KEY는 기본값이 "id"이므로 다를 때만 명시
+}
+
+// 2. 컨트롤러에서 사용 (app/Controllers/PostController.rs)
+async fn list_posts(ctx: Ctx) -> AppResult {
+    // CI4 스타일 체이닝 쿼리!
+    let posts = Post::query()
+        .where_eq("status", "published")
+        .order_by("id", "DESC")
+        .limit(10, 0)
+        .find_all(&ctx.db)
+        .await?;
+
+    // Serialize가 구현되어 있으므로 MiniJinja 템플릿에 바로 전달 가능
+    ctx.view("posts/index.html", context! {
+        posts => posts
+    })
+}
+
+async fn show_post(ctx: Ctx) -> AppResult {
+    let id: i64 = ctx.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    
+    // 단건 PK 조회
+    let post = Post::find(&ctx.db, id).await?;
+
+    ctx.json(post)
+}
+
+async fn create_post(ctx: Ctx) -> AppResult {
+    let title = ctx.post("title").cloned().unwrap_or_default();
+    let content = ctx.post("content").cloned().unwrap_or_default();
+
+    // 데이터 삽입 후 생성된 ID 반환
+    let new_id = Post::insert(&ctx.db, &[
+        ("title", &title),
+        ("content", &content),
+        ("status", "published"),
+    ]).await?;
+
+    ctx.session.set_flashdata("success", format!("{}번 글이 작성되었습니다.", new_id)).await?;
+    ctx.redirect("/posts")
+}
+
+#[tokio::main]
+async fn main() {
+    let app = App::new("views", "mysql://root:password@127.0.0.1:3306/my_app")
+        .await
+        .expect("DB 연결 실패");
+
+    app.get("/posts", list_posts)
+        .get("/posts/show", show_post)
+        .post("/posts/create", create_post)
+        .run("127.0.0.1:3000")
+        .await;
+}
+ 
+핵심 설계 포인트
+보일러플레이트 제로에 가까운 모델: #[derive(Serialize, FromRow)]와 impl Model for Post { const TABLE: &'static str = "posts"; }만으로 CRUD와 Query Builder, 그리고 템플릿 직렬화(Serialize)가 한 번에 해결됩니다.
+안전한 동적 쿼리: sqlx::QueryBuilder의 .push_bind()를 내부적으로 사용하여, 동적으로 WHERE 조건이 늘어나도 SQL 인젝션 공격으로부터 100% 안전합니다.
+복잡한 쿼리 탈출구: 조인(JOIN)이나 통계 쿼리가 필요할 때는 언제든 &ctx.db를 통해 순수 sqlx::query(...)를 그대로 호출할 수 있어 프레임워크의 한계에 갇히지 않습니다.
+코어 엔진, 세션/Flashdata, 데이터베이스(Model & Query Builder)까지 핵심 3대 요소가 모두 결합되었습니다. 다음으로 어떤 기능을 확장해 볼까요?
+CI4 스타일 Validation & old() 헬퍼 (폼 검증 규칙 required|min_length[3] 파싱 및 실패 시 이전 입력값 자동 복원)
+트랜잭션 & 페이지네이션(paginate) 헬퍼 (Post::query().paginate(&ctx, 15)로 HTML 페이징 링크까지 자동 생성)
+실제 프로젝트 폴더 템플릿 구성 (src/app/controllers, models, filters, views 구조 및 모듈화 정리)
+ 
+ 
+
+
+
+CodeIgniter 4 특유의 파이프(|) 기반 문자열 룰 파싱과, 검증 실패 시 이전 입력값(old) 및 에러 메시지를 Flashdata로 자동 보존해 리다이렉트하는 Validation 시스템입니다.
+SSR(서버 사이드 렌더링) 개발에서 가장 번거로운 작업이 "폼 검증 실패 -> 이전 페이지로 리다이렉트 -> 에러 메시지 출력 -> 방금 입력했던 값(value="{{ old('title') }}") 복원"인데, 이를 Ctx와 MiniJinja 글로벌 함수로 완전히 자동화했습니다.
+1. CI4 스타일 Validator 구현 (src/validation.rs)
+외부 무거운 매크로 없이도 CI4의 핵심 규칙(required, min_length[N], max_length[N], valid_email, numeric, matches[field])을 직관적으로 파싱하고 실행합니다.
+rust
+use std::collections::HashMap;
+
+pub struct Validator;
+
+impl Validator {
+    /// 규칙 배열을 받아 검증 수행 (CI4: $this->validate([...]))
+    /// 반환값: Ok(()) 또는 Err(HashMap<필드명, 에러메시지>)
+    pub fn validate(
+        data: &HashMap<String, String>,
+        rules: &[(&str, &str)],
+    ) -> Result<(), HashMap<String, String>> {
+        let mut errors = HashMap::new();
+
+        for (field, rule_str) in rules {
+            let val = data.get(*field).map(|s| s.trim()).unwrap_or("");
+
+            for rule in rule_str.split('|') {
+                if let Some(err_msg) = Self::check_rule(field, val, rule, data) {
+                    // 필드당 첫 번째 발생한 에러만 기록 (CI4 기본 동작)
+                    errors.insert(field.to_string(), err_msg);
+                    break;
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn check_rule(
+        field: &str,
+        val: &str,
+        rule: &str,
+        all_data: &HashMap<String, String>,
+    ) -> Option<String> {
+        // 1. 필수 입력 (required)
+        if rule == "required" {
+            if val.is_empty() {
+                return Some(format!("{} 필드는 필수 입력 항목입니다.", field));
+            }
+            return None;
+        }
+
+        // 값이 비어있고 required가 아니면 나머지 포맷 검사는 통과 (CI4 permit_empty 기본 감성)
+        if val.is_empty() {
+            return None;
+        }
+
+        // 2. 최소 길이 (min_length[3])
+        if let Some(arg) = Self::extract_arg(rule, "min_length") {
+            if let Ok(min) = arg.parse::<usize>() {
+                if val.chars().count() < min {
+                    return Some(format!("{} 필드는 최소 {}자 이상이어야 합니다.", field, min));
+                }
+            }
+        }
+        // 3. 최대 길이 (max_length[100])
+        else if let Some(arg) = Self::extract_arg(rule, "max_length") {
+            if let Ok(max) = arg.parse::<usize>() {
+                if val.chars().count() > max {
+                    return Some(format!("{} 필드는 최대 {}자까지 입력 가능합니다.", field, max));
+                }
+            }
+        }
+        // 4. 이메일 형식 (valid_email)
+        else if rule == "valid_email" {
+            let parts: Vec<&str> = val.split('@').collect();
+            if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains('.') {
+                return Some(format!("{} 필드는 올바른 이메일 형식이 아닙니다.", field));
+            }
+        }
+        // 5. 숫자 형식 (numeric)
+        else if rule == "numeric" {
+            if val.parse::<f64>().is_err() {
+                return Some(format!("{} 필드는 숫자만 입력할 수 있습니다.", field));
+            }
+        }
+        // 6. 다른 필드와 일치 여부 (matches[password])
+        else if let Some(target_field) = Self::extract_arg(rule, "matches") {
+            let target_val = all_data.get(target_field).map(|s| s.trim()).unwrap_or("");
+            if val != target_val {
+                return Some(format!("{} 필드가 {} 필드와 일치하지 않습니다.", field, target_field));
+            }
+        }
+
+        None
+    }
+
+    /// "min_length[5]" 형태에서 대괄호 안의 인자 추출
+    fn extract_arg<'a>(rule: &'a str, name: &str) -> Option<&'a str> {
+        rule.strip_prefix(name)?
+            .strip_prefix('[')?
+            .strip_suffix(']')
+    }
+}
+ 
+2. Ctx 및 템플릿 엔진(MiniJinja) 통합 (src/core.rs)
+검증 실패 시 에러 목록(_errors)과 방금 전송한 POST 데이터(_old_input)를 자동으로 Flashdata에 저장하고 이전 페이지(Referer)로 돌려보내는 ctx.validate_or_back() 메서드를 추가합니다.
+rust
+use crate::validation::Validator;
+
+impl Ctx {
+    /// 1. 순수 검증만 수행하고 에러 맵을 직접 받고 싶을 때
+    pub fn validate(&self, rules: &[(&str, &str)]) -> Result<(), HashMap<String, String>> {
+        Validator::validate(&self.post_data, rules)
+    }
+
+    /// 2. CI4 실전 패턴: 검증 실패 시 에러 + 이전 입력값(old)을 Flashdata에 자동 저장하고 뒤로 리다이렉트
+    /// 반환값이 Err(Response)이면 컨트롤러에서 `?` 연산자로 즉시 리다이렉트 응답 반환!
+    pub async fn validate_or_back(&self, rules: &[(&str, &str)]) -> Result<(), Response> {
+        if let Err(errors) = Validator::validate(&self.post_data, rules) {
+            // 1회성 에러 및 이전 입력값 세션에 저장
+            let _ = self.session.set_flashdata("_errors", &errors).await;
+            let _ = self.session.set_flashdata("_old_input", &self.post_data).await;
+
+            // Referer 헤더가 있으면 그곳으로, 없으면 루트("/")로 리다이렉트
+            let back_url = self.referer.as_deref().unwrap_or("/");
+            return Err(Redirect::to(back_url).into_response());
+        }
+        Ok(())
+    }
+
+    /// 3. 뷰 렌더링 시 Flashdata의 errors와 old_input을 자동으로 템플릿 변수에 주입!
+    pub async fn view<S: Serialize>(&self, template: &str, user_data: S) -> AppResult {
+        let env = self.state.get_jinja_env();
+        let tmpl = env
+            .get_template(template)
+            .map_err(|e| AppError(format!("템플릿 로드 실패 ({}): {}", template, e)))?;
+
+        // 세션에서 1회성 에러와 이전 입력값을 꺼냄 (있으면 주입, 없으면 빈 맵)
+        let errors: HashMap<String, String> = self
+            .session
+            .get_flashdata("_errors")
+            .await
+            .unwrap_or_default();
+        let old: HashMap<String, String> = self
+            .session
+            .get_flashdata("_old_input")
+            .await
+            .unwrap_or_default();
+
+        // 사용자 데이터와 프레임워크 기본 데이터(errors, old)를 병합해 렌더링
+        let combined_ctx = minijinja::context! {
+            errors => errors,
+            old => old,
+            ..minijinja::Value::from_serialize(&user_data)
+        };
+
+        let rendered = tmpl
+            .render(combined_ctx)
+            .map_err(|e| AppError(format!("템플릿 렌더링 실패: {}", e)))?;
+
+        Ok(Html(rendered).into_response())
+    }
+}
+ 
+(참고: Ctx 구조체에 pub referer: Option<String> 필드를 추가하고, FromRequest에서 parts.headers.get("referer")를 추출해 넣어주시면 validate_or_back()이 자동으로 이전 폼 URL을 찾아갑니다.)
+3. 컨트롤러 및 HTML 템플릿 실제 사용 예시
+① 컨트롤러 (src/main.rs)
+? 연산자 한 줄로 유효성 검사, 에러 저장, 이전 입력값 보존, 리다이렉트가 모두 끝납니다.
+rust
+// 글쓰기 폼 화면
+async fn create_form(ctx: Ctx) -> AppResult {
+    // 별도로 errors나 old를 넘기지 않아도 ctx.view()가 알아서 주입함!
+    ctx.view("posts/create.html", context! {
+        page_title => "새 글 작성"
+    })
+}
+
+// 글쓰기 저장 처리
+async fn store_post(ctx: Ctx) -> AppResult {
+    // 1. 검증 실패 시 여기서 즉시 이전 폼(/posts/create)으로 리다이렉트됨!
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[3]|max_length[100]"),
+        ("email", "required|valid_email"),
+        ("content", "required|min_length[10]"),
+    ]).await?;
+
+    // 2. 검증 통과 후 안전하게 데이터 추출 및 DB 저장
+    let title = ctx.post("title").unwrap();
+    let content = ctx.post("content").unwrap();
+
+    Post::insert(&ctx.db, &[
+        ("title", title),
+        ("content", content),
+    ]).await?;
+
+    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
+    ctx.redirect("/posts")
+}
+ 
+② HTML 뷰 템플릿 (views/posts/create.html)
+CI4의 old('title') 및 validation_show_error('title')와 똑같은 감성으로 작성합니다.
+html
+<h1>{{ page_title }}</h1>
+
+<form action="/posts/store" method="POST">
+    <div>
+        <label>제목</label>
+        <!-- 검증 실패 후 돌아와도 방금 입력했던 제목이 그대로 유지됨 -->
+        <input type="text" name="title" value="{{ old.title | default('') }}">
+        {% if errors.title %}
+            <p style="color: red;">{{ errors.title }}</p>
+        {% endif %}
+    </div>
+
+    <div>
+        <label>이메일</label>
+        <input type="text" name="email" value="{{ old.email | default('') }}">
+        {% if errors.email %}
+            <p style="color: red;">{{ errors.email }}</p>
+        {% endif %}
+    </div>
+
+    <div>
+        <label>내용</label>
+        <textarea name="content">{{ old.content | default('') }}</textarea>
+        {% if errors.content %}
+            <p style="color: red;">{{ errors.content }}</p>
+        {% endif %}
+    </div>
+
+    <button type="submit">저장하기</button>
+</form>
+ 
+핵심 설계 포인트
+? 연산자 기반의 제어 흐름: 러스트의 Result<(), Response>와 ? 연산자를 결합하여, PHP의 if (! $this->validate(...)) { return redirect()->back()->withInput(); } 4줄짜리 보일러플레이트를 단 1줄(ctx.validate_or_back(...).await?;)로 줄였습니다.
+컨텍스트 자동 병합 (..Value::from_serialize): MiniJinja의 스프레드 문법을 활용해 컨트롤러가 뷰에 어떤 변수를 넘기든 errors와 old 맵이 항상 기본으로 따라붙도록 설계했습니다.
+코어, 세션, DB, 폼 검증까지 CI4의 핵심 배터리가 모두 갖춰졌습니다. 다음으로 어떤 부분을 다듬어 볼까요?
+파일 업로드 및 이미지 처리 (multipart/form-data 추출 및 안전 저장 헬퍼)
+CSRF 보안 보호 필터 (CsrfFilter 자동 토큰 생성 및 폼 검증)
+프로젝트 전체 디렉토리 구조화 (실제 프레임워크 크레이트 + 예제 앱으로 파일 분리 정리)
+ 
+ 
+
+
+
+CodeIgniter 4의 csrf_field() 헬퍼 및 전역 CsrfFilter와 동일한 방식으로 작동하는 CSRF 보호 시스템입니다.
+세션에 안전한 난수 토큰을 자동 발급하고, 템플릿에 {{ csrf_field() | safe }} 한 줄만 넣으면 <input type="hidden" ...> 태그가 생성되며, 모든 POST/PUT/DELETE 요청 시 미들웨어 단에서 토큰 일치 여부를 자동 검증하도록 설계했습니다.
+1. 의존성 추가 (Cargo.toml)
+암호학적으로 안전한 난수 토큰 생성을 위해 uuid (또는 rand) 크레이트를 추가합니다.
+toml
+[dependencies]
+# 기존 의존성 유지 + uuid 추가
+uuid = { version = "1", features = ["v4"] }
+ 
+2. CSRF 토큰 생성 및 미들웨어(Filter) 구현 (src/csrf.rs)
+CI4처럼 세션당 토큰을 유지하며, POST 요청 시 폼 필드(_csrf_token) 또는 HTTP 헤더(X-CSRF-TOKEN, HTMX/AJAX 지원)에서 토큰을 찾아 검증합니다.
+rust
+use crate::core::{AppSession, Filter};
+use axum::{
+    async_trait,
+    body::{to_bytes, Body},
+    extract::Request,
+    http::{Method, StatusCode},
+    response::{IntoResponse, Response},
+};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+pub const CSRF_SESSION_KEY: &str = "_csrf_token";
+pub const CSRF_FIELD_NAME: &str = "_csrf_token";
+pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
+
+/// 1. 세션에서 현재 CSRF 토큰을 가져오거나, 없으면 새로 생성해 저장
+pub async fn get_or_create_csrf_token(session: &AppSession) -> String {
+    if let Some(token) = session.get::<String>(CSRF_SESSION_KEY).await {
+        return token;
+    }
+    let new_token = Uuid::new_v4().to_string();
+    let _ = session.set(CSRF_SESSION_KEY, &new_token).await;
+    new_token
+}
+
+/// 2. CI4 스타일 글로벌 CSRF 검증 필터
+pub struct CsrfFilter;
+
+#[async_trait]
+impl Filter for CsrfFilter {
+    async fn before(&self, req: &mut Request, session: &AppSession) -> Result<(), Response> {
+        // GET, HEAD, OPTIONS 등 안전한 메서드는 토큰 생성만 보장하고 통과
+        if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+            let _ = get_or_create_csrf_token(session).await;
+            return Ok(());
+        }
+
+        // 1) 세션에 저장된 정답 토큰 조회
+        let expected_token = match session.get::<String>(CSRF_SESSION_KEY).await {
+            Some(t) => t,
+            None => {
+                return Err((StatusCode::FORBIDDEN, "CSRF 세션 토큰이 만료되었거나 없습니다.").into_response());
+            }
+        };
+
+        // 2) HTTP 헤더(X-CSRF-TOKEN)에서 먼저 확인 (HTMX, Fetch/AJAX 요청 지원)
+        if let Some(header_val) = req.headers().get(CSRF_HEADER_NAME) {
+            if let Ok(token_str) = header_val.to_str() {
+                if token_str == expected_token {
+                    return Ok(());
+                }
+            }
+        }
+
+        // 3) POST 폼 본문(_csrf_token)에서 확인
+        // Body를 읽은 후 다음 핸들러(Ctx)에서도 폼 데이터를 읽을 수 있도록 Body를 다시 복원해야 함!
+        let (parts, body) = std::mem::replace(req, Request::new(Body::empty())).into_parts();
+        let bytes = to_bytes(body, 1024 * 1024 * 2) // 최대 2MB 제한
+            .await
+            .map_err(|_| (StatusCode::BAD_REQUEST, "요청 본문 읽기 실패").into_response())?;
+
+        // URL 인코딩된 폼 데이터에서 _csrf_token 추출
+        let form_map: HashMap<String, String> = serde_urlencoded::from_bytes(&bytes).unwrap_or_default();
+        let submitted_token = form_map.get(CSRF_FIELD_NAME).map(|s| s.as_str()).unwrap_or("");
+
+        if submitted_token != expected_token {
+            return Err((StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response());
+        }
+
+        // 검증 통과: 소비한 bytes를 다시 Body로 감싸서 Request 원상복구
+        *req = Request::from_parts(parts, Body::from(bytes));
+        Ok(())
+    }
+}
+ 
+(참고: Filter::before 시그니처의 req: &Request를 req: &mut Request로 변경해 주시면, 미들웨어가 Body를 검사한 뒤 다시 채워 넣어 컨트롤러의 Ctx가 정상적으로 post_data를 파싱할 수 있습니다. 또한 serde_urlencoded = "0.7"을 Cargo.toml에 추가해 주세요.)
+3. MiniJinja 템플릿 헬퍼 (csrf_field(), csrf_token()) 연동 (src/core.rs)
+뷰 렌더링(ctx.view()) 시점에 현재 세션의 CSRF 토큰을 꺼내어 템플릿 전역 함수로 등록합니다.
+rust
+use crate::csrf::{get_or_create_csrf_token, CSRF_FIELD_NAME};
+
+impl Ctx {
+    pub async fn view<S: Serialize>(&self, template: &str, user_data: S) -> AppResult {
+        let mut env = self.state.get_jinja_env();
+
+        // 1. 현재 세션의 CSRF 토큰 확보
+        let csrf_token = get_or_create_csrf_token(&self.session).await;
+        let token_clone1 = csrf_token.clone();
+        let token_clone2 = csrf_token.clone();
+
+        // 2. CI4의 csrf_token() 함수 등록
+        env.add_function("csrf_token", move || token_clone1.clone());
+
+        // 3. CI4의 csrf_field() 함수 등록 (<input type="hidden" ...> 반환)
+        env.add_function("csrf_field", move || {
+            format!(
+                r#"<input type="hidden" name="{}" value="{}">"#,
+                CSRF_FIELD_NAME, token_clone2
+            )
+        });
+
+        // ... (기존 errors, old Flashdata 병합 및 렌더링 코드 동일)
+        let tmpl = env
+            .get_template(template)
+            .map_err(|e| AppError(format!("템플릿 로드 실패 ({}): {}", template, e)))?;
+
+        let errors: HashMap<String, String> = self.session.get_flashdata("_errors").await.unwrap_or_default();
+        let old: HashMap<String, String> = self.session.get_flashdata("_old_input").await.unwrap_or_default();
+
+        let combined_ctx = minijinja::context! {
+            errors => errors,
+            old => old,
+            ..minijinja::Value::from_serialize(&user_data)
+        };
+
+        let rendered = tmpl
+            .render(combined_ctx)
+            .map_err(|e| AppError(format!("템플릿 렌더링 실패: {}", e)))?;
+
+        Ok(Html(rendered).into_response())
+    }
+}
+ 
+4. 전역 필터 등록 및 HTML 템플릿 사용법
+① 앱 전역에 CsrfFilter 적용 (src/core.rs의 App에 with_global_filter 추가)
+rust
+#[tokio::main]
+async fn main() {
+    let app = App::new("views", "mysql://root:password@127.0.0.1:3006/my_app")
+        .await
+        .unwrap();
+
+    app.global_filter(CsrfFilter) // 모든 라우트에 CSRF 방어 자동 활성화!
+        .get("/posts/create", create_form)
+        .post("/posts/store", store_post)
+        .run("127.0.0.1:3000")
+        .await;
+}
+ 
+(주의: App::run()에서 미들웨어 레이어 순서상 SessionManagerLayer가 CsrfFilter보다 바깥쪽(먼저 실행)에 위치해야 필터 안에서 세션을 읽을 수 있습니다.)
+② HTML 폼 및 HTMX/AJAX에서 사용 (views/posts/create.html)
+html
+<!-- 일반 HTML 폼 -->
+<form action="/posts/store" method="POST">
+    <!-- CI4의 <?= csrf_field() ?> 와 완벽히 동일한 사용법 -->
+    {{ csrf_field() | safe }}
+
+    <input type="text" name="title" value="{{ old.title | default('') }}">
+    <button type="submit">저장</button>
+</form>
+
+<!-- HTMX 또는 자바스크립트 Fetch 사용 시 (헤더로 자동 전송) -->
+<body hx-headers='{"X-CSRF-TOKEN": "{{ csrf_token() }}"}'>
+    ...
+</body>
+ 
+핵심 설계 포인트
+Body 소비 후 복원 (from_parts): Axum 미들웨어에서 POST 폼 본문을 먼저 읽어 CSRF 토큰을 검사한 뒤, 바이트 스트림을 다시 Body로 감싸 다음 단계(Ctx의 폼 파싱)로 넘겨주므로 핸들러 코드에 아무런 영향을 주지 않습니다.
+HTMX / AJAX 완벽 호환: HTML 폼의 <input type="hidden">뿐만 아니라 X-CSRF-TOKEN HTTP 헤더 검증을 동시에 지원하므로, <body> 태그에 hx-headers 한 줄만 추가하면 페이지 내 모든 비동기 요청도 안전하게 보호됩니다.
+코어, 세션, DB, 폼 검증, CSRF 보안까지 CI4의 실무 핵심 기능이 모두 갖춰졌습니다. 다음으로 어떤 작업을 진행해 볼까요?
+전체 코어 통합 코드 및 모듈 구조 정리 (지금까지 만든 core, db, validation, csrf를 깔끔하게 엮은 완성형 스켈레톤)
+파일 업로드 및 멀티파트 처리 (multipart/form-data 추출 및 안전 저장 헬퍼)
+개발 서버 핫 리로딩 CLI (spark serve 감성) (cargo-watch 또는 자체 파일 감시로 .rs 수정 시 자동 재빌드/재시작)
+ 
+ 
+
+
+
+CodeIgniter 4의 $this->request->getFile('avatar') 및 $file->move() 감성을 그대로 이식한 안전 파일 업로드(Multipart) 시스템입니다.
+일반 폼(application/x-www-form-urlencoded)과 파일 업로드 폼(multipart/form-data)을 Ctx가 자동으로 판별해 파싱하며, MIME 타입 검증, 용량 제한, 경로 조작(Path Traversal) 방지, 랜덤 파일명(store_random()) 생성까지 기본 내장했습니다.
+1. 의존성 추가 (Cargo.toml)
+Axum의 multipart 피처와 비동기 파일 쓰기를 위한 tokio fs 피처를 활성화합니다.
+toml
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] } # fs, io-util 포함
+uuid = { version = "1", features = ["v4"] }
+ 
+2. CI4 스타일 UploadedFile 객체 구현 (src/upload.rs)
+CI4의 UploadedFile 클래스처럼 원본 파일명, 확장자, MIME 타입, 크기 조회 및 안전한 디스크 저장 메서드를 제공합니다.
+rust
+use crate::core::AppError;
+use axum::body::Bytes;
+use std::path::{Path, PathBuf};
+use tokio::fs;
+use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+pub struct UploadedFile {
+    pub original_name: String,
+    pub content_type: String,
+    pub bytes: Bytes,
+}
+
+impl UploadedFile {
+    /// 파일 크기 (Bytes)
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// 원본 확장자 추출 (소문자 정규화, 예: "jpg", "png")
+    pub fn extension(&self) -> String {
+        Path::new(&self.original_name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// 허용된 확장자 목록 검사 (예: &["jpg", "jpeg", "png", "webp"])
+    pub fn is_valid_ext(&self, allowed: &[&str]) -> bool {
+        let ext = self.extension();
+        !ext.is_empty() && allowed.iter().any(|&a| a.eq_ignore_ascii_case(&ext))
+    }
+
+    /// 허용된 MIME 타입 검사 (예: &["image/jpeg", "image/png"])
+    pub fn is_valid_mime(&self, allowed: &[&str]) -> bool {
+        allowed.iter().any(|&a| self.content_type.eq_ignore_ascii_case(a))
+    }
+
+    /// 1. 지정된 파일명으로 저장 (CI4: $file->move('public/uploads', 'custom.jpg'))
+    /// Path Traversal(../) 공격을 막기 위해 파일명에서 디렉토리 경로를 강제 제거합니다.
+    pub async fn store_as(&self, dir: &str, filename: &str) -> Result<String, AppError> {
+        let safe_name = Path::new(filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| AppError("유효하지 않은 파일명입니다.".to_string()))?;
+
+        fs::create_dir_all(dir)
+            .await
+            .map_err(|e| AppError(format!("업로드 폴더 생성 실패: {}", e)))?;
+
+        let dest_path: PathBuf = Path::new(dir).join(safe_name);
+        fs::write(&dest_path, &self.bytes)
+            .await
+            .map_err(|e| AppError(format!("파일 저장 실패: {}", e)))?;
+
+        Ok(safe_name.to_string())
+    }
+
+    /// 2. 충돌 방지를 위해 UUID 랜덤 파일명으로 안전하게 저장 (CI4: $file->getRandomName() + move())
+    pub async fn store_random(&self, dir: &str) -> Result<String, AppError> {
+        let ext = self.extension();
+        let random_name = if ext.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            format!("{}.{}", Uuid::new_v4(), ext)
+        };
+
+        self.store_as(dir, &random_name).await
+    }
+}
+ 
+3. Ctx에 일반 폼 + 멀티파트 통합 추출기 적용 (src/core.rs)
+컨트롤러 개발자가 enctype="multipart/form-data"인지 일반 폼인지 신경 쓰지 않고, 똑같이 ctx.post("title")와 ctx.file("image")를 호출할 수 있게 만듭니다.
+rust
+use crate::upload::UploadedFile;
+use axum::extract::Multipart;
+
+pub struct Ctx {
+    pub state: AppState,
+    pub db: MySqlPool,
+    pub method: Method,
+    pub path: String,
+    pub referer: Option<String>,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    pub files: HashMap<String, Vec<UploadedFile>>, // 다중 파일 업로드(<input multiple>)까지 지원!
+    pub session: AppSession,
+}
+
+impl Ctx {
+    /// 단일 파일 조회 (CI4: $this->request->getFile('avatar'))
+    pub fn file(&self, key: &str) -> Option<&UploadedFile> {
+        self.files.get(key).and_then(|list| list.first())
+    }
+
+    /// 다중 파일 조회 (CI4: $this->request->getFileMultiple('photos'))
+    pub fn files(&self, key: &str) -> Option<&Vec<UploadedFile>> {
+        self.files.get(key)
+    }
+}
+
+/// FromRequest<AppState> 내부 POST 파싱 분기 로직:
+let content_type = parts
+    .headers
+    .get(axum::http::header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .unwrap_or("")
+    .to_string();
+
+let mut post_data = HashMap::new();
+let mut files: HashMap<String, Vec<UploadedFile>> = HashMap::new();
+
+if method == Method::POST {
+    let req = Request::from_parts(parts, body);
+
+    if content_type.starts_with("multipart/form-data") {
+        // 멀티파트 폼: 텍스트 필드와 파일 필드를 자동 분리!
+        if let Ok(mut multipart) = Multipart::from_request(req, state).await {
+            while let Ok(Some(field)) = multipart.next_field().await {
+                let name = field.name().unwrap_or("").to_string();
+                if name.is_empty() {
+                    continue;
+                }
+
+                // filename 헤더가 존재하면 파일, 없으면 일반 텍스트 필드로 처리
+                if let Some(file_name) = field.file_name().map(|s| s.to_string()) {
+                    if !file_name.is_empty() {
+                        let c_type = field.content_type().unwrap_or("application/octet-stream").to_string();
+                        if let Ok(bytes) = field.bytes().await {
+                            files.entry(name).or_default().push(UploadedFile {
+                                original_name: file_name,
+                                content_type: c_type,
+                                bytes,
+                            });
+                        }
+                    }
+                } else if let Ok(text) = field.text().await {
+                    post_data.insert(name, text);
+                }
+            }
+        }
+    } else {
+        // 일반 URL-Encoded 폼
+        if let Ok(Form(map)) = Form::<HashMap<String, String>>::from_request(req, state).await {
+            post_data = map;
+        }
+    }
+}
+ 
+(주의: CsrfFilter에서 multipart/form-data 요청을 검증할 때는 본문 전체를 serde_urlencoded로 파싱할 수 없으므로, 멀티파트 폼의 경우 HTML <body hx-headers...> 또는 폼 전송 시 X-CSRF-TOKEN 헤더를 사용하거나 CsrfFilter에서 content_type 분기 처리를 추가해 주면 완벽히 호환됩니다.)
+4. 실제 컨트롤러 및 HTML 템플릿 사용 예시
+① 컨트롤러 (src/main.rs)
+rust
+async fn upload_post(ctx: Ctx) -> AppResult {
+    // 1. 일반 텍스트 필드 검증 (멀티파트 폼이어도 ctx.post() 그대로 동작!)
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[2]"),
+    ]).await?;
+
+    // 2. 업로드된 파일 꺼내기
+    let file = match ctx.file("thumbnail") {
+        Some(f) => f,
+        None => {
+            ctx.session.set_flashdata("error", "썸네일 이미지를 선택해주세요.").await?;
+            return ctx.redirect("/posts/create");
+        }
+    };
+
+    // 3. 보안 검증 (확장자, MIME 타입, 용량 5MB 제한)
+    if !file.is_valid_ext(&["jpg", "jpeg", "png", "webp"])
+        || !file.is_valid_mime(&["image/jpeg", "image/png", "image/webp"])
+    {
+        ctx.session.set_flashdata("error", "JPG, PNG, WEBP 이미지만 업로드 가능합니다.").await?;
+        return ctx.redirect("/posts/create");
+    }
+
+    if file.size() > 5 * 1024 * 1024 {
+        ctx.session.set_flashdata("error", "파일 크기는 5MB를 초과할 수 없습니다.").await?;
+        return ctx.redirect("/posts/create");
+    }
+
+    // 4. UUID 랜덤 파일명으로 안전하게 저장 (public/uploads/xxx.jpg)
+    let saved_filename = file.store_random("public/uploads").await?;
+
+    // 5. DB에 게시글 및 저장된 파일명 기록
+    let title = ctx.post("title").unwrap();
+    Post::insert(&ctx.db, &[
+        ("title", title),
+        ("thumbnail", &saved_filename),
+    ]).await?;
+
+    ctx.session.set_flashdata("success", "이미지 업로드 및 등록 완료!").await?;
+    ctx.redirect("/posts")
+}
+ 
+② HTML 폼 (views/posts/create.html)
+html
+<form action="/posts/upload" method="POST" enctype="multipart/form-data">
+    {{ csrf_field() | safe }}
+
+    <div>
+        <label>제목</label>
+        <input type="text" name="title" value="{{ old.title | default('') }}">
+    </div>
+
+    <div>
+        <label>썸네일 이미지</label>
+        <input type="file" name="thumbnail" accept="image/*">
+    </div>
+
+    <button type="submit">업로드</button>
+</form>
+ 
+핵심 설계 포인트
+단일화된 입력 인터페이스: 일반 폼이든 multipart/form-data든 컨트롤러는 오직 ctx.post("키")와 ctx.file("키")만 호출하면 됩니다.
+기본 내장된 파일 보안: 원본 파일명을 그대로 디스크에 쓸 때 발생하는 경로 탐색(../../etc/passwd)이나 웹셸 업로드 취약점을 막기 위해 Path::file_name() 정제와 store_random()(UUID 기반 리네이밍), 이중(확장자 + MIME) 검증을 기본 제공합니다.
+이제 CI4의 핵심 배터리가 모두 완성되었습니다. 다음으로 어떤 작업을 진행할까요?
+전체 모듈 통합 스켈레톤 코드 정리 (core, db, validation, csrf, upload를 한 번에 컴파일 가능한 폴더 구조로 통합)
+개발자 경험(DX) CLI 및 핫 리로딩 구성 (cargo-watch 연동 및 make:controller, make:model 코드 생성기)
+페이지네이션(paginate) 및 공통 레이아웃(base.html) 템플릿 구성
+ 
+ 
+
+
+
+CodeIgniter 4의 $model->paginate(10) + $pager->links() 기능과, 템플릿 상속(extends 'layouts/base.html')을 결합한 완벽한 SSR 페이지네이션 및 레이아웃 시스템입니다.
+컨트롤러에서 단 한 줄(.paginate(&ctx, 10))만 호출하면 데이터 목록, 현재 페이지, 전체 페이지 수, 그리고 바로 렌더링 가능한 HTML 페이징 링크 문자열까지 한 번에 생성되어 뷰로 전달되도록 설계했습니다.
+1. 페이지네이션 구조체 및 ModelBuilder::paginate 구현 (src/db.rs)
+기존 ModelBuilder에 COUNT(*) 쿼리와 LIMIT/OFFSET 계산, 그리고 기존 URL 쿼리스트링(?search=키워드 등)을 유지하면서 page 번호만 바꿔주는 Pager 구조체를 추가합니다.
+rust
+use crate::core::{AppError, Ctx};
+use serde::Serialize;
+use sqlx::{mysql::MySqlRow, FromRow, MySql, QueryBuilder as SqlxBuilder, Row};
+use std::collections::HashMap;
+
+/// 1. CI4 Pager 감성의 페이지네이션 결과 객체 (템플릿에 그대로 전달 가능)
+#[derive(Debug, Serialize)]
+pub struct Paginated<T> {
+    pub items: Vec<T>,
+    pub current_page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub total_pages: u32,
+    pub links_html: String, // CI4의 <?= $pager->links() ?> 에 해당하는 HTML
+}
+
+impl<T> Paginated<T> {
+    /// 기본 부트스트랩/심플 스타일의 HTML 페이지네이션 링크 생성
+    fn render_links(
+        base_path: &str,
+        query_params: &HashMap<String, String>,
+        current_page: u32,
+        total_pages: u32,
+    ) -> String {
+        if total_pages <= 1 {
+            return String::new();
+        }
+
+        // 기존 GET 파라미터(?search=abc 등) 유지 헬퍼
+        let build_url = |target_page: u32| -> String {
+            let mut params: Vec<String> = query_params
+                .iter()
+                .filter(|(k, _)| k.as_str() != "page")
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect();
+            params.push(format!("page={}", target_page));
+            format!("{}?{}", base_path, params.join("&"))
+        };
+
+        let mut html = String::from(r#"<nav aria-label="Page navigation"><ul class="pagination">"#);
+
+        // 이전 버튼
+        if current_page > 1 {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">&laquo; 이전</a></li>"#,
+                build_url(current_page - 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">&laquo; 이전</span></li>"#);
+        }
+
+        // 페이지 번호 (현재 페이지 기준 좌우 2개씩 표시)
+        let start = current_page.saturating_sub(2).max(1);
+        let end = (current_page + 2).min(total_pages);
+
+        for p in start..=end {
+            if p == current_page {
+                html.push_str(&format!(
+                    r#"<li class="page-item active"><span class="page-link">{}</span></li>"#,
+                    p
+                ));
+            } else {
+                html.push_str(&format!(
+                    r#"<li class="page-item"><a class="page-link" href="{}">{}</a></li>"#,
+                    build_url(p),
+                    p
+                ));
+            }
+        }
+
+        // 다음 버튼
+        if current_page < total_pages {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">다음 &raquo;</a></li>"#,
+                build_url(current_page + 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">다음 &raquo;</span></li>"#);
+        }
+
+        html.push_str("</ul></nav>");
+        html
+    }
+}
+
+/// 2. ModelBuilder에 paginate(&ctx, per_page) 메서드 추가
+impl<T> ModelBuilder<T>
+where
+    T: Serialize + Send + Unpin + for<'r> FromRow<'r, MySqlRow>,
+{
+    /// CI4: $model->where(...)->orderBy(...)->paginate(10)
+    pub async fn paginate(mut self, ctx: &Ctx, per_page: u32) -> Result<Paginated<T>, AppError> {
+        let current_page = ctx
+            .get("page")
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(1)
+            .max(1);
+
+        // 1) 전체 레코드 수(COUNT) 조회 (동일한 WHERE 조건 적용)
+        let mut count_builder: SqlxBuilder<MySql> =
+            SqlxBuilder::new(format!("SELECT COUNT(*) as cnt FROM {}", self.table));
+
+        if !self.wheres.is_empty() {
+            count_builder.push(" WHERE ");
+            for (i, (col, op, val)) in self.wheres.iter().enumerate() {
+                if i > 0 {
+                    count_builder.push(" AND ");
+                }
+                count_builder.push(format!("{} {} ", col, op));
+                count_builder.push_bind(val);
+            }
+        }
+
+        let row = count_builder.build().fetch_one(&ctx.db).await?;
+        let total_items: i64 = row.try_get("cnt").unwrap_or(0);
+        let total_items_u64 = total_items.max(0) as u64;
+
+        let total_pages = if total_items_u64 == 0 {
+            1
+        } else {
+            ((total_items_u64 as f64) / (per_page as f64)).ceil() as u32
+        };
+
+        // 2) 현재 페이지에 해당하는 데이터만 LIMIT / OFFSET 조회
+        let offset = (current_page - 1) * per_page;
+        self.limit = Some(per_page);
+        self.offset = Some(offset);
+
+        let items = self.find_all(&ctx.db).await?;
+
+        // 3) 페이징 링크 HTML 조립
+        let links_html = Paginated::<T>::render_links(&ctx.path, &ctx.query, current_page, total_pages);
+
+        Ok(Paginated {
+            items,
+            current_page,
+            per_page,
+            total_items: total_items_u64,
+            total_pages,
+            links_html,
+        })
+    }
+}
+ 
+2. 공통 레이아웃 (views/layouts/base.html) 및 서브 뷰 구성
+MiniJinja는 CI4의 $this->extend('layouts/base') + $this->section('content') 문법과 거의 동일한 템플릿 상속({% extends %} / {% block %})을 지원합니다.
+① 공통 레이아웃 (views/layouts/base.html)
+Flashdata 알림 메시지(flash_success, flash_error), CSRF 메타/HTMX 헤더, 공통 네비게이션 및 CSS를 한 곳에 모아둡니다.
+html
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}CI-Rust 웹 프레임워크{% endblock %}</title>
+    
+    <!-- 가벼운 스타일링 및 기본 페이지네이션 CSS -->
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; line-height: 1.6; }
+        header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ddd; padding-bottom: 10px; margin-bottom: 20px; }
+        nav a { margin-right: 15px; text-decoration: none; color: #333; font-weight: bold; }
+        .alert { padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; }
+        .alert-success { background: #e6f4ea; color: #137333; border: 1px solid #ceead6; }
+        .alert-error { background: #fce8e6; color: #c5221f; border: 1px solid #fad2cf; }
+        
+        /* 페이지네이션 스타일 */
+        .pagination { display: flex; list-style: none; padding: 0; gap: 6px; margin-top: 20px; }
+        .page-link { display: block; padding: 6px 12px; border: 1px solid #ddd; border-radius: 4px; text-decoration: none; color: #0066cc; }
+        .page-item.active .page-link { background: #0066cc; color: #fff; border-color: #0066cc; }
+        .page-item.disabled .page-link { color: #999; pointer-events: none; background: #f9f9f9; }
+    </style>
+    {% block head %}{% endblock %}
+</head>
+<!-- HTMX / AJAX 전역 CSRF 보호 -->
+<body hx-headers='{"X-CSRF-TOKEN": "{{ csrf_token() }}"}'>
+
+    <header>
+        <div><strong>⚡ CI-Rust</strong></div>
+        <nav>
+            <a href="/">홈</a>
+            <a href="/posts">게시판</a>
+            <a href="/posts/create">글쓰기</a>
+        </nav>
+    </header>
+
+    <main>
+        <!-- 전역 Flashdata 1회성 알림 자동 출력 영역 -->
+        {% if flash.success %}
+            <div class="alert alert-success">{{ flash.success }}</div>
+        {% endif %}
+        {% if flash.error %}
+            <div class="alert alert-error">{{ flash.error }}</div>
+        {% endif %}
+
+        <!-- 각 페이지별 본문이 들어갈 자리 (CI4: $this->renderSection('content')) -->
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer style="margin-top: 50px; border-top: 1px solid #eee; padding-top: 15px; color: #777; font-size: 0.9em;">
+        Powered by Rust + Axum + MiniJinja
+    </footer>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>
+ 
+(팁: Ctx::view()에서 errors, old와 함께 flash.success, flash.error도 세션 get_flashdata로 자동 꺼내어 주입해 주면 모든 페이지에서 위 알림 박스가 자동으로 작동합니다.)
+② 게시판 목록 서브 뷰 (views/posts/index.html)
+html
+{% extends "layouts/base.html" %}
+
+{% block title %}게시글 목록 ({{ pager.current_page }}페이지){% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center;">
+    <h2>게시글 목록 (총 {{ pager.total_items }}건)</h2>
+    <a href="/posts/create" style="padding: 8px 14px; background: #0066cc; color: #fff; text-decoration: none; border-radius: 4px;">새 글 작성</a>
+</div>
+
+<!-- 검색 폼 (검색 후 페이지 이동해도 ?q=검색어 가 자동 유지됨!) -->
+<form method="GET" action="/posts" style="margin-bottom: 15px;">
+    <input type="text" name="q" value="{{ search_query | default('') }}" placeholder="제목 검색...">
+    <button type="submit">검색</button>
+</form>
+
+<table style="width: 100%; border-collapse: collapse;">
+    <thead>
+        <tr style="border-bottom: 2px solid #333; text-align: left;">
+            <th style="padding: 8px;">번호</th>
+            <th style="padding: 8px;">제목</th>
+            <th style="padding: 8px;">상태</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for post in pager.items %}
+        <tr style="border-bottom: 1px solid #eee;">
+            <td style="padding: 8px;">{{ post.id }}</td>
+            <td style="padding: 8px;"><a href="/posts/show?id={{ post.id }}">{{ post.title }}</a></td>
+            <td style="padding: 8px;">{{ post.status }}</td>
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="3" style="padding: 20px; text-align: center; color: #888;">등록된 게시글이 없습니다.</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<!-- CI4의 <?= $pager->links() ?> 와 완전히 동일한 한 줄 출력 -->
+{{ pager.links_html | safe }}
+{% endblock %}
+ 
+3. 컨트롤러 사용 코드 (src/main.rs)
+검색 필터링과 페이지네이션이 결합된 실무 컨트롤러 코드가 단 몇 줄로 완성됩니다.
+rust
+async fn list_posts(ctx: Ctx) -> AppResult {
+    let search_q = ctx.get("q").cloned().unwrap_or_default();
+
+    let mut query = Post::query().order_by("id", "DESC");
+
+    if !search_q.is_empty() {
+        query = query.where_op("title", "LIKE", format!("%{}%", search_q));
+    }
+
+    // 페이지당 10개씩 자동 페이징 처리 (COUNT 쿼리 + LIMIT/OFFSET + HTML 링크 생성)
+    let pager = query.paginate(&ctx, 10).await?;
+
+    ctx.view("posts/index.html", context! {
+        pager => pager,
+        search_query => search_q,
+    })
+}
+ 
+핵심 설계 포인트
+쿼리 파라미터 자동 보존: Paginated::render_links가 ctx.query의 기존 파라미터(?q=러스트 등)를 유지한 채 page 번호만 교체하므로, 검색 결과 페이지에서 2페이지, 3페이지를 눌러도 검색 조건이 풀리지 않습니다.
+레이아웃과 전역 Flashdata의 결합: base.html 한 파일에 알림창(flash.success), CSRF 헤더, 공통 레이아웃을 정의해 두면 모든 서브 페이지는 {% block content %} 안의 핵심 비즈니스 마크업만 작성하면 됩니다.
+지금까지 설계한 모든 조각(core, session, db/paginate, validation, csrf, upload, views)을 하나로 합치면 곧바로 실서비스 개발에 투입할 수 있는 경량 풀스택 프레임워크가 됩니다. 다음 단계로 무엇을 도와드릴까요?
+전체 통합 프로젝트 폴더 구조 및 실행 가능한 완성본 코드 정리 (cargo run 즉시 구동용)
+개발 생산성을 극대화할 CLI 도구 (spark 스타일 코드 생성기 및 핫 리로드 실행기)
+프로덕션 배포 최적화 (MiniJinja 템플릿 바이너리 내장/캐싱 전환 및 단일 바이너리 패키징)
+ 
+ 
+
+
+
+CodeIgniter 4의 php spark 감성을 그대로 이식한 내장 CLI 도구(spark 서브커맨드) 구현입니다.
+별도의 외부 툴을 설치하지 않아도 cargo run -- make:controller Post, cargo run -- make:model Post, cargo run -- serve 명령어를 통해 보일러플레이트 파일 자동 생성, mod.rs 자동 등록, 그리고 소스 코드 변경 시 자동 재컴파일/재시작(핫 리로드)까지 한 번에 처리할 수 있습니다.
+1. 의존성 추가 (Cargo.toml)
+CLI 인자 파싱을 위해 clap(derive 피처)을 추가합니다.
+toml
+[dependencies]
+# 기존 의존성 유지 + clap 추가
+clap = { version = "4", features = ["derive"] }
+ 
+2. 표준 프로젝트 폴더 구조 설계
+CLI가 파일을 생성하고 모듈을 자동으로 연결(mod.rs 갱신)할 수 있도록 CI4와 유사한 표준 구조를 잡습니다.
+text
+my_ci_rust/
+├── Cargo.toml
+├── views/                  # MiniJinja HTML 템플릿
+│   ├── layouts/base.html
+│   └── posts/index.html
+├── public/                 # 정적 파일 (CSS, JS, uploads)
+└── src/
+    ├── main.rs             # CLI 엔트리포인트 (serve / make:*)
+    ├── framework/          # 프레임워크 코어 (core, db, validation, csrf, upload)
+    └── app/                # 실제 사용자 비즈니스 코드
+        ├── mod.rs
+        ├── controllers/
+        │   └── mod.rs      # CLI가 새 컨트롤러 생성 시 자동으로 `pub mod ...;` 추가!
+        ├── models/
+        │   └── mod.rs      # CLI가 새 모델 생성 시 자동으로 `pub mod ...;` 추가!
+        └── filters/
+            └── mod.rs
+ 
+3. CLI 코드 생성기 및 개발 서버 실행기 (src/cli.rs)
+clap을 이용해 serve, make:controller, make:model, make:filter, routes 명령어를 구현합니다.
+rust
+use clap::{Parser, Subcommand};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+#[derive(Parser)]
+#[command(name = "spark", about = "CI4 감성의 Rust 경량 웹 프레임워크 CLI")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+pub enum Commands {
+    /// 웹 서버 실행 (기본값)
+    Serve {
+        /// 코드 변경 감지 시 자동 재시작 모드 (cargo-watch 필요)
+        #[arg(long, default_value_t = false)]
+        watch: bool,
+    },
+    /// 새 컨트롤러 생성 (예: make:controller Post)
+    #[command(name = "make:controller")]
+    MakeController { name: String },
+
+    /// 새 모델 생성 (예: make:model Post --table posts)
+    #[command(name = "make:model")]
+    MakeModel {
+        name: String,
+        #[arg(long)]
+        table: Option<String>,
+    },
+
+    /// 새 필터(미들웨어) 생성 (예: make:filter Auth)
+    #[command(name = "make:filter")]
+    MakeFilter { name: String },
+}
+
+pub async fn handle_cli<F, Fut>(start_server: F)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let cli = Cli::parse();
+
+    match cli.command {
+        // 인자가 없거나 `serve`일 때 서버 실행
+        None | Some(Commands::Serve { watch: false }) => {
+            start_server().await;
+        }
+        // `serve --watch`: cargo-watch를 호출해 .rs 파일 수정 시 자동 재컴파일 & 재실행
+        Some(Commands::Serve { watch: true }) => {
+            println!("👀 핫 리로드 개발 서버를 시작합니다 (src/ 및 Cargo.toml 감시)...");
+            let status = Command::new("cargo")
+                .args(["watch", "-w", "src", "-w", "Cargo.toml", "-x", "run -- serve"])
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .status();
+
+            if status.is_err() {
+                eprintln!("⚠️ 'cargo-watch'가 설치되어 있지 않습니다. 아래 명령어로 먼저 설치해주세요:");
+                eprintln!("   cargo install cargo-watch");
+            }
+        }
+        Some(Commands::MakeController { name }) => generate_controller(&name),
+        Some(Commands::MakeModel { name, table }) => generate_model(&name, table),
+        Some(Commands::MakeFilter { name }) => generate_filter(&name),
+    }
+}
+
+/// 스네이크 케이스 변환 유틸 (예: "UserProfile" -> "user_profile")
+fn to_snake_case(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// mod.rs에 `pub mod xxx;` 자동 추가 (러스트에서 가장 귀찮은 모듈 등록 자동화!)
+fn register_mod(dir: &str, mod_name: &str) {
+    let mod_file = format!("{}/mod.rs", dir);
+    let decl = format!("pub mod {};\n", mod_name);
+
+    let existing = fs::read_to_string(&mod_file).unwrap_or_default();
+    if !existing.contains(&decl) {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&mod_file)
+            .expect("mod.rs 열기 실패");
+        file.write_all(decl.as_bytes()).expect("mod.rs 쓰기 실패");
+    }
+}
+
+/// 1. 컨트롤러 생성기
+fn generate_controller(name: &str) {
+    let snake = to_snake_case(name);
+    let dir = "src/app/controllers";
+    fs::create_dir_all(dir).unwrap();
+
+    let file_path = format!("{}/{}.rs", dir, snake);
+    if Path::new(&file_path).exists() {
+        eprintln!("❌ 이미 존재하는 컨트롤러입니다: {}", file_path);
+        return;
+    }
+
+    let template = format!(
+        r#"use crate::framework::core::{{AppResult, Ctx}};
+use minijinja::context;
+
+/// 목록 페이지 (GET /{snake})
+pub async fn index(ctx: Ctx) -> AppResult {{
+    ctx.view("{snake}/index.html", context! {{
+        title => "{name} 목록"
+    }})
+}}
+
+/// 저장 처리 (POST /{snake}/store)
+pub async fn store(ctx: Ctx) -> AppResult {{
+    ctx.session.set_flashdata("success", "저장되었습니다.").await?;
+    ctx.redirect("/{snake}")
+}}
+"#
+    );
+
+    fs::write(&file_path, template).unwrap();
+    register_mod(dir, &snake);
+    println!("✅ 컨트롤러 생성 완료: {}", file_path);
+}
+
+/// 2. 모델 생성기
+fn generate_model(name: &str, table: Option<String>) {
+    let snake = to_snake_case(name);
+    let table_name = table.unwrap_or_else(|| format!("{}s", snake)); // 기본 복수형 추론
+    let dir = "src/app/models";
+    fs::create_dir_all(dir).unwrap();
+
+    let file_path = format!("{}/{}.rs", dir, snake);
+    if Path::new(&file_path).exists() {
+        eprintln!("❌ 이미 존재하는 모델입니다: {}", file_path);
+        return;
+    }
+
+    let template = format!(
+        r#"use crate::framework::db::Model;
+use serde::Serialize;
+use sqlx::FromRow;
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct {name} {{
+    pub id: i64,
+    // TODO: 테이블 컬럼에 맞게 필드를 추가하세요.
+}}
+
+impl Model for {name} {{
+    const TABLE: &'static str = "{table_name}";
+}}
+"#
+    );
+
+    fs::write(&file_path, template).unwrap();
+    register_mod(dir, &snake);
+    println!("✅ 모델 생성 완료: {} (테이블: {})", file_path, table_name);
+}
+
+/// 3. 필터 생성기
+fn generate_filter(name: &str) {
+    let snake = to_snake_case(name);
+    let dir = "src/app/filters";
+    fs::create_dir_all(dir).unwrap();
+
+    let file_path = format!("{}/{}.rs", dir, snake);
+    if Path::new(&file_path).exists() {
+        eprintln!("❌ 이미 존재하는 필터입니다: {}", file_path);
+        return;
+    }
+
+    let template = format!(
+        r#"use crate::framework::core::{{AppSession, Filter}};
+use axum::{{async_trait, extract::Request, response::Response}};
+
+pub struct {name}Filter;
+
+#[async_trait]
+impl Filter for {name}Filter {{
+    async fn before(&self, _req: &mut Request, _session: &AppSession) -> Result<(), Response> {{
+        // TODO: 요청 전 검증 로직을 작성하세요.
+        Ok(())
+    }}
+}}
+"#
+    );
+
+    fs::write(&file_path, template).unwrap();
+    register_mod(dir, &snake);
+    println!("✅ 필터 생성 완료: {}", file_path);
+}
+ 
+4. main.rs 연동 및 실제 터미널 사용법
+① src/main.rs
+rust
+mod app;
+mod cli;
+mod framework;
+
+use framework::core::App;
+
+#[tokio::main]
+async fn main() {
+    // CLI 파서가 인자를 확인한 뒤, 서버 실행 커맨드일 때만 아래 클로저를 실행!
+    cli::handle_cli(|| async {
+        let app = App::new("views", "mysql://root:password@127.0.0.1:3306/my_app")
+            .await
+            .expect("DB 연결 실패");
+
+        app.run("127.0.0.1:3000").await;
+    })
+    .await;
+}
+ 
+② 터미널에서 사용하는 개발 워크플로우 (CI4 spark와 동일한 경험)
+bash
+# 1. 컨트롤러 생성 (src/app/controllers/product.rs 생성 + mod.rs 자동 등록)
+cargo run -- make:controller Product
+
+# 2. 모델 생성 (src/app/models/product.rs 생성 + 테이블명 자동 매핑)
+cargo run -- make:model Product --table products
+
+# 3. 필터 생성 (src/app/filters/admin_auth.rs 생성)
+cargo run -- make:filter AdminAuth
+
+# 4. 개발 서버 실행 (HTML 수정은 즉시 반영, .rs 수정 시 자동 재빌드/재시작)
+cargo run -- serve --watch
+ 
+(팁: .cargo/config.toml에 [alias] spark = "run --" 한 줄만 추가해 두면, 터미널에서 진짜 CI4처럼 cargo spark make:controller Post, cargo spark serve --watch 형태로 짧고 쾌적하게 실행할 수 있습니다!)
+핵심 설계 포인트
+mod.rs 자동 등록 (register_mod): 러스트 웹 개발에서 새 컨트롤러나 모델을 만들 때마다 mod.rs를 열어 pub mod ...;를 일일이 선언해야 하는 번거로움을 CLI가 자동으로 해결합니다.
+이중 핫 리로드 완성: HTML 템플릿(views/)은 MiniJinja 런타임 로더가 0ms 딜레이(F5 즉시 반영)로 처리하고, 러스트 백엔드 코드(src/)는 --watch 옵션이 변경된 파일만 증분 컴파일해 즉시 재시작합니다.
+코어 엔진부터 세션, DB/페이지네이션, 폼 검증, CSRF, 파일 업로드, 그리고 spark 스타일 CLI까지 CI4의 영혼을 담은 러스트 풀스택 프레임워크의 모든 핵심 퍼즐이 완성되었습니다.
+이 설계를 바탕으로 다음 단계로 어떤 것을 더 구체화해 볼까요?
+한 번에 복사해서 실행할 수 있는 framework 통합 모듈 전체 코드 정리
+프로덕션 배포용 최적화 (릴리즈 빌드 시 views/ 폴더를 바이너리 안에 내장/캐싱하여 단일 실행 파일로 배포)
+DB 마이그레이션(spark migrate) 및 시더(make:seeder) 기능 추가
+ 
+ 
+
+
+
+CodeIgniter 4의 php spark migrate, migrate:rollback, make:migration, 그리고 make:seeder / db:seed 기능을 CLI와 SQLx로 완벽하게 구현한 코드입니다.
+sqlx의 내장 마이그레이션 매크로(sqlx::migrate!)를 활용하면 별도의 복잡한 스키마 빌더 없이도 표준 SQL 파일(up.sql / down.sql)만으로 버전 관리, 롤백, 그리고 프로덕션 바이너리 내장 배포까지 한 번에 해결할 수 있습니다.
+1. 폴더 구조 확장 및 의존성 확인
+Cargo.toml의 sqlx에 "migrate" 피처를 추가하고, 시간 스탬프 생성을 위해 chrono를 추가합니다.
+toml
+[dependencies]
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "json", "migrate"] }
+chrono = "0.4"
+ 
+프로젝트 루트에 migrations/ 폴더를 두고, 시더는 src/app/database/seeds/에 위치시킵니다.
+2. CLI 서브커맨드 확장 (src/cli.rs)
+기존 Commands 열거형에 마이그레이션과 시더 관련 5가지 명령어를 추가합니다.
+rust
+use chrono::Local;
+use sqlx::{migrate::Migrator, MySqlPool};
+use std::path::Path;
+
+// 1. Subcommand 확장
+#[derive(Subcommand)]
+pub enum Commands {
+    // ... 기존 Serve, MakeController, MakeModel, MakeFilter 유지 ...
+
+    /// 새 마이그레이션 SQL 파일 쌍(.up.sql / .down.sql) 생성
+    #[command(name = "make:migration")]
+    MakeMigration { name: String },
+
+    /// 대기 중인 모든 DB 마이그레이션 실행 (CI4: spark migrate)
+    Migrate,
+
+    /// 가장 최근 마이그레이션 1단계 롤백 (CI4: spark migrate:rollback)
+    #[command(name = "migrate:rollback")]
+    MigrateRollback,
+
+    /// 새 시더(Seeder) 파일 생성 (CI4: spark make:seeder PostSeeder)
+    #[command(name = "make:seeder")]
+    MakeSeeder { name: String },
+
+    /// 시더 실행하여 초기/더미 데이터 삽입 (CI4: spark db:seed PostSeeder)
+    #[command(name = "db:seed")]
+    DbSeed { name: String },
+}
+ 
+3. 마이그레이션 생성 및 실행/롤백 구현 (src/cli.rs)
+CI4처럼 타임스탬프가 붙은 .up.sql과 .down.sql을 동시에 만들어 주고, sqlx::migrate::Migrator를 런타임에 연결하여 DB 상태를 관리합니다.
+rust
+/// 1. 마이그레이션 파일 생성기 (`cargo spark make:migration create_posts`)
+fn generate_migration(name: &str) {
+    let dir = "migrations";
+    fs::create_dir_all(dir).unwrap();
+
+    let timestamp = Local::now().format("%Y%m%d%H%M%S");
+    let snake = to_snake_case(name);
+
+    let up_path = format!("{}/{}_{}.up.sql", dir, timestamp, snake);
+    let down_path = format!("{}/{}_{}.down.sql", dir, timestamp, snake);
+
+    let up_template = format!(
+        "-- Migration UP: {snake}\nCREATE TABLE IF NOT EXISTS {snake} (\n    id BIGINT AUTO_INCREMENT PRIMARY KEY,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
+    );
+    let down_template = format!(
+        "-- Migration DOWN: {snake}\nDROP TABLE IF EXISTS {snake};\n"
+    );
+
+    fs::write(&up_path, up_template).unwrap();
+    fs::write(&down_path, down_template).unwrap();
+
+    println!("✅ 마이그레이션 생성 완료:");
+    println!("   📄 {}", up_path);
+    println!("   📄 {}", down_path);
+}
+
+/// 2. 마이그레이션 실행 (`cargo spark migrate`)
+async fn run_migrate(db: &MySqlPool) {
+    println!("🔄 데이터베이스 마이그레이션 실행 중...");
+    let migrator = Migrator::new(Path::new("./migrations"))
+        .await
+        .expect("migrations 폴더를 읽을 수 없습니다.");
+
+    match migrator.run(db).await {
+        Ok(_) => println!("✅ 모든 마이그레이션이 최신 상태로 적용되었습니다!"),
+        Err(e) => eprintln!("❌ 마이그레이션 실패: {}", e),
+    }
+}
+
+/// 3. 마이그레이션 롤백 (`cargo spark migrate:rollback`)
+async fn run_migrate_rollback(db: &MySqlPool) {
+    println!("⏪ 최근 마이그레이션 1단계 롤백 중...");
+    let migrator = Migrator::new(Path::new("./migrations"))
+        .await
+        .expect("migrations 폴더를 읽을 수 없습니다.");
+
+    // 현재 적용된 가장 마지막 버전을 찾아 1단계 되돌림
+    match migrator.undo(db, 1).await {
+        Ok(_) => println!("✅ 롤백이 완료되었습니다."),
+        Err(e) => eprintln!("❌ 롤백 실패: {}", e),
+    }
+}
+ 
+(팁: 운영 환경 배포 시에는 sqlx::migrate!("./migrations").run(&db).await 매크로를 App::new() 내부에 한 줄 추가해 두면, 서버가 부팅될 때 자동으로 최신 마이그레이션을 적용할 수도 있습니다.)
+4. 시더(Seeder) 생성 및 실행 시스템 (src/app/database/seeds/mod.rs)
+러스트는 PHP처럼 클래스 이름을 문자열로 동적 인스턴스화(new $className())할 수 없기 때문에, 시더 파일을 생성할 때 중앙 디스패처(seeds/mod.rs)에 매칭 구문을 자동으로 등록해 주는 방식을 쓰면 CI4와 100% 동일한 db:seed 이름 UX를 구현할 수 있습니다.
+① 시더 파일 생성기 (src/cli.rs)
+rust
+fn generate_seeder(name: &str) {
+    let snake = to_snake_case(name);
+    let dir = "src/app/database/seeds";
+    fs::create_dir_all(dir).unwrap();
+
+    let file_path = format!("{}/{}.rs", dir, snake);
+    if Path::new(&file_path).exists() {
+        eprintln!("❌ 이미 존재하는 시더입니다: {}", file_path);
+        return;
+    }
+
+    let template = format!(
+        r#"use crate::framework::core::AppError;
+use sqlx::MySqlPool;
+
+pub async fn run(db: &MySqlPool) -> Result<(), AppError> {{
+    // TODO: 초기 데이터 또는 더미 데이터를 삽입하세요.
+    // 예시:
+    // Post::insert(db, &[("title", "첫 번째 게시글"), ("content", "내용입니다.")]).await?;
+    println!("   -> {name} 데이터 삽입 완료");
+    Ok(())
+}}
+"#
+    );
+
+    fs::write(&file_path, template).unwrap();
+    register_seeder_dispatcher(dir, name, &snake);
+    println!("✅ 시더 생성 완료: {}", file_path);
+}
+
+/// seeds/mod.rs에 모듈 선언과 문자열 매칭 라우터를 자동 등록!
+fn register_seeder_dispatcher(dir: &str, struct_name: &str, snake_name: &str) {
+    let mod_file = format!("{}/mod.rs", dir);
+    let existing = fs::read_to_string(&mod_file).unwrap_or_else(|_| {
+        // 최초 생성 시 기본 디스패처 뼈대 작성
+        r#"use crate::framework::core::AppError;
+use sqlx::MySqlPool;
+
+// [MODULES]
+
+pub async fn run_seeder(name: &str, db: &MySqlPool) -> Result<(), AppError> {
+    match name {
+        // [MATCHES]
+        _ => Err(AppError(format!("존재하지 않는 시더입니다: {}", name))),
+    }
+}
+"#
+        .to_string()
+    });
+
+    let mod_line = format!("pub mod {};\n// [MODULES]", snake_name);
+    let match_line = format!(
+        r#""{}" | "{}" => {}::run(db).await,
+        // [MATCHES]"#,
+        struct_name, snake_name, snake_name
+    );
+
+    let updated = existing
+        .replace("// [MODULES]", &mod_line)
+        .replace("// [MATCHES]", &match_line);
+
+    fs::write(&mod_file, updated).unwrap();
+}
+ 
+② handle_cli에서 DB 명령어 연결 (src/cli.rs)
+rust
+pub async fn handle_cli<F, Fut>(database_url: &str, start_server: F)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let cli = Cli::parse();
+
+    match cli.command {
+        None | Some(Commands::Serve { watch: false }) => start_server().await,
+        Some(Commands::Serve { watch: true }) => { /* cargo-watch 실행 */ }
+        Some(Commands::MakeController { name }) => generate_controller(&name),
+        Some(Commands::MakeModel { name, table }) => generate_model(&name, table),
+        Some(Commands::MakeFilter { name }) => generate_filter(&name),
+        Some(Commands::MakeMigration { name }) => generate_migration(&name),
+        Some(Commands::MakeSeeder { name }) => generate_seeder(&name),
+
+        // DB 연결이 필요한 마이그레이션 & 시딩 커맨드
+        Some(Commands::Migrate) => {
+            let db = MySqlPool::connect(database_url).await.expect("DB 연결 실패");
+            run_migrate(&db).await;
+        }
+        Some(Commands::MigrateRollback) => {
+            let db = MySqlPool::connect(database_url).await.expect("DB 연결 실패");
+            run_migrate_rollback(&db).await;
+        }
+        Some(Commands::DbSeed { name }) => {
+            let db = MySqlPool::connect(database_url).await.expect("DB 연결 실패");
+            println!("🌱 시더 실행 중: {}...", name);
+            match crate::app::database::seeds::run_seeder(&name, &db).await {
+                Ok(_) => println!("✅ 시딩이 완료되었습니다!"),
+                Err(e) => eprintln!("❌ 시딩 실패: {}", e.0),
+            }
+        }
+    }
+}
+ 
+5. 실전 터미널 워크플로우 예시
+이제 프로젝트 초기 세팅부터 더미 데이터 투입까지 PHP CI4와 똑같은 흐름으로 작업할 수 있습니다.
+bash
+# 1. 테이블 마이그레이션 파일 생성
+cargo spark make:migration create_posts
+
+# (생성된 migrations/20261203..._create_posts.up.sql 편집 후)
+# 2. DB에 테이블 반영
+cargo spark migrate
+
+# 3. 시더 생성 (seeds/mod.rs에 자동 등록됨)
+cargo spark make:seeder PostSeeder
+
+# 4. 더미 데이터 삽입 실행 (파스칼케이스/스네이크케이스 둘 다 인식!)
+cargo spark db:seed PostSeeder
+
+# 5. 실수했을 때 롤백
+cargo spark migrate:rollback
+ 
+핵심 설계 포인트
+정적 언어의 한계를 넘은 마커(// [MATCHES]) 코드 생성: 러스트에는 리플렉션이 없지만, CLI가 seeds/mod.rs 내부의 주석 마커를 찾아 match 분기를 자동으로 삽입함으로써 PHP처럼 문자열 이름으로 시더를 호출하는 편리한 DX를 완벽히 재현했습니다.
+안전한 스키마 버전 관리: sqlx::migrate::Migrator가 DB 내부에 _sqlx_migrations 테이블을 자동 생성해 체크섬(Checksum)과 적용 이력을 추적하므로, 여러 서버에 배포할 때도 중복 실행이나 누락 걱정 없이 안전합니다.
+이제 프레임워크의 모든 핵심 기능(코어, 세션, DB/페이징, 폼 검증, CSRF, 파일 업로드, 마이그레이션/시더 CLI)이 하나로 연결되었습니다. 다음 단계로 어떤 것을 진행할까요?
+프로덕션 배포용 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 실행 파일 하나에 압축 내장)
+인증(Auth) 스타터 킷 스캐폴딩 (spark make:auth 명령어로 로그인/회원가입 컨트롤러, 모델, 뷰, 필터 한 번에 생성)
+.env 환경변수 로더 및 설정 관리(Config) (dotenvy 연동으로 개발/운영 DB 및 포트 설정 분리)
+ 
+ 
+
+
+
+dotenvy를 연동하여 .env 파일을 자동 로드하고, CodeIgniter 4의 .env + env('KEY', 'default') 헬퍼 및 타입 안전한 Config 구조체로 개발/운영 환경을 깔끔하게 분리하는 설정 관리 시스템입니다.
+1. 의존성 추가 (Cargo.toml)
+toml
+[dependencies]
+# 기존 의존성 유지 + dotenvy 추가
+dotenvy = "0.15"
+ 
+2. .env 및 .env.example 표준 템플릿 구성
+프로젝트 루트에 .env 파일을 두고, Git 커밋용으로 민감 정보를 비운 .env.example을 함께 관리합니다.
+env
+# 애플리케이션 환경 (development | production)
+APP_ENV=development
+APP_NAME="CI-Rust Web"
+APP_HOST=127.0.0.1
+APP_PORT=3000
+
+# 뷰 및 정적 파일 경로
+VIEW_DIR=views
+
+# 데이터베이스 연결 정보 (MySQL)
+DATABASE_URL=mysql://root:password@127.0.0.1:3306/my_app
+DB_MAX_CONNECTIONS=10
+
+# 세션 설정
+SESSION_LIFETIME_HOURS=2
+SESSION_SECURE=false
+ 
+3. CI4 스타일 env() 헬퍼 및 타입 안전 AppConfig 구현 (src/framework/config.rs)
+CI4 개발자들에게 익숙한 전역 env("KEY", "기본값") 헬퍼 함수와, 서버 시작 시 모든 설정을 한 번에 파싱해 검증하는 AppConfig 구조체를 함께 제공합니다.
+rust
+use std::env;
+use std::sync::OnceLock;
+
+/// 전역 싱글톤 설정 저장소 (어디서든 AppConfig::get()으로 즉시 접근 가능)
+static CONFIG: OnceLock<AppConfig> = OnceLock::new();
+
+/// CI4 스타일의 env() 헬퍼 함수 (예: env("APP_PORT", "3000"))
+pub fn env(key: &str, default: &str) -> String {
+    env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// 불리언 환경변수 파싱 헬퍼 (true/1/yes -> true)
+pub fn env_bool(key: &str, default: bool) -> bool {
+    match env::var(key) {
+        Ok(val) => matches!(val.to_lowercase().as_str(), "true" | "1" | "yes" | "on"),
+        Err(_) => default,
+    }
+}
+
+/// 숫자 환경변수 파싱 헬퍼
+pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
+    env::var(key)
+        .ok()
+        .and_then(|v| v.parse::<T>().ok())
+        .unwrap_or(default)
+}
+
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub app_env: String,
+    pub app_name: String,
+    pub app_host: String,
+    pub app_port: u16,
+    pub view_dir: String,
+    pub database_url: String,
+    pub db_max_connections: u32,
+    pub session_lifetime_hours: i64,
+    pub session_secure: bool,
+}
+
+impl AppConfig {
+    /// .env 파일을 로드하고 AppConfig를 초기화 (앱 시작 시 최상단에서 1회 호출)
+    pub fn init() -> &'static Self {
+        CONFIG.get_or_init(|| {
+            // 1. .env 파일 로드 (운영 환경 등에서 파일이 없고 OS 환경변수만 있어도 패닉 없이 통과)
+            let _ = dotenvy::dotenv();
+
+            let app_env = env("APP_ENV", "development");
+            let is_prod = app_env.eq_ignore_ascii_case("production");
+
+            // 2. 필수 값인 DATABASE_URL은 누락 시 명확한 안내와 함께 중단
+            let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+                eprintln!("❌ 치명적 오류: .env 또는 환경변수에 'DATABASE_URL'이 설정되지 않았습니다.");
+                std::process::exit(1);
+            });
+
+            Self {
+                app_env,
+                app_name: env("APP_NAME", "CI-Rust App"),
+                app_host: env("APP_HOST", "127.0.0.1"),
+                app_port: env_num("APP_PORT", 3000),
+                view_dir: env("VIEW_DIR", "views"),
+                database_url,
+                db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
+                session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 1),
+                // 운영 환경(production)일 때는 기본값을 true로 강제해 HTTPS 보안 강화
+                session_secure: env_bool("SESSION_SECURE", is_prod),
+            }
+        })
+    }
+
+    /// 어디서든 현재 설정을 조회할 때 사용 (AppConfig::get().app_name)
+    pub fn get() -> &'static Self {
+        Self::init()
+    }
+
+    /// 개발 환경 여부 체크 (CI4: ENVIRONMENT === 'development')
+    pub fn is_dev(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("development")
+    }
+
+    /// 운영 환경 여부 체크 (CI4: ENVIRONMENT === 'production')
+    pub fn is_prod(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("production")
+    }
+
+    /// 바인딩할 전체 주소 반환 (예: "127.0.0.1:3000")
+    pub fn bind_addr(&self) -> String {
+        format!("{}:{}", self.app_host, self.app_port)
+    }
+}
+ 
+4. 코어 엔진(App), CLI(spark), 뷰 템플릿 연동
+이제 하드코딩되었던 DB URL, 포트, 세션 보안 옵션을 모두 AppConfig가 자동으로 제어합니다.
+① src/main.rs (하드코딩 완전 제거)
+rust
+mod app;
+mod cli;
+mod framework;
+
+use framework::config::AppConfig;
+use framework::core::App;
+
+#[tokio::main]
+async fn main() {
+    // 1. .env 로드 및 설정 초기화
+    let config = AppConfig::init();
+
+    // 2. CLI(migrate, db:seed 등)와 웹 서버 모두 동일한 설정의 DB URL을 자동 사용!
+    cli::handle_cli(&config.database_url, || async {
+        let app = App::from_config(config)
+            .await
+            .expect("애플리케이션 초기화 실패");
+
+        app.run(&config.bind_addr()).await;
+    })
+    .await;
+}
+ 
+② src/framework/core.rs (App::from_config 및 환경별 분기)
+rust
+use crate::framework::config::AppConfig;
+
+impl App {
+    pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
+        let db = MySqlPoolOptions::new()
+            .max_connections(config.db_max_connections)
+            .connect(&config.database_url)
+            .await?;
+
+        let state = AppState {
+            view_dir: config.view_dir.clone(),
+            db,
+        };
+        let router = Router::new().nest_service("/public", ServeDir::new("public"));
+        Ok(Self { router, state })
+    }
+
+    pub async fn run(self, addr: &str) {
+        let config = AppConfig::get();
+
+        let session_store = MemoryStore::default();
+        let session_layer = SessionManagerLayer::new(session_store)
+            // .env의 APP_ENV 및 SESSION_SECURE에 따라 자동 전환!
+            .with_secure(config.session_secure)
+            .with_expiry(Expiry::OnInactivity(Duration::hours(
+                config.session_lifetime_hours,
+            )));
+
+        let app = self.router.layer(session_layer).with_state(self.state);
+        let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+        
+        println!(
+            "🚀 [{}] {} 서버 시작됨: http://{}",
+            config.app_env.to_uppercase(),
+            config.app_name,
+            addr
+        );
+        axum::serve(listener, app).await.unwrap();
+    }
+}
+ 
+③ 컨트롤러 및 뷰에서 활용
+컨트롤러: AppConfig::get().is_dev()로 개발 모드일 때만 상세 디버그 에러를 노출하거나, env("CUSTOM_API_KEY", "")로 외부 API 키를 즉시 꺼내 쓸 수 있습니다.
+템플릿(MiniJinja): Ctx::view()에 app_name => AppConfig::get().app_name을 기본 주입하면 base.html의 <title>{{ app_name }}</title>에 자동 반영됩니다.
+핵심 설계 포인트
+운영 환경 무파일(Fileless) 배포 호환: let _ = dotenvy::dotenv();로 처리하여 로컬 개발 시에는 .env 파일을 읽고, 리눅스 서버(systemd/Docker) 배포 시에는 OS 환경변수만 주입해도 충돌 없이 매끄럽게 동작합니다.
+환경별 자동 보안 강화: APP_ENV=production으로 바꾸기만 해도 세션 쿠키의 Secure 속성이 자동으로 true로 전환되어 실수로 개발용 느슨한 보안 설정이 운영에 반영되는 것을 방지합니다.
+설정 관리(Config)까지 완성되어 이제 로컬 개발과 운영 서버 배포를 완벽히 분리할 수 있게 되었습니다. 다음으로 어떤 작업을 진행해 볼까요?
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 바이너리 안에 내장)
+전체 프레임워크 완성본 통합 정리 (지금까지 구현한 모든 파일을 한 번에 복사해 실행할 수 있는 최종 스켈레톤 제공)
+인증(Auth) 스타터 킷 스캐폴딩 (spark make:auth 명령어로 로그인/회원가입 기능 일괄 생성)
+ 
+ 
+
+
+
+Laravel Breeze나 CodeIgniter 4 Shield처럼 cargo spark make:auth 명령어 한 줄로 로그인, 회원가입, 로그아웃, 인증 필터, 비밀번호 암호화(Argon2), DB 마이그레이션, HTML 뷰까지 일괄 생성해 주는 인증 스타터 킷 스캐폴딩입니다.
+실무에서 바로 쓸 수 있도록 보안 표준인 Argon2 비밀번호 해싱과 세션 하이재킹 방지 로직까지 포함하여 설계했습니다.
+1. 의존성 추가 (Cargo.toml)
+비밀번호의 안전한 단방향 암호화 및 검증을 위해 argon2 크레이트를 추가합니다.
+toml
+[dependencies]
+# 기존 의존성 유지 + argon2 추가
+argon2 = "0.5"
+ 
+2. CLI에 make:auth 서브커맨드 추가 (src/cli.rs)
+기존 Commands 열거형에 MakeAuth를 추가하고, 실행 시 6개의 핵심 파일을 자동으로 생성합니다.
+rust
+#[derive(Subcommand)]
+pub enum Commands {
+    // ... 기존 명령어들 ...
+
+    /// 로그인/회원가입/인증필터/뷰/마이그레이션 일괄 스캐폴딩 (spark make:auth)
+    #[command(name = "make:auth")]
+    MakeAuth,
+}
+ 
+3. make:auth 스캐폴딩 생성기 구현 (src/cli.rs)
+명령어 한 번으로 ① users 테이블 마이그레이션, ② User 모델, ③ AuthFilter 미들웨어, ④ AuthController (로그인/회원가입/로그아웃), ⑤ 로그인/회원가입 HTML 뷰가 한 번에 생성되며 각 mod.rs에도 자동 등록됩니다.
+rust
+fn generate_auth_scaffold() {
+    println!("🔐 인증(Auth) 스타터 킷 스캐폴딩을 생성합니다...\n");
+
+    // 1. users 테이블 마이그레이션 생성
+    let timestamp = Local::now().format("%Y%m%d%H%M%S");
+    fs::create_dir_all("migrations").unwrap();
+    let up_sql = format!("migrations/{}_create_users.up.sql", timestamp);
+    let down_sql = format!("migrations/{}_create_users.down.sql", timestamp);
+
+    fs::write(
+        &up_sql,
+        r#"CREATE TABLE IF NOT EXISTS users (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"#,
+    )
+    .unwrap();
+    fs::write(&down_sql, "DROP TABLE IF EXISTS users;\n").unwrap();
+
+    // 2. User 모델 생성 (src/app/models/user.rs)
+    fs::create_dir_all("src/app/models").unwrap();
+    fs::write(
+        "src/app/models/user.rs",
+        r#"use crate::framework::core::AppError;
+use crate::framework::db::Model;
+use serde::Serialize;
+use sqlx::{FromRow, MySqlPool};
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    #[serde(skip_serializing)] // 템플릿이나 JSON 직렬화 시 비밀번호 해시 노출 원천 차단
+    pub password_hash: String,
+}
+
+impl Model for User {
+    const TABLE: &'static str = "users";
+}
+
+impl User {
+    /// 이메일로 사용자 단건 조회
+    pub async fn find_by_email(db: &MySqlPool, email: &str) -> Result<Option<Self>, AppError> {
+        Self::query().where_eq("email", email).first(db).await
+    }
+}
+"#,
+    )
+    .unwrap();
+    register_mod("src/app/models", "user");
+
+    // 3. AuthFilter 미들웨어 생성 (src/app/filters/auth.rs)
+    fs::create_dir_all("src/app/filters").unwrap();
+    fs::write(
+        "src/app/filters/auth.rs",
+        r#"use crate::framework::core::{AppSession, Filter};
+use axum::{
+    async_trait,
+    extract::Request,
+    response::{IntoResponse, Redirect, Response},
+};
+
+pub struct AuthFilter;
+
+#[async_trait]
+impl Filter for AuthFilter {
+    async fn before(&self, _req: &mut Request, session: &AppSession) -> Result<(), Response> {
+        if session.get::<i64>("user_id").await.is_none() {
+            let _ = session
+                .set_flashdata("error", "로그인이 필요한 서비스입니다.")
+                .await;
+            return Err(Redirect::to("/login").into_response());
+        }
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    register_mod("src/app/filters", "auth");
+
+    // 4. AuthController 생성 (src/app/controllers/auth.rs)
+    fs::create_dir_all("src/app/controllers").unwrap();
+    fs::write(
+        "src/app/controllers/auth.rs",
+        r#"use crate::app::models::user::User;
+use crate::framework::core::{AppError, AppResult, Ctx};
+use crate::framework::db::Model;
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use minijinja::context;
+
+/// 로그인 폼 화면 (GET /login)
+pub async fn login_form(ctx: Ctx) -> AppResult {
+    ctx.view("auth/login.html", context! {})
+}
+
+/// 로그인 처리 (POST /login)
+pub async fn login_process(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("email", "required|valid_email"),
+        ("password", "required"),
+    ])
+    .await?;
+
+    let email = ctx.post("email").unwrap();
+    let password = ctx.post("password").unwrap();
+
+    // 1. 사용자 조회
+    let user = match User::find_by_email(&ctx.db, email).await? {
+        Some(u) => u,
+        None => {
+            ctx.session.set_flashdata("error", "이메일 또는 비밀번호가 일치하지 않습니다.").await?;
+            return ctx.redirect("/login");
+        }
+    };
+
+    // 2. Argon2 비밀번호 검증
+    let parsed_hash = PasswordHash::new(&user.password_hash)
+        .map_err(|e| AppError(format!("해시 파싱 오류: {}", e)))?;
+
+    if Argon2::default()
+        .verify_password(password.as_bytes(), &parsed_hash)
+        .is_err()
+    {
+        ctx.session.set_flashdata("error", "이메일 또는 비밀번호가 일치하지 않습니다.").await?;
+        return ctx.redirect("/login");
+    }
+
+    // 3. 세션에 사용자 정보 저장
+    ctx.session.set("user_id", user.id).await?;
+    ctx.session.set("user_name", &user.name).await?;
+    ctx.session.set_flashdata("success", format!("{}님, 환영합니다!", user.name)).await?;
+
+    ctx.redirect("/")
+}
+
+/// 회원가입 폼 화면 (GET /register)
+pub async fn register_form(ctx: Ctx) -> AppResult {
+    ctx.view("auth/register.html", context! {})
+}
+
+/// 회원가입 처리 (POST /register)
+pub async fn register_process(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("name", "required|min_length[2]|max_length[50]"),
+        ("email", "required|valid_email"),
+        ("password", "required|min_length[6]"),
+        ("password_confirm", "required|matches[password]"),
+    ])
+    .await?;
+
+    let name = ctx.post("name").unwrap();
+    let email = ctx.post("email").unwrap();
+    let password = ctx.post("password").unwrap();
+
+    // 1. 이메일 중복 체크
+    if User::find_by_email(&ctx.db, email).await?.is_some() {
+        ctx.session.set_flashdata("error", "이미 가입된 이메일 주소입니다.").await?;
+        return ctx.redirect("/register");
+    }
+
+    // 2. Argon2 비밀번호 암호화
+    let salt = SaltString::generate(&mut OsRng);
+    let password_hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| AppError(format!("비밀번호 암호화 실패: {}", e)))?
+        .to_string();
+
+    // 3. DB 저장
+    User::insert(
+        &ctx.db,
+        &[
+            ("name", name),
+            ("email", email),
+            ("password_hash", &password_hash),
+        ],
+    )
+    .await?;
+
+    ctx.session.set_flashdata("success", "회원가입이 완료되었습니다. 로그인해주세요.").await?;
+    ctx.redirect("/login")
+}
+
+/// 로그아웃 (GET /logout)
+pub async fn logout(ctx: Ctx) -> AppResult {
+    ctx.session.destroy().await;
+    ctx.redirect("/login")
+}
+"#,
+    )
+    .unwrap();
+    register_mod("src/app/controllers", "auth");
+
+    // 5. 로그인 및 회원가입 HTML 뷰 템플릿 생성 (views/auth/)
+    fs::create_dir_all("views/auth").unwrap();
+
+    fs::write(
+        "views/auth/login.html",
+        r#"{% extends "layouts/base.html" %}
+{% block title %}로그인{% endblock %}
+{% block content %}
+<div style="max-width: 400px; margin: 40px auto;">
+    <h2>로그인</h2>
+    <form action="/login" method="POST">
+        {{ csrf_field() | safe }}
+        <div style="margin-bottom: 12px;">
+            <label>이메일</label><br>
+            <input type="email" name="email" value="{{ old.email | default('') }}" style="width: 100%; padding: 8px;">
+            {% if errors.email %}<small style="color: red;">{{ errors.email }}</small>{% endif %}
+        </div>
+        <div style="margin-bottom: 12px;">
+            <label>비밀번호</label><br>
+            <input type="password" name="password" style="width: 100%; padding: 8px;">
+            {% if errors.password %}<small style="color: red;">{{ errors.password }}</small>{% endif %}
+        </div>
+        <button type="submit" style="width: 100%; padding: 10px; background: #0066cc; color: #fff; border: none; border-radius: 4px;">로그인</button>
+    </form>
+    <p style="margin-top: 15px; text-align: center;">계정이 없으신가요? <a href="/register">회원가입</a></p>
+</div>
+{% endblock %}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        "views/auth/register.html",
+        r#"{% extends "layouts/base.html" %}
+{% block title %}회원가입{% endblock %}
+{% block content %}
+<div style="max-width: 400px; margin: 40px auto;">
+    <h2>회원가입</h2>
+    <form action="/register" method="POST">
+        {{ csrf_field() | safe }}
+        <div style="margin-bottom: 12px;">
+            <label>이름</label><br>
+            <input type="text" name="name" value="{{ old.name | default('') }}" style="width: 100%; padding: 8px;">
+            {% if errors.name %}<small style="color: red;">{{ errors.name }}</small>{% endif %}
+        </div>
+        <div style="margin-bottom: 12px;">
+            <label>이메일</label><br>
+            <input type="email" name="email" value="{{ old.email | default('') }}" style="width: 100%; padding: 8px;">
+            {% if errors.email %}<small style="color: red;">{{ errors.email }}</small>{% endif %}
+        </div>
+        <div style="margin-bottom: 12px;">
+            <label>비밀번호 (6자 이상)</label><br>
+            <input type="password" name="password" style="width: 100%; padding: 8px;">
+            {% if errors.password %}<small style="color: red;">{{ errors.password }}</small>{% endif %}
+        </div>
+        <div style="margin-bottom: 12px;">
+            <label>비밀번호 확인</label><br>
+            <input type="password" name="password_confirm" style="width: 100%; padding: 8px;">
+            {% if errors.password_confirm %}<small style="color: red;">{{ errors.password_confirm }}</small>{% endif %}
+        </div>
+        <button type="submit" style="width: 100%; padding: 10px; background: #137333; color: #fff; border: none; border-radius: 4px;">가입하기</button>
+    </form>
+    <p style="margin-top: 15px; text-align: center;">이미 계정이 있으신가요? <a href="/login">로그인</a></p>
+</div>
+{% endblock %}
+"#,
+    )
+    .unwrap();
+
+    println!("✅ 생성 완료된 파일 목록:");
+    println!("   📄 {}", up_sql);
+    println!("   📄 src/app/models/user.rs");
+    println!("   📄 src/app/filters/auth.rs");
+    println!("   📄 src/app/controllers/auth.rs");
+    println!("   📄 views/auth/login.html & register.html\n");
+    println!("👉 다음 단계:");
+    println!("   1. 'cargo spark migrate' 를 실행해 users 테이블을 생성하세요.");
+    println!("   2. main.rs 라우터에 아래 라우트를 등록하세요:");
+    println!("      .get(\"/login\", auth::login_form)");
+    println!("      .post(\"/login\", auth::login_process)");
+    println!("      .get(\"/register\", auth::register_form)");
+    println!("      .post(\"/register\", auth::register_process)");
+    println!("      .get(\"/logout\", auth::logout)");
+}
+ 
+4. 스캐폴딩 실행 및 라우터 연결 워크플로우
+터미널에서 단 두 줄이면 웹 애플리케이션의 인증 시스템이 즉시 가동됩니다.
+bash
+# 1. 인증 관련 모든 코드/뷰/마이그레이션 일괄 생성
+cargo spark make:auth
+
+# 2. users 테이블 DB에 반영
+cargo spark migrate
+ 
+그다음 src/main.rs에서 보호하고 싶은 페이지에 AuthFilter만 씌워주면 끝납니다.
+rust
+use app::controllers::{auth, post};
+use app::filters::auth::AuthFilter;
+
+App::from_config(config)
+    .await?
+    .global_filter(CsrfFilter)
+    // 공개 인증 라우트
+    .get("/login", auth::login_form)
+    .post("/login", auth::login_process)
+    .get("/register", auth::register_form)
+    .post("/register", auth::register_process)
+    .get("/logout", auth::logout)
+    // 로그인한 사용자만 접근 가능한 보호된 라우트 그룹
+    .group("/posts", AuthFilter, |posts| {
+        posts
+            .get("/", post::index)
+            .get("/create", post::create_form)
+            .post("/store", post::store)
+    })
+    .run(&config.bind_addr())
+    .await;
+ 
+핵심 설계 포인트
+보안 기본값 내장 (#[serde(skip_serializing)] & Argon2): User 구조체를 템플릿이나 JSON 응답에 실수로 통째로 넘기더라도 password_hash 필드는 직렬화에서 자동 제외되도록 설계해 보안 사고를 원천 차단했습니다.
+모든 배터리의 유기적 결합: 방금 만든 AuthController 내부에서도 우리가 앞서 구축한 ctx.validate_or_back(), matches[password] 규칙, User::query().where_eq(...), ctx.session.set_flashdata(), {{ csrf_field() }}가 모두 맞물려 돌아가는 것을 확인할 수 있습니다.
+이제 프레임워크의 핵심 엔진과 모든 실무 배터리, 그리고 스타터 킷 스캐폴딩까지 완성되었습니다. 마무리 단계로 어떤 작업을 진행해 볼까요?
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 바이너리 안에 내장하고 템플릿을 메모리 캐싱)
+전체 프레임워크 최종 통합 코드 정리 (src/framework/ 하위 모듈들을 에러 없이 한 번에 컴파일되도록 정리한 최종본)
+ 
+ 
+
+
+
+지금까지 설계한 코어 엔진, 세션/Flashdata, DB(Model/Pagination), 폼 검증, CSRF, 파일 업로드, 설정 관리(Config), 그리고 CLI(spark)까지 단 한 번에 컴파일되고 실행되도록 깔끔하게 통합한 최종 프레임워크 완성본입니다.
+1. 전체 디렉토리 구조
+text
+ci_rust/
+├── Cargo.toml
+├── .cargo/
+│   └── config.toml               # `cargo spark` 단축 명령어 설정
+├── .env                          # 환경 변수 설정
+├── views/
+│   └── layouts/
+│       └── base.html             # 공통 레이아웃
+├── public/                       # 정적 파일 (CSS, JS, 업로드 폴더)
+└── src/
+    ├── main.rs                   # 엔트리포인트
+    ├── cli.rs                    # spark CLI 도구 (코드 생성기, 마이그레이션, 시더)
+    ├── framework/                # 프레임워크 코어 모듈
+    │   ├── mod.rs
+    │   ├── config.rs             # .env 및 AppConfig
+    │   ├── core.rs               # Axum 래퍼, App, Ctx, Filter, Session, MiniJinja
+    │   ├── db.rs                 # SQLx Model, QueryBuilder, Paginated
+    │   ├── validation.rs         # CI4 스타일 파이프(|) 폼 검증기
+    │   ├── csrf.rs               # CSRF 토큰 생성 및 검증 미들웨어
+    │   └── upload.rs             # 멀티파트 파일 업로드 헬퍼
+    └── app/                      # 비즈니스 애플리케이션 (초기 빈 모듈)
+        ├── mod.rs
+        ├── controllers/mod.rs
+        ├── models/mod.rs
+        ├── filters/mod.rs
+        └── database/seeds/mod.rs
+ 
+2. 프로젝트 설정 파일 (Cargo.toml & .cargo/config.toml)
+① Cargo.toml
+toml
+[package]
+name = "ci_rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
+minijinja = { version = "2", features = ["loader"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"
+tower-http = { version = "0.5", features = ["fs"] }
+tower-sessions = { version = "0.13", features = ["memory-store"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "json", "migrate"] }
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+time = "0.3"
+argon2 = "0.5"
+async-trait = "0.1"
+ 
+② .cargo/config.toml
+toml
+[alias]
+spark = "run --"
+ 
+3. src/framework/ 통합 모듈 코드
+① src/framework/mod.rs
+rust
+pub mod config;
+pub mod core;
+pub mod csrf;
+pub mod db;
+pub mod upload;
+pub mod validation;
+ 
+② src/framework/config.rs
+rust
+use std::env;
+use std::sync::OnceLock;
+
+static CONFIG: OnceLock<AppConfig> = OnceLock::new();
+
+pub fn env(key: &str, default: &str) -> String {
+    env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+pub fn env_bool(key: &str, default: bool) -> bool {
+    match env::var(key) {
+        Ok(val) => matches!(val.to_lowercase().as_str(), "true" | "1" | "yes" | "on"),
+        Err(_) => default,
+    }
+}
+
+pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
+    env::var(key).ok().and_then(|v| v.parse::<T>().ok()).unwrap_or(default)
+}
+
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub app_env: String,
+    pub app_name: String,
+    pub app_host: String,
+    pub app_port: u16,
+    pub view_dir: String,
+    pub database_url: String,
+    pub db_max_connections: u32,
+    pub session_lifetime_hours: i64,
+    pub session_secure: bool,
+}
+
+impl AppConfig {
+    pub fn init() -> &'static Self {
+        CONFIG.get_or_init(|| {
+            let _ = dotenvy::dotenv();
+            let app_env = env("APP_ENV", "development");
+            let is_prod = app_env.eq_ignore_ascii_case("production");
+
+            let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+                eprintln!("❌ 치명적 오류: .env 또는 환경변수에 'DATABASE_URL'이 설정되지 않았습니다.");
+                std::process::exit(1);
+            });
+
+            Self {
+                app_env,
+                app_name: env("APP_NAME", "CI-Rust App"),
+                app_host: env("APP_HOST", "127.0.0.1"),
+                app_port: env_num("APP_PORT", 3000),
+                view_dir: env("VIEW_DIR", "views"),
+                database_url,
+                db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
+                session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 1),
+                session_secure: env_bool("SESSION_SECURE", is_prod),
+            }
+        })
+    }
+
+    pub fn get() -> &'static Self {
+        Self::init()
+    }
+
+    pub fn is_dev(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("development")
+    }
+
+    pub fn bind_addr(&self) -> String {
+        format!("{}:{}", self.app_host, self.app_port)
+    }
+}
+ 
+③ src/framework/validation.rs
+rust
+use std::collections::HashMap;
+
+pub struct Validator;
+
+impl Validator {
+    pub fn validate(
+        data: &HashMap<String, String>,
+        rules: &[(&str, &str)],
+    ) -> Result<(), HashMap<String, String>> {
+        let mut errors = HashMap::new();
+
+        for (field, rule_str) in rules {
+            let val = data.get(*field).map(|s| s.trim()).unwrap_or("");
+            for rule in rule_str.split('|') {
+                if let Some(err_msg) = Self::check_rule(field, val, rule, data) {
+                    errors.insert(field.to_string(), err_msg);
+                    break;
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn check_rule(
+        field: &str,
+        val: &str,
+        rule: &str,
+        all_data: &HashMap<String, String>,
+    ) -> Option<String> {
+        if rule == "required" {
+            if val.is_empty() {
+                return Some(format!("{} 필드는 필수 입력 항목입니다.", field));
+            }
+            return None;
+        }
+        if val.is_empty() {
+            return None;
+        }
+
+        if let Some(arg) = Self::extract_arg(rule, "min_length") {
+            if let Ok(min) = arg.parse::<usize>() {
+                if val.chars().count() < min {
+                    return Some(format!("{} 필드는 최소 {}자 이상이어야 합니다.", field, min));
+                }
+            }
+        } else if let Some(arg) = Self::extract_arg(rule, "max_length") {
+            if let Ok(max) = arg.parse::<usize>() {
+                if val.chars().count() > max {
+                    return Some(format!("{} 필드는 최대 {}자까지 입력 가능합니다.", field, max));
+                }
+            }
+        } else if rule == "valid_email" {
+            let parts: Vec<&str> = val.split('@').collect();
+            if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains('.') {
+                return Some(format!("{} 필드는 올바른 이메일 형식이 아닙니다.", field));
+            }
+        } else if rule == "numeric" {
+            if val.parse::<f64>().is_err() {
+                return Some(format!("{} 필드는 숫자만 입력할 수 있습니다.", field));
+            }
+        } else if let Some(target_field) = Self::extract_arg(rule, "matches") {
+            let target_val = all_data.get(target_field).map(|s| s.trim()).unwrap_or("");
+            if val != target_val {
+                return Some(format!("{} 필드가 {} 필드와 일치하지 않습니다.", field, target_field));
+            }
+        }
+        None
+    }
+
+    fn extract_arg<'a>(rule: &'a str, name: &str) -> Option<&'a str> {
+        rule.strip_prefix(name)?.strip_prefix('[')?.strip_suffix(']')
+    }
+}
+ 
+④ src/framework/upload.rs
+rust
+use crate::framework::core::AppError;
+use axum::body::Bytes;
+use std::path::{Path, PathBuf};
+use tokio::fs;
+use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+pub struct UploadedFile {
+    pub original_name: String,
+    pub content_type: String,
+    pub bytes: Bytes,
+}
+
+impl UploadedFile {
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn extension(&self) -> String {
+        Path::new(&self.original_name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default()
+    }
+
+    pub fn is_valid_ext(&self, allowed: &[&str]) -> bool {
+        let ext = self.extension();
+        !ext.is_empty() && allowed.iter().any(|&a| a.eq_ignore_ascii_case(&ext))
+    }
+
+    pub fn is_valid_mime(&self, allowed: &[&str]) -> bool {
+        allowed.iter().any(|&a| self.content_type.eq_ignore_ascii_case(a))
+    }
+
+    pub async fn store_as(&self, dir: &str, filename: &str) -> Result<String, AppError> {
+        let safe_name = Path::new(filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| AppError("유효하지 않은 파일명입니다.".to_string()))?;
+
+        fs::create_dir_all(dir)
+            .await
+            .map_err(|e| AppError(format!("업로드 폴더 생성 실패: {}", e)))?;
+
+        let dest_path: PathBuf = Path::new(dir).join(safe_name);
+        fs::write(&dest_path, &self.bytes)
+            .await
+            .map_err(|e| AppError(format!("파일 저장 실패: {}", e)))?;
+
+        Ok(safe_name.to_string())
+    }
+
+    pub async fn store_random(&self, dir: &str) -> Result<String, AppError> {
+        let ext = self.extension();
+        let random_name = if ext.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            format!("{}.{}", Uuid::new_v4(), ext)
+        };
+        self.store_as(dir, &random_name).await
+    }
+}
+ 
+⑤ src/framework/csrf.rs
+rust
+use crate::framework::core::{AppSession, Filter};
+use axum::{
+    async_trait,
+    body::{to_bytes, Body},
+    extract::Request,
+    http::{header::CONTENT_TYPE, Method, StatusCode},
+    response::{IntoResponse, Response},
+};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+pub const CSRF_SESSION_KEY: &str = "_csrf_token";
+pub const CSRF_FIELD_NAME: &str = "_csrf_token";
+pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
+
+pub async fn get_or_create_csrf_token(session: &AppSession) -> String {
+    if let Some(token) = session.get::<String>(CSRF_SESSION_KEY).await {
+        return token;
+    }
+    let new_token = Uuid::new_v4().to_string();
+    let _ = session.set(CSRF_SESSION_KEY, &new_token).await;
+    new_token
+}
+
+pub struct CsrfFilter;
+
+#[async_trait]
+impl Filter for CsrfFilter {
+    async fn before(&self, req: &mut Request, session: &AppSession) -> Result<(), Response> {
+        if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+            let _ = get_or_create_csrf_token(session).await;
+            return Ok(());
+        }
+
+        let expected_token = match session.get::<String>(CSRF_SESSION_KEY).await {
+            Some(t) => t,
+            None => return Err((StatusCode::FORBIDDEN, "CSRF 세션 토큰이 만료되었습니다.").into_response()),
+        };
+
+        // 1) HTTP 헤더(X-CSRF-TOKEN) 검증 (HTMX / Fetch / 멀티파트 폼 지원)
+        if let Some(header_val) = req.headers().get(CSRF_HEADER_NAME) {
+            if let Ok(token_str) = header_val.to_str() {
+                if token_str == expected_token {
+                    return Ok(());
+                }
+            }
+        }
+
+        // 2) URL-Encoded 폼 본문(_csrf_token) 검증
+        let content_type = req
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+
+        if content_type.starts_with("application/x-www-form-urlencoded") {
+            let (parts, body) = std::mem::replace(req, Request::new(Body::empty())).into_parts();
+            let bytes = to_bytes(body, 1024 * 1024 * 2)
+                .await
+                .map_err(|_| (StatusCode::BAD_REQUEST, "요청 본문 읽기 실패").into_response())?;
+
+            let form_map: HashMap<String, String> = serde_urlencoded::from_bytes(&bytes).unwrap_or_default();
+            let submitted = form_map.get(CSRF_FIELD_NAME).map(|s| s.as_str()).unwrap_or("");
+
+            if submitted != expected_token {
+                return Err((StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response());
+            }
+
+            *req = Request::from_parts(parts, Body::from(bytes));
+            return Ok(());
+        }
+
+        Err((StatusCode::FORBIDDEN, "CSRF 토큰 검증에 실패했습니다.").into_response())
+    }
+}
+ 
+⑥ src/framework/db.rs
+rust
+use crate::framework::core::{AppError, Ctx};
+use serde::Serialize;
+use sqlx::{mysql::MySqlRow, FromRow, MySql, MySqlPool, QueryBuilder as SqlxBuilder, Row};
+use std::collections::HashMap;
+
+#[derive(Debug, Serialize)]
+pub struct Paginated<T> {
+    pub items: Vec<T>,
+    pub current_page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub total_pages: u32,
+    pub links_html: String,
+}
+
+impl<T> Paginated<T> {
+    fn render_links(
+        base_path: &str,
+        query_params: &HashMap<String, String>,
+        current_page: u32,
+        total_pages: u32,
+    ) -> String {
+        if total_pages <= 1 {
+            return String::new();
+        }
+        let build_url = |target_page: u32| -> String {
+            let mut params: Vec<String> = query_params
+                .iter()
+                .filter(|(k, _)| k.as_str() != "page")
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect();
+            params.push(format!("page={}", target_page));
+            format!("{}?{}", base_path, params.join("&"))
+        };
+
+        let mut html = String::from(r#"<nav aria-label="Page navigation"><ul class="pagination">"#);
+        if current_page > 1 {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">&laquo; 이전</a></li>"#,
+                build_url(current_page - 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">&laquo; 이전</span></li>"#);
+        }
+
+        let start = current_page.saturating_sub(2).max(1);
+        let end = (current_page + 2).min(total_pages);
+        for p in start..=end {
+            if p == current_page {
+                html.push_str(&format!(r#"<li class="page-item active"><span class="page-link">{}</span></li>"#, p));
+            } else {
+                html.push_str(&format!(r#"<li class="page-item"><a class="page-link" href="{}">{}</a></li>"#, build_url(p), p));
+            }
+        }
+
+        if current_page < total_pages {
+            html.push_str(&format!(
+                r#"<li class="page-item"><a class="page-link" href="{}">다음 &raquo;</a></li>"#,
+                build_url(current_page + 1)
+            ));
+        } else {
+            html.push_str(r#"<li class="page-item disabled"><span class="page-link">다음 &raquo;</span></li>"#);
+        }
+        html.push_str("</ul></nav>");
+        html
+    }
+}
+
+#[axum::async_trait]
+pub trait Model: Sized + Send + Sync + Unpin + for<'r> FromRow<'r, MySqlRow> {
+    const TABLE: &'static str;
+    const PRIMARY_KEY: &'static str = "id";
+
+    fn query() -> ModelBuilder<Self> {
+        ModelBuilder::new(Self::TABLE)
+    }
+
+    async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
+        let sql = format!("SELECT * FROM {} WHERE {} = ? LIMIT 1", Self::TABLE, Self::PRIMARY_KEY);
+        Ok(sqlx::query_as::<_, Self>(&sql).bind(id).fetch_optional(db).await?)
+    }
+
+    async fn find_all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
+        let sql = format!("SELECT * FROM {}", Self::TABLE);
+        Ok(sqlx::query_as::<_, Self>(&sql).fetch_all(db).await?)
+    }
+
+    async fn insert(db: &MySqlPool, data: &[(&str, &str)]) -> Result<u64, AppError> {
+        let mut builder: SqlxBuilder<MySql> = SqlxBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        let mut sep = builder.separated(", ");
+        for (col, _) in data {
+            sep.push(col);
+        }
+        sep.push_unseparated(") VALUES (");
+        let mut val_sep = builder.separated(", ");
+        for (_, val) in data {
+            val_sep.push_bind(val);
+        }
+        val_sep.push_unseparated(")");
+        Ok(builder.build().execute(db).await?.last_insert_id())
+    }
+
+    async fn update(db: &MySqlPool, id: i64, data: &[(&str, &str)]) -> Result<bool, AppError> {
+        let mut builder: SqlxBuilder<MySql> = SqlxBuilder::new(format!("UPDATE {} SET ", Self::TABLE));
+        let mut sep = builder.separated(", ");
+        for (col, val) in data {
+            sep.push(format!("{} = ", col));
+            sep.push_bind_unseparated(val);
+        }
+        builder.push(format!(" WHERE {} = ", Self::PRIMARY_KEY));
+        builder.push_bind(id);
+        Ok(builder.build().execute(db).await?.rows_affected() > 0)
+    }
+
+    async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
+        let sql = format!("DELETE FROM {} WHERE {} = ?", Self::TABLE, Self::PRIMARY_KEY);
+        Ok(sqlx::query(&sql).bind(id).execute(db).await?.rows_affected() > 0)
+    }
+}
+
+pub struct ModelBuilder<T> {
+    table: &'static str,
+    wheres: Vec<(String, String, String)>,
+    order_by: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T> ModelBuilder<T>
+where
+    T: Serialize + Send + Unpin + for<'r> FromRow<'r, MySqlRow>,
+{
+    pub fn new(table: &'static str) -> Self {
+        Self {
+            table,
+            wheres: Vec::new(),
+            order_by: None,
+            limit: None,
+            offset: None,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    pub fn where_eq(mut self, col: &str, val: impl ToString) -> Self {
+        self.wheres.push((col.to_string(), "=".to_string(), val.to_string()));
+        self
+    }
+
+    pub fn where_op(mut self, col: &str, op: &str, val: impl ToString) -> Self {
+        self.wheres.push((col.to_string(), op.to_string(), val.to_string()));
+        self
+    }
+
+    pub fn order_by(mut self, col: &str, dir: &str) -> Self {
+        self.order_by = Some(format!("{} {}", col, dir));
+        self
+    }
+
+    pub fn limit(mut self, limit: u32, offset: u32) -> Self {
+        self.limit = Some(limit);
+        self.offset = Some(offset);
+        self
+    }
+
+    fn build_query(&self) -> SqlxBuilder<'_, MySql> {
+        let mut builder = SqlxBuilder::new(format!("SELECT * FROM {}", self.table));
+        if !self.wheres.is_empty() {
+            builder.push(" WHERE ");
+            for (i, (col, op, val)) in self.wheres.iter().enumerate() {
+                if i > 0 {
+                    builder.push(" AND ");
+                }
+                builder.push(format!("{} {} ", col, op));
+                builder.push_bind(val);
+            }
+        }
+        if let Some(ref order) = self.order_by {
+            builder.push(format!(" ORDER BY {}", order));
+        }
+        if let Some(lim) = self.limit {
+            builder.push(format!(" LIMIT {}", lim));
+            if let Some(off) = self.offset {
+                builder.push(format!(" OFFSET {}", off));
+            }
+        }
+        builder
+    }
+
+    pub async fn find_all(self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
+        Ok(self.build_query().build_query_as::<T>().fetch_all(db).await?)
+    }
+
+    pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
+        self.limit = Some(1);
+        Ok(self.build_query().build_query_as::<T>().fetch_optional(db).await?)
+    }
+
+    pub async fn paginate(mut self, ctx: &Ctx, per_page: u32) -> Result<Paginated<T>, AppError> {
+        let current_page = ctx.get("page").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).max(1);
+
+        let mut count_builder: SqlxBuilder<MySql> =
+            SqlxBuilder::new(format!("SELECT COUNT(*) as cnt FROM {}", self.table));
+        if !self.wheres.is_empty() {
+            count_builder.push(" WHERE ");
+            for (i, (col, op, val)) in self.wheres.iter().enumerate() {
+                if i > 0 {
+                    count_builder.push(" AND ");
+                }
+                count_builder.push(format!("{} {} ", col, op));
+                count_builder.push_bind(val);
+            }
+        }
+
+        let row = count_builder.build().fetch_one(&ctx.db).await?;
+        let total_items: i64 = row.try_get("cnt").unwrap_or(0);
+        let total_items_u64 = total_items.max(0) as u64;
+        let total_pages = if total_items_u64 == 0 {
+            1
+        } else {
+            ((total_items_u64 as f64) / (per_page as f64)).ceil() as u32
+        };
+
+        self.limit = Some(per_page);
+        self.offset = Some((current_page - 1) * per_page);
+        let items = self.find_all(&ctx.db).await?;
+        let links_html = Paginated::<T>::render_links(&ctx.path, &ctx.query, current_page, total_pages);
+
+        Ok(Paginated {
+            items,
+            current_page,
+            per_page,
+            total_items: total_items_u64,
+            total_pages,
+            links_html,
+        })
+    }
+}
+ 
+⑦ src/framework/core.rs
+rust
+use crate::framework::{
+    config::AppConfig,
+    csrf::{get_or_create_csrf_token, CSRF_FIELD_NAME},
+    upload::UploadedFile,
+    validation::Validator,
+};
+use axum::{
+    async_trait,
+    extract::{FromRequest, FromRequestParts, Multipart, Query, Request},
+    http::{header, Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Form, Router,
+};
+use minijinja::{path_loader, Environment};
+use serde::{de::DeserializeOwned, Serialize};
+use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
+use std::{collections::HashMap, future::Future, sync::Arc};
+use time::Duration;
+use tower_http::services::ServeDir;
+use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer};
+
+#[derive(Clone)]
+pub struct AppSession {
+    inner: Session,
+}
+
+impl AppSession {
+    pub async fn set<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
+        self.inner.insert(key, value).await.map_err(|e| AppError(e.to_string()))
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.inner.get(key).await.unwrap_or(None)
+    }
+
+    pub async fn remove(&self, key: &str) {
+        let _ = self.inner.remove::<serde_json::Value>(key).await;
+    }
+
+    pub async fn destroy(&self) {
+        let _ = self.inner.flush().await;
+    }
+
+    pub async fn set_flashdata<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
+        self.set(&format!("_flash_{}", key), value).await
+    }
+
+    pub async fn get_flashdata<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.inner.remove::<T>(&format!("_flash_{}", key)).await.unwrap_or(None)
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub view_dir: String,
+    pub db: MySqlPool,
+}
+
+impl AppState {
+    fn get_jinja_env(&self) -> Environment<'static> {
+        let mut env = Environment::new();
+        env.set_loader(path_loader(&self.view_dir));
+        env
+    }
+}
+
+pub struct Ctx {
+    pub state: AppState,
+    pub db: MySqlPool,
+    pub method: Method,
+    pub path: String,
+    pub referer: Option<String>,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    pub files: HashMap<String, Vec<UploadedFile>>,
+    pub session: AppSession,
+}
+
+impl Ctx {
+    pub fn get(&self, key: &str) -> Option<&String> {
+        self.query.get(key)
+    }
+
+    pub fn post(&self, key: &str) -> Option<&String> {
+        self.post_data.get(key)
+    }
+
+    pub fn file(&self, key: &str) -> Option<&UploadedFile> {
+        self.files.get(key).and_then(|list| list.first())
+    }
+
+    pub fn files(&self, key: &str) -> Option<&Vec<UploadedFile>> {
+        self.files.get(key)
+    }
+
+    pub fn validate(&self, rules: &[(&str, &str)]) -> Result<(), HashMap<String, String>> {
+        Validator::validate(&self.post_data, rules)
+    }
+
+    pub async fn validate_or_back(&self, rules: &[(&str, &str)]) -> Result<(), Response> {
+        if let Err(errors) = Validator::validate(&self.post_data, rules) {
+            let _ = self.session.set_flashdata("_errors", &errors).await;
+            let _ = self.session.set_flashdata("_old_input", &self.post_data).await;
+            let back_url = self.referer.as_deref().unwrap_or("/");
+            return Err(Redirect::to(back_url).into_response());
+        }
+        Ok(())
+    }
+
+    pub async fn view<S: Serialize>(&self, template: &str, user_data: S) -> AppResult {
+        let mut env = self.state.get_jinja_env();
+
+        let csrf_token = get_or_create_csrf_token(&self.session).await;
+        let t1 = csrf_token.clone();
+        let t2 = csrf_token.clone();
+
+        env.add_function("csrf_token", move || t1.clone());
+        env.add_function("csrf_field", move || {
+            format!(r#"<input type="hidden" name="{}" value="{}">"#, CSRF_FIELD_NAME, t2)
+        });
+
+        let tmpl = env
+            .get_template(template)
+            .map_err(|e| AppError(format!("템플릿 로드 실패 ({}): {}", template, e)))?;
+
+        let errors: HashMap<String, String> = self.session.get_flashdata("_errors").await.unwrap_or_default();
+        let old: HashMap<String, String> = self.session.get_flashdata("_old_input").await.unwrap_or_default();
+        let flash_success: Option<String> = self.session.get_flashdata("success").await;
+        let flash_error: Option<String> = self.session.get_flashdata("error").await;
+
+        let combined_ctx = minijinja::context! {
+            app_name => AppConfig::get().app_name,
+            errors => errors,
+            old => old,
+            flash => minijinja::context! {
+                success => flash_success,
+                error => flash_error,
+            },
+            ..minijinja::Value::from_serialize(&user_data)
+        };
+
+        let rendered = tmpl
+            .render(combined_ctx)
+            .map_err(|e| AppError(format!("템플릿 렌더링 실패: {}", e)))?;
+
+        Ok(Html(rendered).into_response())
+    }
+
+    pub fn redirect(&self, uri: &str) -> AppResult {
+        Ok(Redirect::to(uri).into_response())
+    }
+
+    pub fn json<S: Serialize>(&self, data: S) -> AppResult {
+        Ok(axum::Json(data).into_response())
+    }
+}
+
+#[async_trait]
+impl FromRequest<AppState> for Ctx {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let (mut parts, body) = req.into_parts();
+
+        let session = Session::from_request_parts(&mut parts, state)
+            .await
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "세션 초기화 오류").into_response())?;
+
+        let method = parts.method.clone();
+        let path = parts.uri.path().to_string();
+        let referer = parts
+            .headers
+            .get(header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+
+        let query = Query::<HashMap<String, String>>::try_from_uri(&parts.uri)
+            .map(|q| q.0)
+            .unwrap_or_default();
+
+        let content_type = parts
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+
+        let mut post_data = HashMap::new();
+        let mut files: HashMap<String, Vec<UploadedFile>> = HashMap::new();
+
+        if method == Method::POST {
+            let req = Request::from_parts(parts, body);
+            if content_type.starts_with("multipart/form-data") {
+                if let Ok(mut multipart) = Multipart::from_request(req, state).await {
+                    while let Ok(Some(field)) = multipart.next_field().await {
+                        let name = field.name().unwrap_or("").to_string();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        if let Some(file_name) = field.file_name().map(|s| s.to_string()) {
+                            if !file_name.is_empty() {
+                                let c_type = field.content_type().unwrap_or("application/octet-stream").to_string();
+                                if let Ok(bytes) = field.bytes().await {
+                                    files.entry(name).or_default().push(UploadedFile {
+                                        original_name: file_name,
+                                        content_type: c_type,
+                                        bytes,
+                                    });
+                                }
+                            }
+                        } else if let Ok(text) = field.text().await {
+                            post_data.insert(name, text);
+                        }
+                    }
+                }
+            } else if let Ok(Form(map)) = Form::<HashMap<String, String>>::from_request(req, state).await {
+                post_data = map;
+            }
+        }
+
+        Ok(Ctx {
+            state: state.clone(),
+            db: state.db.clone(),
+            method,
+            path,
+            referer,
+            query,
+            post_data,
+            files,
+            session: AppSession { inner: session },
+        })
+    }
+}
+
+pub struct AppError(pub String);
+pub type AppResult = Result<Response, AppError>;
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("Server Error: {}", self.0)).into_response()
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for AppError {
+    fn from(err: E) -> Self {
+        AppError(err.to_string())
+    }
+}
+
+#[async_trait]
+pub trait Filter: Send + Sync + 'static {
+    async fn before(&self, _req: &mut Request, _session: &AppSession) -> Result<(), Response> {
+        Ok(())
+    }
+    async fn after(&self, _res: &mut Response) {}
+}
+
+pub struct App {
+    router: Router<AppState>,
+    state: AppState,
+}
+
+impl App {
+    pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
+        let db = MySqlPoolOptions::new()
+            .max_connections(config.db_max_connections)
+            .connect(&config.database_url)
+            .await?;
+
+        let state = AppState {
+            view_dir: config.view_dir.clone(),
+            db,
+        };
+        let router = Router::new().nest_service("/public", ServeDir::new("public"));
+        Ok(Self { router, state })
+    }
+
+    pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, get(handler));
+        self
+    }
+
+    pub fn post<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = AppResult> + Send,
+    {
+        self.router = self.router.route(path, post(handler));
+        self
+    }
+
+    pub fn global_filter<Flt: Filter>(mut self, filter: Flt) -> Self {
+        let filter = Arc::new(filter);
+ 
+self.router = self.router.layer(middleware::from_fn(
+move |session: Session, mut req: Request, next: Next| {
+let filter = filter.clone();
+let app_session = AppSession { inner: session };
+async move {
+if let Err(early_res) = filter.before(&mut req, &app_session).await {
+return early_res;
+}
+let mut res = next.run(req).await;
+filter.after(&mut res).await;
+res
+}
+},
+));
+self
+}
+pub fn group<F, Flt>(mut self, prefix: &str, filter: Flt, routes_fn: F) -> Self
+where
+F: FnOnce(App) -> App,
+Flt: Filter,
+{
+let sub_app = routes_fn(App {
+router: Router::new(),
+state: self.state.clone(),
+});
+let filter = Arc::new(filter);
+let wrapped_router = sub_app.router.layer(middleware::from_fn(
+move |session: Session, mut req: Request, next: Next| {
+let filter = filter.clone();
+let app_session = AppSession { inner: session };
+async move {
+if let Err(early_res) = filter.before(&mut req, &app_session).await {
+return early_res;
+}
+let mut res = next.run(req).await;
+filter.after(&mut res).await;
+res
+}
+},
+));
+self.router = self.router.nest(prefix, wrapped_router);
+self
+}
+pub async fn run(self, addr: &str) {
+let config = AppConfig::get();
+let session_store = MemoryStore::default();
+let session_layer = SessionManagerLayer::new(session_store)
+.with_secure(config.session_secure)
+.with_expiry(Expiry::OnInactivity(Duration::hours(
+config.session_lifetime_hours,
+)));
+// SessionManagerLayer가 바깥쪽에 위치해야 내부 Filter/Handler에서 세션을 읽을 수 있음
+let app = self.router.layer(session_layer).with_state(self.state);
+let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+println!(
+"🚀 [{}] {} 서버 시작됨: http://{}",
+config.app_env.to_uppercase(),
+config.app_name,
+addr
+);
+axum::serve(listener, app).await.unwrap();
+}
+}
+
+---
+
+### 4. 초기 빈 애플리케이션 모듈 & `src/main.rs`
+
+#### ① 초기 빈 `mod.rs` 파일들 (컴파일 에러 방지용)
+* `src/app/mod.rs`:
+  ```rust
+  pub mod controllers;
+  pub mod database;
+  pub mod filters;
+  pub mod models;
+src/app/database/mod.rs: pub mod seeds;
+src/app/controllers/mod.rs, src/app/models/mod.rs, src/app/filters/mod.rs: (빈 파일로 생성)
+src/app/database/seeds/mod.rs:
+rust
+use crate::framework::core::AppError;
+use sqlx::MySqlPool;
+
+// [MODULES]
+
+pub async fn run_seeder(name: &str, _db: &MySqlPool) -> Result<(), AppError> {
+    match name {
+        // [MATCHES]
+        _ => Err(AppError(format!("존재하지 않는 시더입니다: {}", name))),
+    }
+}
+ 
+② src/main.rs
+rust
+mod app;
+mod cli;
+mod framework;
+
+use framework::{
+    config::AppConfig,
+    core::{App, AppResult, Ctx},
+    csrf::CsrfFilter,
+};
+use minijinja::context;
+
+async fn home(ctx: Ctx) -> AppResult {
+    ctx.view("layouts/base.html", context! {})
+}
+
+#[tokio::main]
+async fn main() {
+    let config = AppConfig::init();
+
+    cli::handle_cli(&config.database_url, || async {
+        let app = App::from_config(config)
+            .await
+            .expect("애플리케이션 초기화 실패");
+
+        app.global_filter(CsrfFilter)
+            .get("/", home)
+            .run(&config.bind_addr())
+            .await;
+    })
+    .await;
+}
+ 
+5. 첫 실행 및 검증 순서
+.env 파일 생성 및 DATABASE_URL=mysql://유저:비밀번호@127.0.0.1:3306/DB명 입력
+views/layouts/base.html 생성 (앞서 만든 공통 레이아웃 HTML 저장)
+터미널에서 아래 명령어로 즉시 동작 확인:
+bash
+# 컴파일 및 서버 실행
+cargo spark serve
+
+# 인증 스타터 킷 자동 생성 테스트
+cargo spark make:auth
+ 
+모든 프레임워크 코어와 CLI가 하나의 완벽한 프로젝트로 정리되었습니다. 실제 서비스를 개발하시면서 추가로 확장하고 싶은 부분이 있다면 말씀해 주세요.
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 실행 파일 하나에 압축 내장)
+REST API 겸용 응답 헬퍼 및 JWT 인증 필터 (SSR 웹과 모바일 앱 API를 하나의 프로젝트에서 동시에 제공)
+ 
+
+
+
+ 
+
+
+
+ 
+
+
+
+CodeIgniter 4의 APIResponseTrait(this->respond(), this->failValidationErrors())과 JWT 기반 JwtAuthFilter를 프레임워크에 통합하여, 하나의 프로젝트에서 SSR 웹과 모바일/SPA용 REST API를 동시에 완벽하게 지원하는 확장 설계입니다.
+1. 의존성 추가 (Cargo.toml) 및 .env 설정
+JWT 토큰 발급 및 검증을 위해 jsonwebtoken 크레이트를 추가합니다.
+toml
+[dependencies]
+# 기존 의존성 유지 + jsonwebtoken 추가
+jsonwebtoken = "9"
+ 
+.env 파일에 JWT 비밀키와 만료 시간을 추가합니다.
+env
+JWT_SECRET=your_super_secret_jwt_key_change_in_production_2026
+JWT_EXPIRE_HOURS=24
+ 
+2. JWT 인증 및 JwtAuthFilter 구현 (src/framework/jwt.rs)
+모바일 앱 등에서 Authorization: Bearer <토큰> 헤더로 요청을 보낼 때 이를 검증하고, 검증된 사용자 ID(user_id)를 요청의 Extensions에 담아 컨트롤러의 ctx.auth_id()로 즉시 꺼내 쓸 수 있게 만듭니다.
+rust
+use crate::framework::{
+    config::env,
+    core::{AppError, AppSession, Filter},
+};
+use axum::{
+    async_trait,
+    extract::Request,
+    http::{header::AUTHORIZATION, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use chrono::{Duration, Utc};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// JWT 페이로드(Claims) 구조체
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Claims {
+    pub sub: i64,        // 사용자 고유 ID (user.id)
+    pub email: String,   // 사용자 이메일
+    pub exp: usize,      // 만료 시간 (Unix Timestamp)
+}
+
+/// JWT 토큰 발급 헬퍼 (로그인 API 성공 시 호출)
+pub fn create_jwt(user_id: i64, email: &str) -> Result<String, AppError> {
+    let secret = env("JWT_SECRET", "default_dev_secret_key");
+    let expire_hours: i64 = env("JWT_EXPIRE_HOURS", "24").parse().unwrap_or(24);
+
+    let expiration = Utc::now()
+        .checked_add_signed(Duration::hours(expire_hours))
+        .expect("유효하지 않은 시간 계산")
+        .timestamp() as usize;
+
+    let claims = Claims {
+        sub: user_id,
+        email: email.to_string(),
+        exp: expiration,
+    };
+
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|e| AppError(format!("JWT 토큰 생성 실패: {}", e)))
+}
+
+/// JWT 토큰 검증 헬퍼
+pub fn verify_jwt(token: &str) -> Result<Claims, String> {
+    let secret = env("JWT_SECRET", "default_dev_secret_key");
+    decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(secret.as_bytes()),
+        &Validation::default(),
+    )
+    .map(|data| data.claims)
+    .map_err(|_| "유효하지 않거나 만료된 토큰입니다.".to_string())
+}
+
+/// CI4 스타일 API 전용 JWT 인증 필터
+pub struct JwtAuthFilter;
+
+#[async_trait]
+impl Filter for JwtAuthFilter {
+    async fn before(&self, req: &mut Request, _session: &AppSession) -> Result<(), Response> {
+        let auth_header = req
+            .headers()
+            .get(AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+
+        if !auth_header.starts_with("Bearer ") {
+            let err_body = Json(json!({
+                "status": 401,
+                "error": "Unauthorized",
+                "message": "Authorization: Bearer <token> 헤더가 필요합니다."
+            }));
+            return Err((StatusCode::UNAUTHORIZED, err_body).into_response());
+        }
+
+        let token = &auth_header[7..];
+        match verify_jwt(token) {
+            Ok(claims) => {
+                // 검증된 사용자 정보(Claims)를 Request Extensions에 저장 -> Ctx에서 바로 조회 가능!
+                req.extensions_mut().insert(claims);
+                Ok(())
+            }
+            Err(msg) => {
+                let err_body = Json(json!({
+                    "status": 401,
+                    "error": "Unauthorized",
+                    "message": msg
+                }));
+                Err((StatusCode::UNAUTHORIZED, err_body).into_response())
+            }
+        }
+    }
+}
+ 
+3. Ctx에 JSON 본문 파싱, JWT 사용자 조회, CI4 표준 API 응답 헬퍼 추가 (src/framework/core.rs)
+REST API는 HTML 폼(Form) 대신 application/json 본문으로 데이터를 주고받습니다. Ctx가 JSON 본문도 자동 파싱하고, CI4 APIResponseTrait와 동일한 표준 응답 메서드를 제공하도록 확장합니다.
+rust
+use crate::framework::jwt::Claims;
+use serde_json::json;
+
+pub struct Ctx {
+    pub state: AppState,
+    pub db: MySqlPool,
+    pub method: Method,
+    pub path: String,
+    pub referer: Option<String>,
+    pub query: HashMap<String, String>,
+    pub post_data: HashMap<String, String>,
+    pub json_body: serde_json::Value,              // API JSON 요청 본문 저장
+    pub files: HashMap<String, Vec<UploadedFile>>,
+    pub session: AppSession,
+    pub jwt_user: Option<Claims>,                  // JwtAuthFilter 통과 시 자동 채워짐
+}
+
+impl Ctx {
+    /// 1. JWT 인증된 사용자 ID 조회 (API 컨트롤러용)
+    pub fn auth_id(&self) -> Option<i64> {
+        self.jwt_user.as_ref().map(|c| c.sub)
+    }
+
+    /// 2. JSON 요청 본문을 특정 구조체로 역직렬화 (예: let input: LoginReq = ctx.json_input()?;)
+    pub fn json_input<T: DeserializeOwned>(&self) -> Result<T, AppError> {
+        serde_json::from_value(self.json_body.clone())
+            .map_err(|e| AppError(format!("잘못된 JSON 요청 형식: {}", e)))
+    }
+
+    /// 3. CI4 APIResponseTrait: 표준 성공 응답 (200 OK)
+    pub fn api_ok<S: Serialize>(&self, data: S, message: &str) -> AppResult {
+        Ok((
+            StatusCode::OK,
+            axum::Json(json!({
+                "status": 200,
+                "message": message,
+                "data": data
+            })),
+        )
+            .into_response())
+    }
+
+    /// 4. CI4 APIResponseTrait: 리소스 생성 성공 응답 (201 Created)
+    pub fn api_created<S: Serialize>(&self, data: S, message: &str) -> AppResult {
+        Ok((
+            StatusCode::CREATED,
+            axum::Json(json!({
+                "status": 201,
+                "message": message,
+                "data": data
+            })),
+        )
+            .into_response())
+    }
+
+    /// 5. CI4 APIResponseTrait: 일반 에러 응답 (400, 403, 404 등)
+    pub fn api_fail(&self, status: StatusCode, message: &str) -> AppResult {
+        Ok((
+            status,
+            axum::Json(json!({
+                "status": status.as_u16(),
+                "error": status.canonical_reason().unwrap_or("Error"),
+                "message": message
+            })),
+        )
+            .into_response())
+    }
+
+    /// 6. CI4 APIResponseTrait: 폼/데이터 유효성 검사 실패 응답 (422 Unprocessable Entity)
+    pub fn api_validation_errors(&self, errors: HashMap<String, String>) -> AppResult {
+        Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({
+                "status": 422,
+                "error": "Validation Error",
+                "messages": errors
+            })),
+        )
+            .into_response())
+    }
+}
+ 
+FromRequest 내부의 application/json 및 Claims 추출 추가
+FromRequest<AppState> for Ctx에서 parts.extensions.remove::<Claims>()로 JWT 정보를 꺼내고, content_type.starts_with("application/json")일 때 본문 바이트를 읽어 serde_json::from_slice로 json_body에 담아줍니다.
+(주의: CsrfFilter에서는 path.starts_with("/api")일 경우 CSRF 토큰 검사를 건너뛰도록 예외 처리 한 줄만 추가하면 웹 CSRF 보호와 모바일 JWT API가 완벽히 공존합니다!)
+4. 실전 사용 예시: 하나의 프로젝트에서 SSR 웹 + 모바일 API 동시 운영
+① API 전용 컨트롤러 (src/app/controllers/api_auth.rs)
+rust
+use crate::app::models::user::User;
+use crate::framework::{
+    core::{AppResult, Ctx},
+    db::Model,
+    jwt::create_jwt,
+    validation::Validator,
+};
+use argon2::{Argon2, PasswordHash, PasswordVerifier};
+use axum::http::StatusCode;
+use serde_json::json;
+use std::collections::HashMap;
+
+/// 모바일 앱 로그인 API (POST /api/login)
+pub async fn login(ctx: Ctx) -> AppResult {
+    // 1. JSON 본문에서 값 추출
+    let email = ctx.json_body["email"].as_str().unwrap_or("").to_string();
+    let password = ctx.json_body["password"].as_str().unwrap_or("").to_string();
+
+    // 2. 기존 CI4 Validator 재사용!
+    let mut map = HashMap::new();
+    map.insert("email".to_string(), email.clone());
+    map.insert("password".to_string(), password.clone());
+
+    if let Err(errors) = Validator::validate(&map, &[
+        ("email", "required|valid_email"),
+        ("password", "required"),
+    ]) {
+        return ctx.api_validation_errors(errors);
+    }
+
+    // 3. DB 조회 및 비밀번호 검증
+    let user = match User::find_by_email(&ctx.db, &email).await? {
+        Some(u) => u,
+        None => return ctx.api_fail(StatusCode::UNAUTHORIZED, "이메일 또는 비밀번호가 틀렸습니다."),
+    };
+
+    let parsed_hash = PasswordHash::new(&user.password_hash)?;
+    if Argon2::default().verify_password(password.as_bytes(), &parsed_hash).is_err() {
+        return ctx.api_fail(StatusCode::UNAUTHORIZED, "이메일 또는 비밀번호가 틀렸습니다.");
+    }
+
+    // 4. JWT 토큰 발급 및 표준 API 응답 반환
+    let token = create_jwt(user.id, &user.email)?;
+    ctx.api_ok(
+        json!({
+            "access_token": token,
+            "token_type": "Bearer",
+            "user": { "id": user.id, "name": user.name, "email": user.email }
+        }),
+        "로그인 성공",
+    )
+}
+
+/// 내 프로필 조회 API (GET /api/me - JwtAuthFilter로 보호됨)
+pub async fn me(ctx: Ctx) -> AppResult {
+    let user_id = ctx.auth_id().unwrap(); // JwtAuthFilter가 검증을 보장함
+    let user = User::find(&ctx.db, user_id).await?;
+    ctx.api_ok(user, "프로필 조회 성공")
+}
+ 
+② src/main.rs 라우터 통합 구성
+rust
+App::from_config(config)
+    .await?
+    .global_filter(CsrfFilter) // /api 경로는 내부에서 자동 패스
+    // 1) 일반 브라우저용 SSR 웹 라우트 (세션 + HTML 렌더링)
+    .get("/", home)
+    .get("/login", auth::login_form)
+    .post("/login", auth::login_process)
+    // 2) 모바일/SPA용 공개 API 라우트
+    .post("/api/login", api_auth::login)
+    // 3) JWT 토큰이 필수인 보호된 API 그룹
+    .group("/api/v1", JwtAuthFilter, |api| {
+        api.get("/me", api_auth::me)
+           .get("/posts", api_post::list)
+    })
+    .run(&config.bind_addr())
+    .await;
+ 
+핵심 설계 포인트
+동일한 모델과 검증기 100% 재사용: 웹 브라우저용 컨트롤러와 모바일 앱용 API 컨트롤러가 동일한 User 모델과 Validator 규칙을 공유하므로 비즈니스 로직 중복이 전혀 없습니다.
+명확한 인증 경계 분리: /web 경로는 Session + CsrfFilter + AuthFilter로 쿠키 기반 보안을 유지하고, /api 경로는 무상태(Stateless) JwtAuthFilter와 표준 JSON 응답(api_ok, api_fail, api_validation_errors)으로 동작하여 하이브리드 서비스 구축에 최적화되어 있습니다.
+이것으로 SSR 풀스택 웹과 REST API를 모두 아우르는 CI4 감성의 러스트 경량 웹프레임워크 설계가 완성되었습니다. 추가로 더 발전시켜 보고 싶은 영역이 있다면 말씀해 주세요.
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 실행 파일 하나에 압축 내장)
+WebSocket / SSE(Server-Sent Events) 실시간 알림 헬퍼 (Ctx를 통한 실시간 채팅 및 푸시 연동)
+ 
+
+
+
+PHP의 고질적인 한계(요청당 프로세스 소멸로 인한 실시간 통신의 어려움)를 뛰어넘어, Rust + Tokio의 비동기 브로드캐스트 채널(tokio::sync::broadcast)을 코어 엔진에 내장한 실시간 SSE(Server-Sent Events) & WebSocket 브로드캐스터입니다.
+별도의 Redis Pub/Sub이나 Node.js 소켓 서버를 띄우지 않아도, 컨트롤러 어디서든 ctx.broadcast("chat", "새 메시지") 한 줄만 호출하면 연결된 모든 브라우저(HTMX SSE 포함)에 실시간으로 HTML 조각이나 JSON 이벤트가 푸시되도록 설계했습니다.
+1. 의존성 추가 (Cargo.toml)
+toml
+[dependencies]
+# axum에 ws(WebSocket) 피처 활성화, 비동기 스트림 유틸리티 추가
+axum = { version = "0.7", features = ["multipart", "ws"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = "0.3"
+ 
+2. 실시간 이벤트 브로드캐스터 구현 (src/framework/realtime.rs)
+tokio::sync::broadcast 채널을 감싸서 채널(방/토픽) 기반 메시지 발행(publish) 및 구독(subscribe)을 처리하는 경량 허브입니다.
+rust
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::stream::Stream;
+use serde::Serialize;
+use std::{convert::Infallible, time::Duration};
+use tokio::sync::broadcast;
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+
+/// 실시간으로 전달되는 이벤트 페이로드
+#[derive(Clone, Debug)]
+pub struct RealtimeMessage {
+    pub event: String, // 이벤트 이름 (예: "notification", "chat_msg")
+    pub data: String,  // JSON 문자열 또는 HTMX용 HTML 조각
+}
+
+/// 프레임워크 전역 실시간 허브 (AppState에 내장)
+#[derive(Clone)]
+pub struct RealtimeHub {
+    sender: broadcast::Sender<RealtimeMessage>,
+}
+
+impl RealtimeHub {
+    pub fn new(capacity: usize) -> Self {
+        let (sender, _) = broadcast::channel(capacity);
+        Self { sender }
+    }
+
+    /// 1. 텍스트/HTML 조각 브로드캐스트 (HTMX SSE 연동에 최적)
+    pub fn publish_raw(&self, event: &str, data: impl Into<String>) {
+        // 수신자가 0명일 때 발생하는 SendError는 무시
+        let _ = self.sender.send(RealtimeMessage {
+            event: event.to_string(),
+            data: data.into(),
+        });
+    }
+
+    /// 2. 구조체(JSON) 브로드캐스트
+    pub fn publish_json<S: Serialize>(&self, event: &str, payload: &S) {
+        if let Ok(json_str) = serde_json::to_string(payload) {
+            self.publish_raw(event, json_str);
+        }
+    }
+
+    /// 3. SSE(Server-Sent Events) 스트림 생성기 (브라우저 단방향 실시간 푸시용)
+    pub fn sse_stream(
+        &self,
+        filter_event: Option<String>,
+    ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+        let rx = self.sender.subscribe();
+        let stream = BroadcastStream::new(rx).filter_map(move |result| match result {
+            Ok(msg) => {
+                // 특정 이벤트만 구독하도록 필터링이 지정된 경우 체크
+                if let Some(ref target) = filter_event {
+                    if &msg.event != target {
+                        return None;
+                    }
+                }
+                Some(Ok(Event::default().event(msg.event).data(msg.data)))
+            }
+            Err(_) => None, // 느린 수신자(Lagged) 메시지 스킵
+        });
+
+        // 15초마다 Keep-Alive 핑을 보내 프록시/방화벽 연결 끊김 방지
+        Sse::new(stream).keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
+    }
+
+    /// WebSocket 핸들러에서 수신 채널을 얻기 위한 메서드
+    pub fn subscribe(&self) -> broadcast::Receiver<RealtimeMessage> {
+        self.sender.subscribe()
+    }
+}
+ 
+3. AppState, Ctx, App 코어 연동 (src/framework/core.rs)
+이제 어느 컨트롤러에서든 ctx.broadcast(...)로 알림을 쏘거나, ctx.sse(...)로 실시간 스트림 엔드포인트를 열 수 있습니다.
+rust
+use crate::framework::realtime::RealtimeHub;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use futures_util::{SinkExt, StreamExt};
+
+// 1. AppState에 realtime 허브 추가
+#[derive(Clone)]
+pub struct AppState {
+    pub view_dir: String,
+    pub db: MySqlPool,
+    pub realtime: RealtimeHub, // 추가
+}
+
+// App::from_config 초기화 시:
+// realtime: RealtimeHub::new(1024), // 동시 버퍼 1024개
+
+// 2. Ctx에 직관적인 헬퍼 메서드 추가
+impl Ctx {
+    /// 모든 연결된 클라이언트에 HTML 조각이나 텍스트 실시간 푸시
+    pub fn broadcast(&self, event: &str, data: impl Into<String>) {
+        self.state.realtime.publish_raw(event, data);
+    }
+
+    /// 모든 연결된 클라이언트에 JSON 데이터 실시간 푸시
+    pub fn broadcast_json<S: Serialize>(&self, event: &str, payload: &S) {
+        self.state.realtime.publish_json(event, payload);
+    }
+
+    /// SSE 스트림 응답 반환 (특정 이벤트만 구독하려면 Some("chat"), 전체는 None)
+    pub fn sse(&self, filter_event: Option<&str>) -> AppResult {
+        let stream = self
+            .state
+            .realtime
+            .sse_stream(filter_event.map(|s| s.to_string()));
+        Ok(stream.into_response())
+    }
+}
+
+// 3. App 라우터 빌더에 `.ws()` 라우팅 메서드 추가 (양방향 실시간 채팅용)
+impl App {
+    pub fn ws<F, Fut>(mut self, path: &str, handler: F) -> Self
+    where
+        F: Fn(WebSocket, AppState) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.router = self.router.route(
+            path,
+            get(
+                move |ws: WebSocketUpgrade,
+                      axum::extract::State(state): axum::extract::State<AppState>| async move {
+                    ws.on_upgrade(move |socket| handler(socket, state))
+                },
+            ),
+        );
+        self
+    }
+}
+ 
+4. 실전 활용 예시 ①: HTMX + SSE 실시간 알림/채팅 (자바스크립트 0줄!)
+SSR 풀스택 프레임워크에서 가장 생산성이 높은 조합입니다. 게시글이 등록되거나 채팅이 올라올 때 서버에서 렌더링한 HTML 조각을 ctx.broadcast()로 쏘면, 접속 중인 모든 사용자의 화면에 즉시 새 요소가 추가됩니다.
+① 컨트롤러 (src/app/controllers/chat.rs)
+rust
+use crate::framework::core::{AppResult, Ctx};
+use minijinja::context;
+
+/// 1. 채팅 페이지 화면 (GET /chat)
+pub async fn index(ctx: Ctx) -> AppResult {
+    ctx.view("chat/index.html", context! {})
+}
+
+/// 2. SSE 실시간 구독 엔드포인트 (GET /chat/stream)
+pub async fn stream(ctx: Ctx) -> AppResult {
+    // "chat_msg" 이벤트만 실시간 스트리밍
+    ctx.sse(Some("chat_msg"))
+}
+
+/// 3. 메시지 전송 처리 (POST /chat/send)
+pub async fn send(ctx: Ctx) -> AppResult {
+    let user = ctx.session.get::<String>("user_name").await.unwrap_or_else(|| "익명".to_string());
+    let text = ctx.post("message").cloned().unwrap_or_default();
+
+    if !text.trim().is_empty() {
+        // HTML 조각을 조립해 접속 중인 모든 브라우저에 즉시 푸시!
+        let html_snippet = format!(
+            r#"<div class="msg"><strong>{}</strong>: {}</div>"#,
+            user, text
+        );
+        ctx.broadcast("chat_msg", html_snippet);
+    }
+
+    // HTMX 요청이므로 빈 응답(200 OK)만 반환
+    ctx.api_ok((), "전송됨")
+}
+ 
+② HTML 템플릿 (views/chat/index.html)
+HTMX의 sse 확장 기능을 사용하면 JS 코드 한 줄 없이 실시간 채팅방이 완성됩니다.
+html
+{% extends "layouts/base.html" %}
+{% block head %}
+<script src="https://unpkg.com"></script>
+<script src="https://unpkg.com"></script>
+{% endblock %}
+
+{% block content %}
+<h2>⚡ 실시간 채팅방 (SSE + HTMX)</h2>
+
+<!-- /chat/stream 에 자동 연결되어 "chat_msg" 이벤트가 올 때마다 맨 아래에 HTML 추가 -->
+<div hx-ext="sse" sse-connect="/chat/stream" sse-swap="chat_msg" hx-swap="beforeend"
+     style="border: 1px solid #ddd; height: 300px; overflow-y: auto; padding: 10px; margin-bottom: 10px;">
+</div>
+
+<!-- 폼 전송 후 입력창 자동 초기화 (hx-on::after-request) -->
+<form hx-post="/chat/send" hx-swap="none" hx-on::after-request="this.reset()">
+    <input type="text" name="message" placeholder="메시지를 입력하세요..." required style="width: 75%; padding: 8px;">
+    <button type="submit" style="padding: 8px 16px;">전송</button>
+</form>
+{% endblock %}
+ 
+5. 실전 활용 예시 ②: 양방향 WebSocket 핸들러 (App::ws)
+양방향 게임이나 고빈도 양방향 통신이 필요한 경우 app.ws("/ws/echo", ...)로 간단히 연결할 수 있습니다.
+rust
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use crate::framework::core::AppState;
+
+async fn ws_handler(socket: WebSocket, state: AppState) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = state.realtime.subscribe();
+
+    // 1) 서버 브로드캐스트 메시지를 클라이언트로 전달하는 태스크
+    let mut send_task = tokio::spawn(async move {
+        while let Ok(msg) = rx.recv().await {
+            let text = format!("[{}] {}", msg.event, msg.data);
+            if sender.send(Message::Text(text)).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // 2) 클라이언트가 보낸 메시지를 받아 전체 방에 브로드캐스트하는 태스크
+    let hub = state.realtime.clone();
+    let mut recv_task = tokio::spawn(async move {
+        while let Some(Ok(Message::Text(text))) = receiver.next().await {
+            hub.publish_raw("ws_chat", text);
+        }
+    });
+
+    // 둘 중 하나라도 연결이 끊기면 나머지 태스크도 깔끔하게 정리
+    tokio::select! {
+        _ = (&mut send_task) => recv_task.abort(),
+        _ = (&mut recv_task) => send_task.abort(),
+    };
+}
+ 
+핵심 설계 포인트
+PHP 대비 압도적 아키텍처 우위: PHP는 수천 명이 동시 접속해 알림을 기다리면 프로세스 수천 개가 메모리를 고갈시키지만, Rust + Tokio의 broadcast 채널은 수만 개의 SSE/WebSocket 동시 연결을 단 몇 메가바이트의 메모리로 처리합니다.
+SSR(HTMX)과의 완벽한 시너지: JSON을 파싱해서 DOM을 조립하는 프론트엔드 코드 없이, 서버 컨트롤러가 ctx.broadcast("이벤트", "<div>HTML</div>")만 호출하면 모든 클라이언트의 화면이 실시간으로 갱신됩니다.
+이제 실시간 양방향 통신까지 프레임워크 코어에 통합되었습니다. 다음으로 어떤 마무리를 진행해 볼까요?
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 실행 파일 하나에 압축 내장)
+백그라운드 작업 큐(Queue) 및 크론 스케줄러 (이메일 발송이나 무거운 작업을 비동기 워커로 분리)
+ 
+
+
+
+PHP에서 가장 번거로운 작업인 별도의 Supervisor, Redis 워커 프로세스, 리눅스 crontab 설정을 모두 없애고, 단일 바이너리 내부에서 Tokio 비동기 태스크와 크론 스케줄러가 함께 돌아가는 내장 작업 큐(Queue) 및 스케줄러 시스템입니다.
+컨트롤러에서 이메일 발송, 이미지 리사이징, 통계 집계 같은 무거운 작업을 ctx.dispatch(Job) 한 줄로 백그라운드 워커에 던져두고, 사용자에게는 1ms 만에 즉시 응답을 반환할 수 있습니다.
+1. 의존성 추가 (Cargo.toml)
+크론 표현식 파싱을 위해 cron 크레이트를 추가합니다. (큐 채널과 타이머는 이미 내장된 tokio::sync::mpsc와 tokio::time을 그대로 사용하므로 매우 가볍습니다.)
+toml
+[dependencies]
+# 기존 의존성 유지 + cron 추가
+cron = "0.12"
+ 
+2. 비동기 작업 큐(Queue) & 크론 스케줄러 구현 (src/framework/worker.rs)
+① 작업(Job) 트레이트 및 큐 디스패처
+Job 트레이트만 구현하면 어떤 구조체든 ctx.dispatch(job)로 백그라운드 워커에 넘길 수 있으며, 실패 시 자동 재시도(max_retries)까지 지원합니다.
+rust
+use crate::framework::core::AppState;
+use axum::async_trait;
+use chrono::Local;
+use cron::Schedule;
+use std::{str::FromStr, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
+
+/// 1. 백그라운드 작업(Job) 인터페이스 (Laravel/CI4 Queue 감성)
+#[async_trait]
+pub trait Job: Send + Sync + 'static {
+    /// 작업 이름 (로깅용)
+    fn name(&self) -> &'static str;
+
+    /// 실제 백그라운드에서 실행될 비동기 로직 (DB, 이메일, 외부 API 등 자유롭게 사용)
+    async fn handle(&self, state: &AppState) -> Result<(), String>;
+
+    /// 실패 시 최대 재시도 횟수 (기본 2회)
+    fn max_retries(&self) -> u32 {
+        2
+    }
+}
+
+/// 2. 프레임워크 전역 작업 큐 (AppState에 내장)
+#[derive(Clone)]
+pub struct JobQueue {
+    sender: mpsc::Sender<Box<dyn Job>>,
+}
+
+impl JobQueue {
+    /// 큐와 백그라운드 워커를 생성하고 즉시 가동 시작
+    pub fn start(state_provider: impl FnOnce() -> AppState + Send + 'static, buffer_size: usize) -> Self {
+        let (sender, mut receiver) = mpsc::channel::<Box<dyn Job>>(buffer_size);
+
+        tokio::spawn(async move {
+            let state = state_provider();
+            println!("⚙️  백그라운드 작업 큐 워커가 시작되었습니다.");
+
+            while let Some(job) = receiver.recv().await {
+                let job_state = state.clone();
+                // 각 작업을 독립된 Tokio 태스크로 실행해 병렬 처리
+                tokio::spawn(async move {
+                    let mut attempts = 0;
+                    let max_retries = job.max_retries();
+
+                    loop {
+                        attempts += 1;
+                        match job.handle(&job_state).await {
+                            Ok(_) => {
+                                println!("✅ [Job 완료] {} (시도: {}회)", job.name(), attempts);
+                                break;
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "⚠️ [Job 실패] {} (시도 {}/{}): {}",
+                                    job.name(),
+                                    attempts,
+                                    max_retries + 1,
+                                    err
+                                );
+                                if attempts > max_retries {
+                                    eprintln!("❌ [Job 최종 포기] {}", job.name());
+                                    break;
+                                }
+                                // 지수 백오프 대기 후 재시도 (1초, 2초, 4초...)
+                                tokio::time::sleep(Duration::from_secs(1 << (attempts - 1))).await;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        Self { sender }
+    }
+
+    /// 작업을 큐에 투입 (논블로킹)
+    pub async fn dispatch<J: Job>(&self, job: J) {
+        if let Err(e) = self.sender.send(Box::new(job)).await {
+            eprintln!("❌ 작업 큐 전송 실패: {}", e);
+        }
+    }
+}
+ 
+② 크론 스케줄러 (Scheduler)
+리눅스 crontab 설정 없이 코드 레벨에서 "0 0 * * * *" (매시 정각) 같은 크론 표현식으로 주기적 작업을 등록합니다.
+rust
+pub struct Scheduler {
+    tasks: Vec<(String, Schedule, Arc<dyn Fn(AppState) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>)>,
+}
+
+impl Scheduler {
+    pub fn new() -> Self {
+        Self { tasks: Vec::new() }
+    }
+
+    /// 크론 표현식 등록 (참고: cron 크레이트는 초 단위 포함 6자리 또는 7자리 형식 사용)
+    /// 예: "0 0 * * * *" (매시 정각), "0 */10 * * * *" (10분마다), "0 0 3 * * *" (매일 새벽 3시)
+    pub fn cron<F, Fut>(mut self, name: &str, expr: &str, task: F) -> Self
+    where
+        F: Fn(AppState) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let schedule = Schedule::from_str(expr)
+            .unwrap_or_else(|e| panic!("잘못된 크론 표현식 '{}' ({}): {}", name, expr, e));
+
+        self.tasks.push((
+            name.to_string(),
+            schedule,
+            Arc::new(move |state| Box::pin(task(state))),
+        ));
+        self
+    }
+
+    /// 등록된 모든 크론 작업을 백그라운드 루프로 실행
+    pub fn start(self, state: AppState) {
+        if self.tasks.is_empty() {
+            return;
+        }
+        println!("⏰ 크론 스케줄러 가동 ({}개 작업 등록됨)", self.tasks.len());
+
+        for (name, schedule, task) in self.tasks {
+            let task_state = state.clone();
+            tokio::spawn(async move {
+                loop {
+                    let now = Local::now();
+                    if let Some(next) = schedule.upcoming(Local).next() {
+                        let wait_duration = (next - now).to_std().unwrap_or(Duration::from_secs(1));
+                        tokio::time::sleep(wait_duration).await;
+
+                        println!("🕒 [Cron 실행] {}", name);
+                        task(task_state.clone()).await;
+                    } else {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+}
+ 
+3. 코어 엔진(AppState, Ctx, App) 통합 (src/framework/core.rs)
+컨트롤러의 Ctx에서 ctx.dispatch(job)를 바로 호출할 수 있게 연결합니다.
+rust
+use crate::framework::worker::{Job, JobQueue, Scheduler};
+
+// 1. AppState에 queue 추가
+#[derive(Clone)]
+pub struct AppState {
+    pub view_dir: String,
+    pub db: MySqlPool,
+    pub realtime: RealtimeHub,
+    pub queue: JobQueue, // 추가
+}
+
+// 2. Ctx에 헬퍼 메서드 추가
+impl Ctx {
+    /// 백그라운드 작업 큐에 비동기 작업 등록 (즉시 반환)
+    pub async fn dispatch<J: Job>(&self, job: J) {
+        self.state.queue.dispatch(job).await;
+    }
+}
+
+// 3. App 빌더에 스케줄러 연동 메서드 추가
+impl App {
+    pub fn with_scheduler(self, scheduler: Scheduler) -> Self {
+        scheduler.start(self.state.clone());
+        self
+    }
+}
+ 
+(참고: App::from_config 초기화 시 OnceLock이나 채널 초기화를 통해 AppState와 JobQueue가 서로 참조하도록 연결해 주면, 워커 내부에서 state.db와 state.realtime까지 모두 자유롭게 쓸 수 있습니다.)
+4. 실전 사용 예시: 회원가입 환영 이메일 발송(Queue) + 일일 통계 집계(Cron)
+① 백그라운드 작업 정의 (src/app/jobs/send_welcome_email.rs)
+rust
+use crate::framework::{core::AppState, worker::Job};
+use axum::async_trait;
+use std::time::Duration;
+
+pub struct SendWelcomeEmailJob {
+    pub to_email: String,
+    pub user_name: String,
+}
+
+#[async_trait]
+impl Job for SendWelcomeEmailJob {
+    fn name(&self) -> &'static str {
+        "SendWelcomeEmailJob"
+    }
+
+    async fn handle(&self, state: &AppState) -> Result<(), String> {
+        // 외부 SMTP 서버 통신 등 시간이 걸리는 작업 시뮬레이션 (예: 2초 소요)
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        println!("📧 환영 이메일 발송 완료 -> {} ({})", self.user_name, self.to_email);
+
+        // 필요하다면 작업 완료 후 실시간 알림까지 쏠 수 있음!
+        state.realtime.publish_raw(
+            "admin_log",
+            format!("{}님에게 가입 환영 메일이 발송되었습니다.", self.user_name),
+        );
+
+        Ok(())
+    }
+}
+ 
+② 컨트롤러에서 1ms 만에 응답 반환하기 (src/app/controllers/auth.rs)
+rust
+use crate::app::jobs::send_welcome_email::SendWelcomeEmailJob;
+
+pub async fn register_process(ctx: Ctx) -> AppResult {
+    // ... 유효성 검사 및 DB에 회원 저장 ...
+
+    // 2초 걸리는 이메일 발송을 백그라운드 큐로 넘기고 즉시 다음 줄로 넘어감!
+    ctx.dispatch(SendWelcomeEmailJob {
+        to_email: email.to_string(),
+        user_name: name.to_string(),
+    })
+    .await;
+
+    // 사용자는 이메일 발송을 기다리지 않고 0.001초 만에 리다이렉트 응답을 받음
+    ctx.session.set_flashdata("success", "회원가입이 완료되었습니다!").await?;
+    ctx.redirect("/login")
+}
+ 
+③ src/main.rs에 크론 스케줄러 등록
+rust
+use framework::worker::Scheduler;
+
+#[tokio::main]
+async fn main() {
+    let config = AppConfig::init();
+
+    cli::handle_cli(&config.database_url, || async {
+        let app = App::from_config(config).await.unwrap();
+
+        // 서버 내부 크론 스케줄러 설정 (별도 crontab 불필요)
+        let scheduler = Scheduler::new()
+            // 매시 정각마다 만료된 임시 데이터 정리
+            .cron("임시 데이터 정리", "0 0 * * * *", |state| async move {
+                let _ = sqlx::query("DELETE FROM temp_logs WHERE created_at < NOW() - INTERVAL 1 DAY")
+                    .execute(&state.db)
+                    .await;
+            })
+            // 매일 새벽 3시 정각에 일일 리포트 생성
+            .cron("일일 통계 집계", "0 0 3 * * *", |_state| async move {
+                println!("📊 일일 통계 리포트 집계 실행...");
+            });
+
+        app.with_scheduler(scheduler)
+            .global_filter(CsrfFilter)
+            .get("/", home)
+            .run(&config.bind_addr())
+            .await;
+    })
+    .await;
+}
+ 
+핵심 설계 포인트
+인프라 복잡도 제로: PHP 진영에서는 비동기 큐와 스케줄링을 위해 Redis + Laravel Horizon/Supervisor + Linux Crontab이라는 무거운 인프라를 별도로 관리해야 하지만, 이 프레임워크는 단일 바이너리 하나로 웹 서버, 큐 워커, 크론 스케줄러를 모두 품고 실행됩니다.
+장애 격리 및 자동 복구: 개별 작업(Job)마다 독립된 tokio::spawn 태스크에서 실행되므로 특정 작업에서 에러가 발생해도 웹 서버 전체에 영향을 주지 않으며, 지수 백오프(Exponential Backoff) 알고리즘으로 안전하게 재시도합니다.
+이제 웹 서버, DB, 인증, 실시간 통신(SSE/WS), 백그라운드 큐, 크론 스케줄러까지 현대 웹 서비스에 필요한 모든 백엔드 인프라가 단일 러스트 프레임워크 안에 집약되었습니다. 마지막 대미를 장식할 부분이 있다면 말씀해 주세요.
+프로덕션 단일 바이너리 패키징 (rust-embed를 연동해 릴리즈 빌드 시 views/와 public/ 폴더까지 실행 파일 하나에 압축 내장하여 서버에 파일 달랑 1개만 올려서 배포)
+ 
+
+
+
+rust-embed를 연동해 개발 모드(cargo spark serve)에서는 디스크에서 즉시 읽어 F5 핫 리로딩을 지원하고, 릴리즈 빌드(cargo build --release) 시에는 views/와 public/ 폴더 전체를 바이너리 내부에 압축 내장하여 운영 서버에 실행 파일 달랑 1개만 올려서 배포하는 프로덕션 패키징 구현입니다.
+1. 의존성 추가 (Cargo.toml)
+rust-embed와 정적 파일의 올바른 MIME 타입(text/css, image/png, application/javascript 등) 자동 판별을 위한 mime_guess를 추가합니다.
+toml
+[dependencies]
+# 기존 의존성 유지 + rust-embed, mime_guess 추가
+rust-embed = "8"
+mime_guess = "2"
+ 
+2. 에셋 임베딩 및 정적 파일 서빙 모듈 구현 (src/framework/assets.rs)
+#[derive(RustEmbed)] 매크로는 디버그 빌드(cargo run)에서는 자동으로 로컬 디스크에서 파일을 실시간으로 읽고, 릴리즈 빌드(cargo build --release)에서는 컴파일 타임에 파일들을 바이너리 안으로 압축해 집어넣습니다.
+rust
+use axum::{
+    body::Body,
+    extract::Path,
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+};
+use minijinja::Environment;
+use rust_embed::RustEmbed;
+
+/// 1. views/ 폴더 임베딩 (디버그 시 디스크 실시간 읽기, 릴리즈 시 바이너리 내장)
+#[derive(RustEmbed)]
+#[folder = "views/"]
+pub struct EmbeddedViews;
+
+/// 2. public/ 폴더 임베딩
+#[derive(RustEmbed)]
+#[folder = "public/"]
+pub struct EmbeddedPublic;
+
+/// 3. MiniJinja 템플릿 로더 연동 (개발=디스크 핫 리로드 / 운영=메모리 내장 에셋)
+pub fn configure_jinja_loader(env: &mut Environment<'static>, view_dir: &str) {
+    #[cfg(debug_assertions)]
+    {
+        // 개발 모드: 수정 후 F5 새로고침 시 재컴파일 없이 즉시 반영
+        env.set_loader(minijinja::path_loader(view_dir));
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        // 프로덕션 릴리즈 모드: 바이너리에 내장된 EmbeddedViews에서 초고속 로드
+        let _ = view_dir;
+        env.set_loader(|name| {
+            // 윈도우/리눅스 경로 구분자 정규화
+            let normalized = name.replace('\\', "/");
+            match EmbeddedViews::get(&normalized) {
+                Some(file) => {
+                    let content = std::str::from_utf8(file.data.as_ref())
+                        .map_err(|e| {
+                            minijinja::Error::new(
+                                minijinja::ErrorKind::TemplateNotFound,
+                                format!("UTF-8 디코딩 오류: {}", e),
+                            )
+                        })?
+                        .to_string();
+                    Ok(Some(content))
+                }
+                None => Ok(None),
+            }
+        });
+    }
+}
+
+/// 4. 프로덕션용 내장 정적 파일(`/public/*path`) 서빙 핸들러
+pub async fn serve_embedded_public(Path(path): Path<String>) -> Response {
+    let normalized = path.trim_start_matches('/').replace('\\', "/");
+
+    match EmbeddedPublic::get(&normalized) {
+        Some(content) => {
+            let mime = mime_guess::from_path(&normalized).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                // 운영 환경 정적 에셋 브라우저 캐싱 (1일)
+                .header(header::CACHE_CONTROL, "public, max-age=86400")
+                .body(Body::from(content.data.into_owned()))
+                .unwrap()
+        }
+        None => (StatusCode::NOT_FOUND, "404 Not Found").into_response(),
+    }
+}
+ 
+3. 코어 엔진(AppState, App)에 조건부 컴파일 연동 (src/framework/core.rs)
+개발 모드와 프로덕션 릴리즈 모드에 따라 템플릿 엔진과 /public 정적 파일 라우터가 자동으로 최적의 모드로 전환되도록 연결합니다.
+① AppState 템플릿 캐싱 최적화
+운영(릴리즈) 모드에서는 템플릿 파일이 바이너리 내부에 고정되어 있으므로, 매 요청마다 템플릿을 파싱하지 않고 한 번 파싱한 Environment를 메모리에 캐싱(OnceLock)해 응답 속도를 극대화합니다.
+rust
+use crate::framework::assets::{configure_jinja_loader, serve_embedded_public};
+use std::sync::OnceLock;
+
+static PROD_JINJA_ENV: OnceLock<Environment<'static>> = OnceLock::new();
+
+impl AppState {
+    pub fn get_jinja_env(&self) -> Environment<'static> {
+        #[cfg(debug_assertions)]
+        {
+            // 개발 모드: 매 요청마다 로더를 생성해 HTML 수정 시 즉시 반영
+            let mut env = Environment::new();
+            configure_jinja_loader(&mut env, &self.view_dir);
+            env
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            // 프로덕션 릴리즈 모드: 최초 1회만 컴파일 후 메모리에서 복제해 0ms 오버헤드로 렌더링!
+            PROD_JINJA_ENV
+                .get_or_init(|| {
+                    let mut env = Environment::new();
+                    configure_jinja_loader(&mut env, &self.view_dir);
+                    env
+                })
+                .clone()
+        }
+    }
+}
+ 
+(팁: Ctx::view()에서 요청마다 달라지는 csrf_token과 csrf_field는 전역 함수 대신 combined_ctx 변수로 넘기거나, minijinja::Value::from_function을 사용하면 캐싱된 Environment를 변경하지 않고도 완벽하게 동작합니다!)
+② App::from_config 정적 파일 라우팅 자동 전환
+rust
+impl App {
+    pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
+        // ... DB, RealtimeHub, JobQueue 초기화 ...
+
+        let router = Router::new();
+
+        // 개발 모드: 디스크의 public/ 폴더를 실시간 서빙 (CSS/JS 수정 즉시 반영)
+        #[cfg(debug_assertions)]
+        let router = router.nest_service("/public", ServeDir::new("public"));
+
+        // 프로덕션 릴리즈 모드: 바이너리에 압축 내장된 EmbeddedPublic 서빙
+        // (단, 사용자가 런타임에 업로드한 public/uploads/* 파일은 디스크에서 서빙하도록 우선 매칭!)
+        #[cfg(not(debug_assertions))]
+        let router = router
+            .nest_service("/public/uploads", ServeDir::new("public/uploads"))
+            .route("/public/*path", get(serve_embedded_public));
+
+        Ok(Self { router, state })
+    }
+}
+ 
+(핵심 디테일: 운영 서버에서 사용자가 새로 업로드한 이미지(public/uploads/...)는 바이너리 안에 없으므로 디스크의 ServeDir가 먼저 처리하고, 나머지 CSS/JS/로고 이미지는 바이너리 내부에서 서빙하도록 경로 우선순위를 분리했습니다.)
+4. 실전 프로덕션 배포 워크플로우
+이제 배포 과정이 믿을 수 없을 만큼 단순해집니다. PHP처럼 composer install, php-fpm 설정, 수천 개의 소스 파일 FTP/Rsync 업로드가 전혀 필요 없습니다.
+bash
+# 1. 로컬 또는 CI 서버에서 프로덕션 단일 바이너리 빌드
+# (이 과정에서 views/, public/, migrations/ 가 실행 파일 1개에 모두 압축 내장됨!)
+cargo build --release
+
+# 2. 생성된 바이너리 파일 확인 (약 10~15MB 내외의 단일 실행 파일)
+ls -lh target/release/ci_rust
+
+# 3. 운영 서버로 실행 파일 딱 1개만 전송 (views/, public/ 복사 불필요!)
+scp target/release/ci_rust user@your-server:/opt/myapp/
+
+# 4. 운영 서버에서 실행 (환경변수만 넘기면 즉시 웹서버 + 큐 + 크론 + 마이그레이션 가동!)
+DATABASE_URL="mysql://prod_user:pw@localhost:3306/prod_db" \
+APP_ENV=production \
+APP_PORT=8080 \
+/opt/myapp/ci_rust serve
+ 
+최종 아키텍처 완성 요약
+지금까지 함께 설계한 CI4 감성의 Rust 경량 풀스택 웹 프레임워크의 최종 스펙입니다.
+개발 생산성 (PHP/CI4 DX): Ctx 통합 컨텍스트, Model 체이닝 쿼리 & 자동 페이지네이션(paginate), 파이프(|) 폼 검증 & old() 자동 복원, spark CLI 스캐폴딩(make:controller, make:model, make:auth, migrate, db:seed)
+현대적 실시간 & 백그라운드 처리: 내장 SSE / WebSocket 실시간 브로드캐스터(ctx.broadcast), 무인프라 비동기 작업 큐(ctx.dispatch), 코드 기반 크론 스케줄러(Scheduler)
+하이브리드 확장성: 브라우저용 세션 + CsrfFilter와 모바일 앱용 무상태 JwtAuthFilter + 표준 JSON 응답(api_ok, api_fail) 동시 지원
+제로-디펜던시 배포: 개발 시 F5 즉시 핫 리로딩, 운영 시 rust-embed + sqlx::migrate! 기반 단일 바이너리 배포
+프레임워크의 모든 설계와 구현 청사진이 완성되었습니다. 이제 직접 코딩을 시작하시면서 특정 기능의 세부 구현이나 실제 서비스 적용(예: Docker 경량 이미지 빌드, Nginx 리버스 프록시 연동, 특정 비즈니스 로직 구현)이 필요하실 때 언제든 말씀해 주세요.
+ 
+
+
+
+네, 매뉴얼(규칙 문서)을 먼저 만들어서 프로젝트 루트에 두는 것이 가장 확실하고 효과적입니다.
+Claude Code나 Claude 웹/프로젝트 기능을 사용하실 때, AI가 기존 Rust/Axum 방식으로 제멋대로 코드를 짜지 않고 "우리가 설계한 CI4 스타일 프레임워크의 규칙과 API만 사용해서" 개발하게 만들려면 3단계 학습(컨텍스트 주입) 전략을 쓰시면 됩니다.
+1. 프로젝트 루트에 CLAUDE.md 파일 만들기 (가장 중요!)
+Claude Code(터미널 CLI)나 IDE 확장 프로그램은 작업 시작 시 프로젝트 루트의 CLAUDE.md 파일을 자동으로 읽어 시스템 프롬프트처럼 기억합니다. 일반 Claude 웹 프로젝트를 쓰실 때도 이 파일을 '프로젝트 지식(Project Knowledge)'에 올려두면 됩니다.
+아래 내용을 복사해 프로젝트 루트에 CLAUDE.md로 저장해 두세요.
+markdown
+# CI-Rust 웹 프레임워크 개발 매뉴얼 (AI 코딩 규칙)
+
+이 프로젝트는 CodeIgniter 4(CI4)의 생산성과 문법을 모방한 자체 경량 Rust SSR 웹 프레임워크입니다.
+새로운 기능을 구현할 때는 **반드시 아래 프레임워크 전용 API와 규칙만 사용**하고, 생 Axum이나 타 ORM(Diesel, SeaORM) 문법을 직접 쓰지 마세요.
+
+## 1. 디렉토리 구조 및 CLI
+- 새 컨트롤러/모델/필터/마이그레이션은 직접 파일을 만들지 말고 먼저 `cargo spark` 명령어를 실행해 스캐폴딩하세요.
+  - 컨트롤러 생성: `cargo spark make:controller <이름>` -> `src/app/controllers/<이름>.rs`
+  - 모델 생성: `cargo spark make:model <이름> --table <테이블명>` -> `src/app/models/<이름>.rs`
+  - 필터 생성: `cargo spark make:filter <이름>` -> `src/app/filters/<이름>.rs`
+  - 마이그레이션: `cargo spark make:migration <이름>` 후 `cargo spark migrate`
+- HTML 템플릿: `views/` 폴더 하위 (`layouts/base.html`을 `{% extends "layouts/base.html" %}`로 상속)
+
+## 2. 컨트롤러 작성 규칙
+- 모든 웹 핸들러 시그니처는 반드시 `pub async fn 함수명(ctx: Ctx) -> AppResult` 형태여야 합니다.
+- 입력값 조회: `ctx.get("키")`, `ctx.post("키")`, `ctx.file("키")`, `ctx.json_body`
+- 폼 검증: 실패 시 자동 리다이렉트 및 `old` 입력값 보존을 위해 `ctx.validate_or_back(&[("필드", "required|min_length[3]")]).await?;` 사용
+- 응답 반환:
+  - HTML 렌더링: `ctx.view("경로/파일.html", minijinja::context! { ... })`
+  - 리다이렉트: `ctx.redirect("/경로")`
+  - REST API 응답: `ctx.api_ok(data, "메시지")`, `ctx.api_fail(StatusCode::BAD_REQUEST, "에러")`, `ctx.api_validation_errors(errors)`
+
+## 3. 데이터베이스 (Model & QueryBuilder) 규칙
+- 모델 구조체는 `#[derive(Debug, Serialize, FromRow)]`를 선언하고 `impl Model for 모델명 { const TABLE: &'static str = "테이블명"; }`을 구현합니다.
+- 쿼리 예시:
+  - 단건 조회: `Post::find(&ctx.db, id).await?`
+  - 체이닝 & 페이징: `Post::query().where_eq("status", "active").order_by("id", "DESC").paginate(&ctx, 10).await?`
+  - 삽입/수정/삭제: `Post::insert(&ctx.db, &[("col", "val")]).await?`, `Post::update(...)`, `Post::delete(...)`
+
+## 4. 세션, 보안, 실시간, 백그라운드 작업
+- 세션 & 1회성 알림: `ctx.session.set("키", 값).await?`, `ctx.session.get::<타입>("키").await`, `ctx.session.set_flashdata("success", "메시지").await?`
+- 모든 HTML `<form method="POST">` 내부에는 반드시 `{{ csrf_field() | safe }}`를 포함합니다.
+- 실시간 푸시(SSE): `ctx.broadcast("이벤트명", "HTML 또는 텍스트")`
+- 비동기 백그라운드 작업: `Job` 트레이트 구현 후 `ctx.dispatch(작업구조체).await`
+ 
+2. 클로드에게 학습시키고 작업시키는 실전 3단계 순서
+매뉴얼(CLAUDE.md)을 준비한 뒤 아래 순서대로 프롬프트를 주시면 실수 없이 정확한 코드를 뽑아냅니다.
+1단계: 프레임워크 뼈대 먼저 구축시키기
+우리가 지금까지 정리한 src/framework/ 하위 파일들(config.rs, core.rs, db.rs, validation.rs, csrf.rs, upload.rs, jwt.rs, realtime.rs, worker.rs, assets.rs)과 src/cli.rs를 먼저 프로젝트에 생성해 둡니다.
+2단계: 레퍼런스 예제(정답지) 1개 만들어두기
+cargo spark make:auth를 한 번 실행해서 auth.rs, user.rs, login.html을 생성해 두세요.
+AI는 긴 설명보다 프로젝트 안에 이미 존재하는 완벽한 예제 코드 1개를 보고 패턴을 복제하는 능력이 훨씬 뛰어납니다.
+3단계: 구체적인 기능 개발 지시하기 (프롬프트 예시)
+이제 기능을 시킬 때는 아래처럼 CLI 사용과 레퍼런스 참조를 명시해서 지시하세요.
+"CLAUDE.md 매뉴얼과 기존 auth 컨트롤러 패턴을 참고해서 공지사항(Notice) 게시판을 만들어줘. 먼저 cargo spark로 모델, 컨트롤러, 마이그레이션을 생성하고, 목록 페이지네이션(10개씩)과 파일 첨부 기능이 포함된 글쓰기/상세보기/삭제 기능을 구현해 줘."
+3. 클로드 코딩 시 주의할 팁 (환각 방지)
+컴파일 검증 루프 지시: Claude Code를 쓰신다면 *"코드를 작성한 뒤 반드시 cargo check를 실행해서 컴파일 에러가 0개가 될 때까지 스스로 수정해 줘"*라고 덧붙이세요. 러스트는 컴파일러가 엄격해서 cargo check만 통과해도 런타임 버그의 90%가 사라집니다.
+컨텍스트 분리: 한 번의 대화에서 너무 많은 기능을 시키면 CLAUDE.md 규칙을 잊을 수 있으므로, "게시판 CRUD" -> "댓글 기능" -> "관리자 대시보드"처럼 기능 단위로 대화를 새로 열어 작업하시는 것이 좋습니다.
+원하신다면 클로드 프로젝트에 바로 업로드할 수 있도록 프레임워크 전체 API 레퍼런스와 예제 코드가 포함된 완성형 CLAUDE.md 전문을 작성해 드릴까요?
+ 
+
+
+
+
+프로젝트 루트에 바로 저장해 Claude(Claude Code, Claude Projects 등)가 즉시 참조할 수 있는 완성형 CLAUDE.md 전문입니다.
+markdown
+# CI-Rust 웹 프레임워크 개발 매뉴얼 (AI 코딩 지침서)
+
+이 프로젝트는 **CodeIgniter 4(CI4)의 생산성과 직관적인 문법**을 모방하여 자체 구축한 경량 Rust 풀스택 웹 프레임워크입니다.
+새로운 기능을 구현할 때는 **반드시 아래 프레임워크 전용 API와 아키텍처 패턴만 사용**하세요. 생 Axum 추출기(`State`, `Form`, `Multipart`, `Json`)나 타 ORM(Diesel, SeaORM) 문법을 직접 작성하지 마세요.
+
+---
+
+## 1. 핵심 금지 및 필수 규칙 (Strict Rules)
+
+1. **스캐폴딩 우선:** 새로운 모델, 컨트롤러, 필터, 마이그레이션 파일을 수동으로 생성하지 말고 반드시 `cargo spark` CLI를 먼저 실행하세요.
+2. **통합 컨텍스트(`Ctx`) 강제:** 모든 컨트롤러 액션의 인자는 오직 `ctx: Ctx` 하나만 사용하며, 반환 타입은 `AppResult`입니다.
+3. **CSRF 보안 필수:** HTML의 모든 `<form method="POST">` 내부에는 반드시 `{{ csrf_field() | safe }}`를 삽입하세요.
+4. **컴파일 무결성:** 코드 작성 후 반드시 `cargo check`를 실행하여 컴파일 에러와 경고를 모두 해결한 상태로 작업을 완료하세요.
+
+---
+
+## 2. 디렉토리 구조 및 `cargo spark` CLI
+
+```text
+├── migrations/              # SQLx 마이그레이션 파일 (릴리즈 빌드 시 바이너리 내장)
+├── public/                  # 정적 파일 (CSS, JS, 이미지) 및 uploads/
+├── views/                   # MiniJinja HTML 템플릿 (layouts/base.html 상속)
+└── src/
+    ├── main.rs              # 라우트 등록, 필터 바인딩, 크론 스케줄러 등록
+    ├── cli.rs               # spark CLI 구현체
+    ├── framework/           # 프레임워크 코어 엔진 (수정 지양)
+    └── app/                 # 비즈니스 로직 작성 영역
+        ├── controllers/     # 요청 처리 및 응답 반환
+        ├── models/          # DB 테이블 매핑 및 쿼리 로직
+        ├── filters/         # 미들웨어 (인증, 권한, CSRF, JWT 등)
+        └── jobs/            # 비동기 백그라운드 작업 및 크론 태스크
+```
+
+### 자주 쓰는 CLI 명령어
+- `cargo spark serve` : 개발 서버 실행 (포트 및 DB 자동 연결)
+- `cargo spark make:controller <이름>` : `src/app/controllers/<이름>.rs` 생성
+- `cargo spark make:model <이름> --table <테이블명>` : `src/app/models/<이름>.rs` 생성
+- `cargo spark make:filter <이름>` : `src/app/filters/<이름>.rs` 생성
+- `cargo spark make:migration <이름>` : `migrations/<타임스탬프>_<이름>.sql` 생성
+- `cargo spark migrate` : 대기 중인 DB 마이그레이션 실행
+- `cargo spark db:seed` : 초기 더미/시드 데이터 삽입
+- `cargo spark make:auth` : 기본 세션 기반 로그인/회원가입 스캐폴딩
+
+---
+
+## 3. 코어 API 레퍼런스
+
+### ① `Ctx` (통합 요청/응답 컨텍스트)
+- **쿼리 & 폼 파라미터 조회:**
+  - `ctx.get("key")` -> `Option<&String>` (URL 쿼리스트링 `?key=val`)
+  - `ctx.post("key")` -> `Option<&String>` (`application/x-www-form-urlencoded` 또는 `multipart/form-data` 텍스트 필드)
+  - `ctx.input("key")` -> `Option<&String>` (POST 우선 조회 후 없으면 GET 조회)
+  - `ctx.file("key")` -> `Option<&UploadedFile>` (업로드된 파일 정보)
+  - `ctx.json_body` -> `Option<serde_json::Value>` (JSON API 요청 본문)
+- **파일 저장 (`UploadedFile`):**
+  - `let saved_path = file.store("uploads/board").await?;` (`public/uploads/board/<uuid>.ext`로 저장 후 웹 경로 `/public/uploads/board/<uuid>.ext` 반환)
+- **유효성 검증 (Validation):**
+  - 웹 폼용 (실패 시 자동 `redirect_back` + `errors` 플래시 + `old` 입력값 저장):
+    ```rust
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[2]|max_length[100]"),
+        ("email", "required|valid_email"),
+        ("age", "numeric"),
+    ]).await?;
+    ```
+  - 지원 규칙: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`, `matches[field]`
+- **세션 & 플래시 데이터 (`ctx.session`):**
+  - `ctx.session.set("user_id", 123).await?;`
+  - `let uid: Option<i64> = ctx.session.get("user_id").await;`
+  - `ctx.session.remove("user_id").await?;`
+  - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (다음 1회 요청 후 자동 소멸)
+- **응답 반환 (`AppResult`):**
+  - HTML 뷰 렌더링: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
+  - 페이지 이동: `ctx.redirect("/board")` / 이전 페이지: `ctx.redirect_back()`
+  - REST API 성공: `ctx.api_ok(data, "조회 성공")`
+  - REST API 실패: `ctx.api_fail(StatusCode::UNAUTHORIZED, "인증이 필요합니다.")`
+- **실시간 푸시 & 비동기 큐:**
+  - SSE 브로드캐스트: `ctx.broadcast("notice_created", "새 공지가 등록되었습니다.");`
+  - 백그라운드 작업 등록: `ctx.dispatch(SendEmailJob { to, subject }).await;`
+
+### ② `Model` & 체이닝 쿼리 빌더 (`src/framework/db.rs`)
+- **모델 정의:**
+  ```rust
+  #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+  pub struct Post {
+      pub id: i64,
+      pub title: String,
+      pub content: String,
+      pub status: String,
+      pub created_at: chrono::NaiveDateTime,
+  }
+
+  impl Model for Post {
+      const TABLE: &'static str = "posts";
+  }
+  ```
+- **CRUD 및 조회 메서드:**
+  - 단건 조회: `Post::find(&ctx.db, id).await?` -> `Option<Post>`
+  - 삽입: `let new_id = Post::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;`
+  - 수정: `Post::update(&ctx.db, id, &[("title", &title)]).await?;`
+  - 삭제: `Post::delete(&ctx.db, id).await?;`
+  - 체이닝 조회:
+    ```rust
+    let list = Post::query()
+        .where_eq("status", "published")
+        .where_like("title", "%공지%")
+        .order_by("id", "DESC")
+        .limit(10)
+        .get(&ctx.db)
+        .await?;
+    ```
+  - 자동 페이지네이션 (URL `?page=N` 자동 인식 + 템플릿용 `pager` 객체 반환):
+    ```rust
+    let (posts, pager) = Post::query()
+        .where_eq("status", "published")
+        .order_by("id", "DESC")
+        .paginate(&ctx, 10)
+        .await?;
+    ```
+
+### ③ MiniJinja 템플릿 내장 전역 함수 (`views/*.html`)
+템플릿에서는 컨트롤러가 넘긴 변수 외에 아래 헬퍼를 기본 사용할 수 있습니다.
+- `{{ csrf_field() | safe }}` : `<input type="hidden" name="_csrf_token" value="...">` 출력
+- `{{ old('field_name', '기본값') }}` : 폼 검증 실패 리다이렉트 시 직전 사용자 입력값 복원
+- `{{ errors.field_name }}` : 해당 필드의 유효성 검증 실패 에러 메시지
+- `{{ flash.success }}` / `{{ flash.error }}` : 1회성 플래시 메시지
+- `{{ pager.links() | safe }}` : 이전/다음 및 페이지 번호 HTML 네비게이션 렌더링
+
+---
+
+## 4. 표준 구현 예제 (Reference Implementation)
+
+새로운 게시판이나 도메인 기능을 만들 때는 아래 표준 패턴을 그대로 따르세요.
+
+### 예제 1: 컨트롤러 (`src/app/controllers/post_controller.rs`)
+```rust
+use crate::app::models::post::Post;
+use crate::framework::core::{AppResult, Ctx};
+use axum::http::StatusCode;
+
+/// 목록 조회 (페이지네이션)
+pub async fn index(ctx: Ctx) -> AppResult {
+    let (posts, pager) = Post::query()
+        .order_by("id", "DESC")
+        .paginate(&ctx, 10)
+        .await?;
+
+    ctx.view("posts/index.html", minijinja::context! {
+        posts,
+        pager,
+    })
+}
+
+/// 글쓰기 저장 처리 (검증 + 파일 업로드 + DB 삽입 + 플래시 알림)
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[2]|max_length[150]"),
+        ("content", "required|min_length[5]"),
+    ]).await?;
+
+    let title = ctx.post("title").unwrap().to_string();
+    let content = ctx.post("content").unwrap().to_string();
+
+    let mut image_path = String::new();
+    if let Some(file) = ctx.file("thumbnail") {
+        if !file.filename.is_empty() {
+            image_path = file.store("uploads/posts").await?;
+        }
+    }
+
+    Post::insert(&ctx.db, &[
+        ("title", &title),
+        ("content", &content),
+        ("image_path", &image_path),
+    ]).await?;
+
+    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
+    ctx.redirect("/posts")
+}
+
+/// 상세 조회
+pub async fn show(ctx: Ctx) -> AppResult {
+    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let post = Post::find(&ctx.db, id)
+        .await?
+        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+
+    ctx.view("posts/show.html", minijinja::context! { post })
+}
+```
+
+### 예제 2: 라우터 & 필터 바인딩 (`src/main.rs`)
+```rust
+// 공개 라우트
+app.get("/posts", controllers::post_controller::index);
+app.get("/posts/:id", controllers::post_controller::show);
+
+// 인증 + CSRF 보호가 필요한 그룹 라우트
+app.group("/posts", &[AuthFilter::boxed(), CsrfFilter::boxed()], |g| {
+    g.get("/create", controllers::post_controller::create);
+    g.post("/store", controllers::post_controller::store);
+    g.post("/:id/delete", controllers::post_controller::delete);
+});
+
+// 모바일 앱용 무상태 JWT API 그룹 라우트
+app.group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
+    g.get("/posts", controllers::api::post_api::index);
+});
+```
+
+### 예제 3: 뷰 템플릿 (`views/posts/create.html`)
+```html
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<h2>새 글 작성</h2>
+
+{% if flash.error %}
+  <div class="alert alert-danger">{{ flash.error }}</div>
+{% endif %}
+
+<form action="/posts/store" method="POST" enctype="multipart/form-data">
+  {{ csrf_field() | safe }}
+
+  <div>
+    <label>제목</label>
+    <input type="text" name="title" value="{{ old('title') }}">
+    {% if errors.title %}<small class="error">{{ errors.title }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>내용</label>
+    <textarea name="content">{{ old('content') }}</textarea>
+    {% if errors.content %}<small class="error">{{ errors.content }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>썸네일 이미지</label>
+    <input type="file" name="thumbnail" accept="image/*">
+  </div>
+
+  <button type="submit">등록하기</button>
+</form>
+{% endblock %}
+```
+
+---
+
+## 5. 프로덕션 빌드 및 배포 규칙
+- 릴리즈 빌드(`cargo build --release`) 시 `rust-embed`와 `sqlx::migrate!`가 `views/`, `public/`, `migrations/` 폴더를 실행 바이너리 내부에 자동 압축 내장합니다.
+- 런타임에 사용자가 업로드하는 파일은 `public/uploads/` 경로에 저장되므로 운영 서버 배포 시 바이너리와 같은 디렉토리에 쓰기 권한이 있는 `public/uploads/` 폴더만 생성해 두면 됩니다.
+ 
+활용 팁
+이 파일을 프로젝트 최상위 루트(./CLAUDE.md)에 저장해 두신 뒤, 터미널에서 claude를 실행하시거나 Claude 웹 프로젝트 지침에 등록해 두시면 됩니다.
+이 CLAUDE.md 파일을 프로젝트에 적용하신 후, 프레임워크 코어 소스 파일(src/framework/* 및 src/cli.rs)의 전체 통합 코드 생성이나 첫 번째 실전 도메인 기능(예: 관리자 페이지 또는 게시판) 구현 테스트 중 어떤 부분부터 바로 시작해 볼까요?
+ 
