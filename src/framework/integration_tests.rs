@@ -650,3 +650,40 @@ async fn migrate_rollback_undoes_only_latest() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ───────────────────────────── 헬스체크 ─────────────────────────────
+
+#[tokio::test]
+async fn healthz_and_readyz_report_ok_with_request_id() {
+    let Some(mut app) = spawn_app().await else {
+        return;
+    };
+
+    let health = app.client.get("/healthz").await;
+    assert_eq!(health.status, StatusCode::OK);
+    assert_eq!(health.text(), "ok");
+    assert!(health.header("x-request-id".parse().unwrap()).is_some());
+    assert!(
+        health.header(axum::http::header::SET_COOKIE).is_none(),
+        "헬스체크는 세션 쿠키를 만들면 안 된다"
+    );
+
+    let ready = app.client.get("/readyz").await;
+    assert_eq!(ready.status, StatusCode::OK);
+    assert_eq!(ready.text(), "ok");
+}
+
+#[tokio::test]
+async fn readyz_returns_503_without_leaking_details_when_db_down() {
+    let Some(mut app) = spawn_app().await else {
+        return;
+    };
+    app.db.pool.close().await;
+
+    let ready = app.client.get("/readyz").await;
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.text(), "database unavailable");
+
+    // 프로세스 생존 체크는 DB와 무관하게 통과해야 한다.
+    assert_eq!(app.client.get("/healthz").await.status, StatusCode::OK);
+}

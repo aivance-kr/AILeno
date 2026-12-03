@@ -8,6 +8,7 @@ pub mod core;
 pub mod csrf;
 pub mod db;
 pub mod jwt;
+pub mod observability;
 pub mod realtime;
 pub mod session_store;
 pub mod upload;

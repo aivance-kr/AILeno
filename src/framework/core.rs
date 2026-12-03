@@ -4,6 +4,7 @@ use crate::framework::{
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
     jwt::Claims,
+    observability::{healthz, readyz, request_log},
     realtime::RealtimeHub,
     session_store::MySqlSessionStore,
     upload::UploadedFile,
@@ -77,7 +78,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match self {
             Self::Message(m) => {
-                eprintln!("❌ 서버 오류: {m}");
+                tracing::error!(error = %m, "서버 오류");
                 if AppConfig::get().is_dev() {
                     (
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -621,7 +622,7 @@ impl App {
             .await?;
 
         if config.auto_migrate {
-            println!("🔄 AUTO_MIGRATE: 마이그레이션 적용 중...");
+            tracing::info!("AUTO_MIGRATE: 마이그레이션 적용 중");
             MIGRATOR.run(&db).await?;
         }
 
@@ -749,10 +750,18 @@ impl App {
             )));
 
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
-        apply_filters(self.router, &self.global_filters)
+        let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
             .layer(session_layer)
-            .with_state(self.state)
+            .with_state(self.state.clone());
+
+        // 헬스체크는 전역 필터(CSRF 등)·세션 밖에 둔다: 프로브가 세션/쿠키를 만들지 않도록.
+        let health = Router::new()
+            .route("/healthz", get(healthz))
+            .route("/readyz", get(readyz))
+            .with_state(self.state);
+
+        app.merge(health).layer(middleware::from_fn(request_log))
     }
 
     pub async fn run(self, addr: &str) {
@@ -760,16 +769,16 @@ impl App {
 
         let app = match config.session_driver {
             SessionDriver::Memory => {
-                println!("🗂  세션 저장소: memory (재시작 시 초기화, 단일 인스턴스 전용)");
+                tracing::info!("세션 저장소: memory (재시작 시 초기화, 단일 인스턴스 전용)");
                 self.into_router_with_store(MemoryStore::default())
             }
             SessionDriver::Mysql => {
                 let store = MySqlSessionStore::new(self.state.db.clone());
                 if let Err(e) = store.ensure_table().await {
-                    eprintln!("❌ sessions 테이블 준비 실패: {e}");
+                    tracing::error!(error = %e, "sessions 테이블 준비 실패");
                     std::process::exit(1);
                 }
-                println!("🗂  세션 저장소: mysql (sessions 테이블)");
+                tracing::info!("세션 저장소: mysql (sessions 테이블)");
                 let cleanup = store.clone();
                 tokio::spawn(async move {
                     // 만료 세션 정리: 10분마다 (load는 만료 행을 이미 무시하므로 용량 관리 목적)
@@ -778,8 +787,8 @@ impl App {
                         tick.tick().await;
                         match cleanup.delete_expired().await {
                             Ok(0) => {}
-                            Ok(n) => println!("🧹 만료 세션 {n}건 삭제"),
-                            Err(e) => eprintln!("⚠️ 만료 세션 정리 실패: {e}"),
+                            Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
+                            Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
                         }
                     }
                 });
@@ -790,18 +799,17 @@ impl App {
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("❌ {addr} 바인딩 실패: {e}");
+                tracing::error!(%addr, error = %e, "바인딩 실패");
                 std::process::exit(1);
             }
         };
-        println!(
-            "🚀 [{}] {} 서버 시작: http://{}",
-            config.app_env.to_uppercase(),
-            config.app_name,
-            addr
+        tracing::info!(
+            env = %config.app_env,
+            name = %config.app_name,
+            "서버 시작: http://{addr}"
         );
         if let Err(e) = axum::serve(listener, app).await {
-            eprintln!("❌ 서버 오류: {e}");
+            tracing::error!(error = %e, "서버 오류");
         }
     }
 }
