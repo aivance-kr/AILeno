@@ -20,7 +20,7 @@ use axum::{
 };
 use serde_json::json;
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -41,18 +41,21 @@ fn is_api_path(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
 }
 
-/// 클라이언트 IP. `trust_proxy`가 true일 때만 `X-Forwarded-For`의 첫 값을 신뢰한다
+/// 클라이언트 IP. `trust_proxy`가 true일 때만 `X-Forwarded-For`를 신뢰한다
 /// (리버스 프록시 뒤가 아니면 헤더 위조로 제한을 우회할 수 있으므로 기본은 소켓 주소).
+///
+/// 신뢰하는 프록시 1단이 덧붙인 **가장 오른쪽 값**을 쓴다. 왼쪽 값은 클라이언트가 임의로 보낼 수 있다.
+/// IP 형식이 아니면 소켓 주소로 폴백한다.
 pub fn client_ip(headers: &HeaderMap, extensions: &Extensions, trust_proxy: bool) -> String {
     if trust_proxy {
         let forwarded = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
+            .and_then(|v| v.rsplit(',').next())
             .map(str::trim)
-            .filter(|v| !v.is_empty());
+            .and_then(|v| v.parse::<IpAddr>().ok());
         if let Some(ip) = forwarded {
-            return ip.chars().take(45).collect();
+            return ip.to_string();
         }
     }
     extensions
@@ -304,7 +307,10 @@ mod tests {
         ext.insert(ConnectInfo("10.0.0.7:5555".parse::<SocketAddr>().unwrap()));
         let h = headers_with_xff("1.2.3.4, 9.9.9.9");
         assert_eq!(client_ip(&h, &ext, false), "10.0.0.7");
-        assert_eq!(client_ip(&h, &ext, true), "1.2.3.4");
+        assert_eq!(client_ip(&h, &ext, true), "9.9.9.9");
+        // 위조 값만 있거나 IP 형식이 아니면 소켓 주소로 폴백
+        let junk = headers_with_xff("not-an-ip");
+        assert_eq!(client_ip(&junk, &ext, true), "10.0.0.7");
         assert_eq!(
             client_ip(&HeaderMap::new(), &Extensions::new(), true),
             "unknown"
