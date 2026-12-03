@@ -21,12 +21,17 @@ use axum::{
 use serde_json::json;
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
 /// 클라이언트 식별 불가 시 쓰는 키
 const UNKNOWN_IP: &str = "unknown";
+/// `unknown` 폴백 오류 로그를 프로세스당 1회만 남기기 위한 표식
+static UNKNOWN_IP_LOGGED: AtomicBool = AtomicBool::new(false);
 /// 로그인 계정 키 최대 길이 (긴 입력으로 캐시 키가 비대해지는 것 방지)
 const MAX_ACCOUNT_LEN: usize = 100;
 
@@ -61,7 +66,15 @@ pub fn client_ip(headers: &HeaderMap, extensions: &Extensions, trust_proxy: bool
     extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip().to_string())
-        .unwrap_or_else(|| UNKNOWN_IP.to_string())
+        .unwrap_or_else(|| {
+            // 운영 서버는 항상 ConnectInfo를 제공한다. 없으면 모든 요청이 한 버킷으로 묶이므로 설정 오류다
+            if !UNKNOWN_IP_LOGGED.swap(true, Ordering::Relaxed) {
+                tracing::error!(
+                    "ConnectInfo 없음 → 클라이언트 IP를 식별할 수 없어 'unknown' 버킷으로 처리"
+                );
+            }
+            UNKNOWN_IP.to_string()
+        })
 }
 
 /// 429 응답 + `Retry-After`. API(`/api` 하위)는 `api_fail`과 같은 JSON 포맷.
@@ -95,6 +108,8 @@ pub struct RateLimitFilter {
     max: u32,
     window_secs: u64,
     trust_proxy: bool,
+    /// 캐시 오류 시 요청을 통과시킬지(true) 차단할지(false)
+    fail_open: bool,
 }
 
 impl RateLimitFilter {
@@ -104,6 +119,7 @@ impl RateLimitFilter {
         max: u32,
         window_secs: u64,
         trust_proxy: bool,
+        fail_open: bool,
     ) -> BoxedFilter {
         Arc::new(Self {
             cache,
@@ -111,6 +127,7 @@ impl RateLimitFilter {
             max,
             window_secs: window_secs.max(1),
             trust_proxy,
+            fail_open,
         })
     }
 
@@ -129,6 +146,7 @@ impl RateLimitFilter {
             max,
             cfg.rate_limit_window_secs,
             cfg.trust_proxy,
+            cfg.rate_limit_fail_open,
         )
     }
 
@@ -139,8 +157,12 @@ impl RateLimitFilter {
         let count = match self.cache.incr(&key, 1, self.window_secs).await {
             Ok(n) => n,
             Err(e) => {
-                tracing::warn!(error = %e, "rate limit 캐시 오류 → 통과(fail-open)");
-                return None;
+                if self.fail_open {
+                    tracing::warn!(error = %e, "rate limit 캐시 오류 → 통과(fail-open)");
+                    return None;
+                }
+                tracing::error!(error = %e, "rate limit 캐시 오류 → 차단(fail-closed)");
+                return Some(self.window_secs);
             }
         };
         let now = now_secs();
@@ -236,7 +258,7 @@ impl LoginThrottle {
         format!("{account}:{ip}")
     }
 
-    /// 잠겨 있으면 `Some(남은 초)`.
+    /// 잠겨 있으면 `Some(남은 초)`. 캐시 오류로 확인할 수 없을 때도 `Some`(fail-closed).
     pub async fn check(&self, account: &str, ip: &str) -> Option<u64> {
         let key = format!("login:lock:{}", Self::id(account, ip));
         match self.cache.get::<u64>(&key).await {
@@ -245,9 +267,10 @@ impl LoginThrottle {
                 (remaining > 0).then_some(remaining)
             }
             Ok(None) => None,
+            // 인증 보호 장치이므로 fail-closed: 잠금 상태를 확인할 수 없으면 시도를 거부한다
             Err(e) => {
-                tracing::warn!(error = %e, "로그인 잠금 조회 오류 → 통과(fail-open)");
-                None
+                tracing::error!(error = %e, "로그인 잠금 조회 오류 → 시도 거부(fail-closed)");
+                Some(self.lock_secs)
             }
         }
     }
@@ -352,6 +375,7 @@ mod tests {
             max: 2,
             window_secs: 1,
             trust_proxy: false,
+            fail_open: true,
         };
         assert_eq!(f.hit("ip").await, None);
         assert_eq!(f.hit("ip").await, None);
@@ -390,7 +414,7 @@ mod tests {
             .connect_lazy("mysql://u:p@127.0.0.1:1/none")
             .unwrap();
         let app = App::with_pool(AppConfig::get(), pool);
-        let filter = RateLimitFilter::build(app.cache_handle(), "t", max, 1, false);
+        let filter = RateLimitFilter::build(app.cache_handle(), "t", max, 1, false, true);
         let app = app
             .global_filter(filter)
             .get("/page", page)
@@ -424,5 +448,57 @@ mod tests {
         c.peer("10.0.0.1:1000");
         tokio::time::sleep(Duration::from_millis(1200)).await;
         assert_eq!(c.get("/page").await.status, StatusCode::OK);
+    }
+
+    /// 모든 호출이 실패하는 캐시(장애 상황 재현)
+    struct BrokenStore;
+
+    #[async_trait]
+    impl crate::framework::cache::CacheStore for BrokenStore {
+        async fn get(
+            &self,
+            _: &str,
+        ) -> Result<Option<String>, crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("down".into()))
+        }
+        async fn set(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<Duration>,
+        ) -> Result<(), crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("down".into()))
+        }
+        async fn forget(&self, _: &str) -> Result<bool, crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("down".into()))
+        }
+        async fn incr(
+            &self,
+            _: &str,
+            _: i64,
+            _: Option<Duration>,
+        ) -> Result<i64, crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("down".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn login_check_fails_closed_when_cache_is_down() {
+        let t = LoginThrottle::new(Cache::new(BrokenStore), 3, 60, 30);
+        assert_eq!(t.check("a", "ip").await, Some(30));
+    }
+
+    #[tokio::test]
+    async fn rate_limit_fail_open_flag_controls_cache_outage() {
+        let make = |fail_open| RateLimitFilter {
+            cache: Cache::new(BrokenStore),
+            scope: "t".into(),
+            max: 2,
+            window_secs: 5,
+            trust_proxy: false,
+            fail_open,
+        };
+        assert_eq!(make(true).hit("ip").await, None);
+        assert_eq!(make(false).hit("ip").await, Some(5));
     }
 }
