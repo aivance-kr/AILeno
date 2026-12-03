@@ -54,17 +54,39 @@ pub trait CacheStore: Send + Sync + 'static {
 /// 프로세스 내 캐시. 재시작 시 초기화되고 인스턴스 간 공유되지 않는다.
 #[derive(Default)]
 pub struct MemoryCache {
-    entries: Mutex<HashMap<String, (String, Option<Instant>)>>,
+    entries: Mutex<Entries>,
 }
 
-const PURGE_THRESHOLD: usize = 10_000;
+/// 메모리 캐시 최대 항목 수. 넘으면 만료분을 먼저 비우고, 그래도 가득이면 만료가 가장 임박한 항목부터 쫓아낸다.
+const MAX_ENTRIES: usize = 10_000;
+
+type Entries = HashMap<String, (String, Option<Instant>)>;
+
+/// 새 키를 넣기 전에 호출해 상한을 지킨다(`set`·`incr` 공통).
+fn make_room(map: &mut Entries, key: &str, now: Instant) {
+    if map.len() < MAX_ENTRIES || map.contains_key(key) {
+        return;
+    }
+    map.retain(|_, (_, exp)| !expired(*exp, now));
+    while map.len() >= MAX_ENTRIES {
+        // 만료가 가장 빠른 항목, 만료 없는 항목은 마지막에 제거
+        let victim = map
+            .iter()
+            .min_by_key(|(_, (_, exp))| exp.map_or((1, now), |t| (0, t)))
+            .map(|(k, _)| k.clone());
+        match victim {
+            Some(k) => map.remove(&k),
+            None => break,
+        };
+    }
+}
 
 impl MemoryCache {
     pub fn new() -> Self {
         Self::default()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Option<Instant>)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
         // 다른 스레드의 패닉으로 오염돼도 캐시 데이터는 계속 쓸 수 있다
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -92,9 +114,7 @@ impl CacheStore for MemoryCache {
     async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> Result<(), CacheError> {
         let now = Instant::now();
         let mut map = self.lock();
-        if map.len() >= PURGE_THRESHOLD {
-            map.retain(|_, (_, exp)| !expired(*exp, now));
-        }
+        make_room(&mut map, key, now);
         map.insert(key.to_string(), (value.to_string(), ttl.map(|t| now + t)));
         Ok(())
     }
@@ -123,6 +143,7 @@ impl CacheStore for MemoryCache {
             Some((n, exp)) => (n + by, exp),
             None => (by, ttl.map(|t| now + t)),
         };
+        make_room(&mut map, key, now);
         map.insert(key.to_string(), (next.to_string(), exp));
         Ok(next)
     }
@@ -245,7 +266,9 @@ impl Cache {
             Ok(value) => Ok(Some(value)),
             Err(e) => {
                 // 타입이 바뀐 옛 값은 미스로 취급해 재계산되게 한다
-                tracing::warn!(key, error = %e, "캐시 값 역직렬화 실패 → 미스 처리");
+                // 키에 식별자(사용자 ID 등)가 들어갈 수 있어 네임스페이스(첫 ':' 앞)만 남긴다
+                let key_ns = key.split(':').next().unwrap_or("");
+                tracing::warn!(key_ns, error = %e, "캐시 값 역직렬화 실패 → 미스 처리");
                 Ok(None)
             }
         }
@@ -373,6 +396,22 @@ mod tests {
     #[tokio::test]
     async fn memory_cache_contract() {
         contract(Cache::memory(), "mem").await;
+    }
+
+    #[tokio::test]
+    async fn memory_cache_is_bounded() {
+        let store = MemoryCache::new();
+        for i in 0..MAX_ENTRIES + 50 {
+            store.set(&format!("k{i}"), "v", None).await.unwrap();
+        }
+        for i in 0..MAX_ENTRIES + 50 {
+            store.incr(&format!("c{i}"), 1, None).await.unwrap();
+        }
+        assert!(store.lock().len() <= MAX_ENTRIES);
+        // 기존 키 갱신은 쫓아내기를 일으키지 않는다
+        store.set("k-extra", "v", None).await.unwrap();
+        store.set("k-extra", "w", None).await.unwrap();
+        assert_eq!(store.get("k-extra").await.unwrap().as_deref(), Some("w"));
     }
 
     #[tokio::test]
