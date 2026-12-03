@@ -10,6 +10,7 @@ use crate::framework::{
     csrf::CsrfFilter,
     db::{rollback_latest, Model},
     jwt::{create_jwt, JwtAuthFilter},
+    rate_limit::LoginThrottle,
     testing::{test_db, FilePart, TestClient, TestDb},
 };
 use argon2::{
@@ -117,6 +118,14 @@ async fn register(ctx: Ctx) -> AppResult {
 async fn login(ctx: Ctx) -> AppResult {
     let email = ctx.post("email").cloned().unwrap_or_default();
     let password = ctx.post("password").cloned().unwrap_or_default();
+    // 스캐폴딩(make:auth)과 같은 로그인 시도 제한 흐름 (테스트는 3회 실패 시 잠금)
+    let throttle = LoginThrottle::new(ctx.cache.clone(), 3, 60, 30);
+    if throttle.check(&email, &ctx.ip).await.is_some() {
+        ctx.session
+            .set_flashdata("error", "로그인 시도가 너무 많습니다.")
+            .await?;
+        return ctx.redirect("/form");
+    }
     let user = User::query()
         .where_eq("email", &email)
         .first(&ctx.db)
@@ -131,11 +140,13 @@ async fn login(ctx: Ctx) -> AppResult {
             .unwrap_or(false)
     });
     let Some(user) = user.filter(|_| ok) else {
+        throttle.record_failure(&email, &ctx.ip).await;
         ctx.session
             .set_flashdata("error", "이메일 또는 비밀번호가 일치하지 않습니다.")
             .await?;
         return ctx.redirect("/form");
     };
+    throttle.clear(&email, &ctx.ip).await;
     ctx.session.set("user_id", user.id).await?;
     ctx.redirect("/dashboard")
 }
@@ -272,6 +283,44 @@ const VALID_USER: [(&str, &str); 4] = [
     ("password", "secret123"),
     ("password_confirm", "secret123"),
 ];
+
+#[tokio::test]
+async fn login_locks_after_repeated_failures_and_success_clears() {
+    let mut app = app!();
+    app.client.peer("10.1.1.1:4000");
+    app.client.post_form("/register", &VALID_USER).await;
+
+    let login = |pw: &'static str| [("email", "gil@example.com"), ("password", pw)];
+    // 2회 실패 후 성공하면 카운터가 초기화된다
+    for _ in 0..2 {
+        app.client.post_form("/login", &login("bad")).await;
+    }
+    let ok = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(ok.location(), Some("/dashboard"));
+    app.client.get("/logout").await;
+
+    // 3회 연속 실패 → 잠금: 올바른 비밀번호도 거부
+    for _ in 0..3 {
+        app.client.post_form("/login", &login("bad")).await;
+    }
+    let locked = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(locked.location(), Some("/form"));
+    assert!(app
+        .client
+        .get("/form")
+        .await
+        .text()
+        .contains("너무 많습니다"));
+    assert_eq!(
+        app.client.get("/dashboard").await.location(),
+        Some("/login")
+    );
+
+    // 다른 IP에서는 로그인 가능
+    app.client.peer("10.2.2.2:4000");
+    let other = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(other.location(), Some("/dashboard"));
+}
 
 #[tokio::test]
 async fn register_login_logout_flow() {

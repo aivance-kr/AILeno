@@ -176,6 +176,7 @@ pub struct TestClient {
     csrf_source: String,
     bearer: Option<String>,
     last_get: Option<String>,
+    peer: Option<std::net::SocketAddr>,
 }
 
 impl TestClient {
@@ -187,7 +188,14 @@ impl TestClient {
             csrf_source: "/".to_string(),
             bearer: None,
             last_get: None,
+            peer: None,
         }
+    }
+
+    /// 이후 요청의 소켓 주소(ConnectInfo)를 지정한다. IP 기반 제한 테스트용.
+    pub fn peer(&mut self, addr: &str) -> &mut Self {
+        self.peer = Some(addr.parse().expect("peer 주소 형식 오류"));
+        self
     }
 
     /// 리다이렉트(3xx)를 자동으로 따라간다(최대 10회, 항상 GET). 기본은 꺼짐 → `Location` 검증 가능.
@@ -437,9 +445,13 @@ impl TestClient {
                 builder = builder.header(header::REFERER, format!("http://localhost{prev}"));
             }
         }
-        let req = builder
+        let mut req = builder
             .body(Body::from(body.to_vec()))
             .expect("테스트 요청 생성 실패");
+        if let Some(addr) = self.peer {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+        }
 
         let res = self
             .router

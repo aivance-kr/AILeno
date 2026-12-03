@@ -1,6 +1,7 @@
 use crate::app::models::user::User;
 use crate::framework::core::{AppError, AppResult, Ctx};
 use crate::framework::db::Model;
+use crate::framework::rate_limit::LoginThrottle;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
@@ -20,17 +21,31 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
     let email = ctx.post("email").map(String::as_str).unwrap_or_default();
     let password = ctx.post("password").map(String::as_str).unwrap_or_default();
 
+    // 로그인 시도 제한(계정+IP 기준): 잠겨 있으면 인증 자체를 하지 않는다
+    let throttle = LoginThrottle::from_config(&ctx.cache);
+    if let Some(wait) = throttle.check(email, &ctx.ip).await {
+        ctx.session
+            .set_flashdata("error", format!("로그인 시도가 너무 많습니다. {wait}초 후 다시 시도해 주세요."))
+            .await?;
+        return ctx.redirect("/login");
+    }
+
+    // 없는 계정과 비밀번호 불일치를 같은 메시지·같은 실패 기록으로 처리(계정 존재 여부 비노출)
     let mismatch = "이메일 또는 비밀번호가 일치하지 않습니다.";
-    let Some(user) = User::find_by_email(&ctx.db, email).await? else {
+    let user = User::find_by_email(&ctx.db, email).await?;
+    let verified = match &user {
+        Some(u) => {
+            let parsed = PasswordHash::new(&u.password_hash)?;
+            Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+        }
+        None => false,
+    };
+    let Some(user) = user.filter(|_| verified) else {
+        throttle.record_failure(email, &ctx.ip).await;
         ctx.session.set_flashdata("error", mismatch).await?;
         return ctx.redirect("/login");
     };
-
-    let parsed = PasswordHash::new(&user.password_hash)?;
-    if Argon2::default().verify_password(password.as_bytes(), &parsed).is_err() {
-        ctx.session.set_flashdata("error", mismatch).await?;
-        return ctx.redirect("/login");
-    }
+    throttle.clear(email, &ctx.ip).await;
 
     // 세션 고정 방어: 인증 직후 세션 ID 재발급
     ctx.session.regenerate().await?;
