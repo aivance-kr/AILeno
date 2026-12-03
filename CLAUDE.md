@@ -312,3 +312,13 @@ app.global_filter(CsrfFilter::boxed())
 - DB는 MySQL 전용(SQLx `mysql`). 다른 DB 문법을 쓰지 마세요.
 - 업로드 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422. SVG 업로드는 미지원.
 - 기획/설계 배경: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), 원본 구상 `Rust와 PHP 프레임워크 방향성.txt`.
+
+---
+
+## 6. 로컬 검증 훅 · CI
+
+- CI(`.github/workflows/ci.yml`)는 **`dev → main` 배포 PR에서만** 돈다. `feature → dev` 전 검증은 로컬 훅이 담당한다.
+- 클론당 1회 활성화: `git config core.hooksPath .githooks`
+  - `pre-commit`: 스테이징된 `*.rs`를 `cargo fmt`로 자동 정리·재스테이징
+  - `pre-push`: `fmt --check` → `clippy -D warnings` → `check --release` → `test` → `audit`(설치 시). `main` 직접 푸시 차단, 문서 전용 변경은 생략
+  - 긴급 우회: `SKIP_HOOKS=1 git push ...`

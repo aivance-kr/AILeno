@@ -1,8 +1,9 @@
 name: CI
 
+# CI는 배포 PR(dev → main)에서만 돈다. feature → dev 전 검증은 .githooks/pre-push가 담당한다.
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
