@@ -140,7 +140,7 @@ impl AppConfig {
                 rate_limit_enabled: env_bool("RATE_LIMIT_ENABLED", true),
                 rate_limit_max: env_num("RATE_LIMIT_MAX", 120),
                 rate_limit_window_secs: env_num("RATE_LIMIT_WINDOW_SECS", 60),
-                rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", true),
+                rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", !is_prod),
                 login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
                 login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
                 login_lock_secs: env_num("LOGIN_LOCK_SECS", 900),

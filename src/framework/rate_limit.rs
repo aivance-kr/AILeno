@@ -275,7 +275,7 @@ impl LoginThrottle {
         }
     }
 
-    /// 실패를 기록한다. 이번 실패로 한도에 도달해 잠기면 `Some(잠금 초)`.
+    /// 실패를 기록한다. 이번 실패로 한도에 도달해 잠기면 `Some(잠금 초)`. 캐시 쓰기 오류도 `Some`(fail-closed).
     pub async fn record_failure(&self, account: &str, ip: &str) -> Option<u64> {
         let id = Self::id(account, ip);
         let count = match self
@@ -285,8 +285,9 @@ impl LoginThrottle {
         {
             Ok(n) => n,
             Err(e) => {
-                tracing::warn!(error = %e, "로그인 실패 기록 오류");
-                return None;
+                // 쓰기 장애로 실패가 누적되지 않으면 잠금이 무력화되므로 fail-closed
+                tracing::error!(error = %e, "로그인 실패 기록 오류 → 잠금 처리(fail-closed)");
+                return Some(self.lock_secs);
             }
         };
         if count < i64::from(self.max_attempts) {
@@ -298,8 +299,8 @@ impl LoginThrottle {
             .set(&format!("login:lock:{id}"), &until, self.lock_secs)
             .await
         {
-            tracing::warn!(error = %e, "로그인 잠금 설정 오류");
-            return None;
+            tracing::error!(error = %e, "로그인 잠금 설정 오류 → 잠금 처리(fail-closed)");
+            return Some(self.lock_secs);
         }
         tracing::warn!(ip = %ip, "로그인 시도 초과 → 일시 잠금");
         Some(self.lock_secs)
@@ -486,6 +487,8 @@ mod tests {
     async fn login_check_fails_closed_when_cache_is_down() {
         let t = LoginThrottle::new(Cache::new(BrokenStore), 3, 60, 30);
         assert_eq!(t.check("a", "ip").await, Some(30));
+        // 쓰기만 장애여도 실패 기록이 잠금으로 처리된다
+        assert_eq!(t.record_failure("a", "ip").await, Some(30));
     }
 
     #[tokio::test]
