@@ -82,6 +82,9 @@
   - `ctx.session.set("user_id", 123).await?;`
   - `let uid: Option<i64> = ctx.session.get("user_id").await;`
   - `ctx.session.remove("user_id").await?;`
+  - `ctx.session.regenerate().await?;` (세션 ID 재발급 — **로그인 성공 직후, `user_id` 저장 전에 반드시 호출**해 세션 고정 공격 방어. `make:auth` 스캐폴딩에 포함)
+  - `ctx.session.destroy().await;` (로그아웃 시 세션 완전 파기)
+  - 저장소는 `SESSION_DRIVER=mysql`(기본, `sessions` 테이블을 부팅 시 자동 생성, 재시작 후에도 로그인 유지, 만료 세션 10분마다 자동 삭제) 또는 `memory`(DB 불필요, 재시작 시 초기화·단일 인스턴스 전용)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (다음 1회 요청 후 자동 소멸)
 - **응답 반환 (`AppResult`):**
   - HTML 뷰 렌더링: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
