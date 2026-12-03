@@ -1,10 +1,12 @@
 use crate::framework::{
     assets::{configure_jinja_loader, serve_public},
-    config::AppConfig,
+    config::{AppConfig, SessionDriver},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
     jwt::Claims,
+    observability::{healthz, readyz, request_log},
     realtime::RealtimeHub,
+    session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
     worker::{spawn_worker, Job, JobQueue, Scheduler},
@@ -26,9 +28,14 @@ use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
 use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
-use std::{collections::{BTreeMap, HashMap}, fmt, future::Future, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    future::Future,
+    sync::Arc,
+};
 use time::Duration;
-use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer};
+use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore};
 
 // ───────────────────────────── 에러 ─────────────────────────────
 
@@ -57,13 +64,27 @@ impl fmt::Display for AppError {
     }
 }
 
+impl fmt::Debug for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Message(m) => write!(f, "AppError::Message({m:?})"),
+            Self::Status(code, m) => write!(f, "AppError::Status({code}, {m:?})"),
+            Self::Response(_) => f.write_str("AppError::Response(..)"),
+        }
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match self {
             Self::Message(m) => {
-                eprintln!("❌ 서버 오류: {m}");
+                tracing::error!(error = %m, "서버 오류");
                 if AppConfig::get().is_dev() {
-                    (StatusCode::INTERNAL_SERVER_ERROR, format!("Server Error: {m}")).into_response()
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Server Error: {m}"),
+                    )
+                        .into_response()
                 } else {
                     (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
                 }
@@ -133,6 +154,11 @@ impl AppSession {
         Ok(())
     }
 
+    /// 세션 ID 재발급 (로그인 직후 호출 — 세션 고정 공격 방어). 데이터는 유지된다.
+    pub async fn regenerate(&self) -> Result<(), AppError> {
+        Ok(self.inner.cycle_id().await?)
+    }
+
     /// 세션 전체 파기 (로그아웃)
     pub async fn destroy(&self) {
         let _ = self.inner.flush().await;
@@ -144,7 +170,10 @@ impl AppSession {
     }
 
     pub async fn get_flashdata<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        self.inner.remove::<T>(&format!("_flash_{key}")).await.unwrap_or(None)
+        self.inner
+            .remove::<T>(&format!("_flash_{key}"))
+            .await
+            .unwrap_or(None)
     }
 }
 
@@ -251,8 +280,12 @@ impl Ctx {
     pub async fn validate_or_back(&self, rules: &[(&str, &str)]) -> Result<(), AppError> {
         if let Err(errors) = Validator::validate(&self.post_data, rules) {
             self.session.set_flashdata("_errors", &errors).await?;
-            self.session.set_flashdata("_old_input", &self.post_data).await?;
-            return Err(AppError::Response(Redirect::to(self.back_url()).into_response()));
+            self.session
+                .set_flashdata("_old_input", &self.post_data)
+                .await?;
+            return Err(AppError::Response(
+                Redirect::to(self.back_url()).into_response(),
+            ));
         }
         Ok(())
     }
@@ -275,13 +308,19 @@ impl Ctx {
         let old = sh.old.clone();
 
         let mut vars: BTreeMap<String, Value> = BTreeMap::new();
-        vars.insert("app_name".into(), Value::from(AppConfig::get().app_name.clone()));
+        vars.insert(
+            "app_name".into(),
+            Value::from(AppConfig::get().app_name.clone()),
+        );
         vars.insert("errors".into(), Value::from_serialize(&sh.errors));
         vars.insert(
             "flash".into(),
-            Value::from_serialize(&json!({ "success": sh.flash_success, "error": sh.flash_error })),
+            Value::from_serialize(json!({ "success": sh.flash_success, "error": sh.flash_error })),
         );
-        vars.insert("csrf_token".into(), Value::from_function(move || t1.clone()));
+        vars.insert(
+            "csrf_token".into(),
+            Value::from_function(move || t1.clone()),
+        );
         vars.insert(
             "csrf_field".into(),
             Value::from_function(move || {
@@ -294,7 +333,9 @@ impl Ctx {
         vars.insert(
             "old".into(),
             Value::from_function(move |key: &str, default: Option<&str>| -> String {
-                old.get(key).cloned().unwrap_or_else(|| default.unwrap_or("").to_string())
+                old.get(key)
+                    .cloned()
+                    .unwrap_or_else(|| default.unwrap_or("").to_string())
             }),
         );
 
@@ -339,8 +380,12 @@ impl Ctx {
             .json_body
             .clone()
             .ok_or((StatusCode::BAD_REQUEST, "JSON 본문이 필요합니다."))?;
-        serde_json::from_value(body)
-            .map_err(|e| AppError::Status(StatusCode::BAD_REQUEST, format!("잘못된 JSON 요청 형식: {e}")))
+        serde_json::from_value(body).map_err(|e| {
+            AppError::Status(
+                StatusCode::BAD_REQUEST,
+                format!("잘못된 JSON 요청 형식: {e}"),
+            )
+        })
     }
 
     pub fn api_ok<S: Serialize>(&self, data: S, message: &str) -> AppResult {
@@ -440,7 +485,8 @@ impl FromRequest<AppState> for Ctx {
                     .await
                     .map_err(|e| e.into_response())?;
                 while let Ok(Some(field)) = multipart.next_field().await {
-                    let Some(name) = field.name().map(str::to_string).filter(|n| !n.is_empty()) else {
+                    let Some(name) = field.name().map(str::to_string).filter(|n| !n.is_empty())
+                    else {
                         continue;
                     };
                     if let Some(filename) = field.file_name().map(str::to_string) {
@@ -452,15 +498,19 @@ impl FromRequest<AppState> for Ctx {
                             .unwrap_or("application/octet-stream")
                             .to_string();
                         let bytes = field.bytes().await.map_err(|e| e.into_response())?;
-                        files.entry(name).or_default().push(UploadedFile { filename, content_type, bytes });
+                        files.entry(name).or_default().push(UploadedFile {
+                            filename,
+                            content_type,
+                            bytes,
+                        });
                     } else if let Ok(text) = field.text().await {
                         post_data.insert(name, text);
                     }
                 }
             } else {
-                let bytes = to_bytes(body, limit)
-                    .await
-                    .map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "요청 본문이 너무 큽니다.").into_response())?;
+                let bytes = to_bytes(body, limit).await.map_err(|_| {
+                    (StatusCode::PAYLOAD_TOO_LARGE, "요청 본문이 너무 큽니다.").into_response()
+                })?;
                 if content_type.starts_with("application/json") {
                     json_body = serde_json::from_slice(&bytes).ok();
                 } else if content_type.starts_with("application/x-www-form-urlencoded") {
@@ -472,7 +522,9 @@ impl FromRequest<AppState> for Ctx {
         // 폼 본문 기반 CSRF 검증 (CsrfFilter가 표식을 남긴 요청만)
         if let Some(CsrfPending(expected)) = csrf_pending {
             if post_data.get(CSRF_FIELD_NAME) != Some(&expected) {
-                return Err((StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response());
+                return Err(
+                    (StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response()
+                );
             }
         }
 
@@ -483,7 +535,10 @@ impl FromRequest<AppState> for Ctx {
             shared.csrf = get_or_create_csrf_token(&session).await;
             if method == Method::GET {
                 shared.errors = session.get_flashdata("_errors").await.unwrap_or_default();
-                shared.old = session.get_flashdata("_old_input").await.unwrap_or_default();
+                shared.old = session
+                    .get_flashdata("_old_input")
+                    .await
+                    .unwrap_or_default();
                 shared.flash_success = session.get_flashdata("success").await;
                 shared.flash_error = session.get_flashdata("error").await;
             }
@@ -534,18 +589,20 @@ pub trait Filter: Send + Sync + 'static {
 fn apply_filters(router: Router<AppState>, filters: &[BoxedFilter]) -> Router<AppState> {
     filters.iter().rev().fold(router, |router, filter| {
         let filter = filter.clone();
-        router.layer(middleware::from_fn(move |session: Session, mut req: Request, next: Next| {
-            let filter = filter.clone();
-            async move {
-                let session = AppSession { inner: session };
-                if let Err(early) = filter.before(&mut req, &session).await {
-                    return early;
+        router.layer(middleware::from_fn(
+            move |session: Session, mut req: Request, next: Next| {
+                let filter = filter.clone();
+                async move {
+                    let session = AppSession { inner: session };
+                    if let Err(early) = filter.before(&mut req, &session).await {
+                        return early;
+                    }
+                    let mut res = next.run(req).await;
+                    filter.after(&mut res).await;
+                    res
                 }
-                let mut res = next.run(req).await;
-                filter.after(&mut res).await;
-                res
-            }
-        }))
+            },
+        ))
     })
 }
 
@@ -565,10 +622,16 @@ impl App {
             .await?;
 
         if config.auto_migrate {
-            println!("🔄 AUTO_MIGRATE: 마이그레이션 적용 중...");
+            tracing::info!("AUTO_MIGRATE: 마이그레이션 적용 중");
             MIGRATOR.run(&db).await?;
         }
 
+        Ok(Self::with_pool(config, db))
+    }
+
+    /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
+    /// 큐 워커를 가동하므로 tokio 런타임 안에서 호출해야 한다.
+    pub fn with_pool(config: &AppConfig, db: MySqlPool) -> Self {
         let (queue, receiver) = JobQueue::channel(1024);
         let state = AppState {
             view_dir: config.view_dir.clone(),
@@ -580,7 +643,17 @@ impl App {
 
         let router = Router::new().route("/public/*path", get(serve_public));
 
-        Ok(Self { router, state, global_filters: Vec::new() })
+        Self {
+            router,
+            state,
+            global_filters: Vec::new(),
+        }
+    }
+
+    /// 템플릿 디렉터리를 바꾼다(테스트용 임시 뷰 등).
+    pub fn view_dir(mut self, dir: impl Into<String>) -> Self {
+        self.state.view_dir = dir.into();
+        self
     }
 
     pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -627,9 +700,11 @@ impl App {
     {
         self.router = self.router.route(
             path,
-            get(move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
-                ws.on_upgrade(move |socket| handler(socket, state))
-            }),
+            get(
+                move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
+                    ws.on_upgrade(move |socket| handler(socket, state))
+                },
+            ),
         );
         self
     }
@@ -660,33 +735,81 @@ impl App {
         self
     }
 
-    pub async fn run(self, addr: &str) {
+    /// 메모리 세션 저장소로 최종 라우터를 만든다. 통합 테스트가 사용한다.
+    pub fn into_router(self) -> Router {
+        self.into_router_with_store(MemoryStore::default())
+    }
+
+    /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
+    pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
-        let session_layer = SessionManagerLayer::new(MemoryStore::default())
+        let session_layer = SessionManagerLayer::new(store)
             .with_secure(config.session_secure)
-            .with_expiry(Expiry::OnInactivity(Duration::hours(config.session_lifetime_hours)));
+            .with_expiry(Expiry::OnInactivity(Duration::hours(
+                config.session_lifetime_hours,
+            )));
 
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
             .layer(session_layer)
+            .with_state(self.state.clone());
+
+        // 헬스체크는 전역 필터(CSRF 등)·세션 밖에 둔다: 프로브가 세션/쿠키를 만들지 않도록.
+        let health = Router::new()
+            .route("/healthz", get(healthz))
+            .route("/readyz", get(readyz))
             .with_state(self.state);
+
+        app.merge(health).layer(middleware::from_fn(request_log))
+    }
+
+    pub async fn run(self, addr: &str) {
+        let config = AppConfig::get();
+
+        let app = match config.session_driver {
+            SessionDriver::Memory => {
+                tracing::info!("세션 저장소: memory (재시작 시 초기화, 단일 인스턴스 전용)");
+                self.into_router_with_store(MemoryStore::default())
+            }
+            SessionDriver::Mysql => {
+                let store = MySqlSessionStore::new(self.state.db.clone());
+                if let Err(e) = store.ensure_table().await {
+                    tracing::error!(error = %e, "sessions 테이블 준비 실패");
+                    std::process::exit(1);
+                }
+                tracing::info!("세션 저장소: mysql (sessions 테이블)");
+                let cleanup = store.clone();
+                tokio::spawn(async move {
+                    // 만료 세션 정리: 10분마다 (load는 만료 행을 이미 무시하므로 용량 관리 목적)
+                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+                    loop {
+                        tick.tick().await;
+                        match cleanup.delete_expired().await {
+                            Ok(0) => {}
+                            Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
+                            Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
+                        }
+                    }
+                });
+                self.into_router_with_store(store)
+            }
+        };
 
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("❌ {addr} 바인딩 실패: {e}");
+                tracing::error!(%addr, error = %e, "바인딩 실패");
                 std::process::exit(1);
             }
         };
-        println!(
-            "🚀 [{}] {} 서버 시작: http://{}",
-            config.app_env.to_uppercase(),
-            config.app_name,
-            addr
+        tracing::info!(
+            env = %config.app_env,
+            name = %config.app_name,
+            "서버 시작: http://{addr}"
         );
         if let Err(e) = axum::serve(listener, app).await {
-            eprintln!("❌ 서버 오류: {e}");
+            tracing::error!(error = %e, "서버 오류");
         }
     }
 }

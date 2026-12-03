@@ -73,7 +73,9 @@ impl Validator {
     }
 
     fn extract_arg<'a>(rule: &'a str, name: &str) -> Option<&'a str> {
-        rule.strip_prefix(name)?.strip_prefix('[')?.strip_suffix(']')
+        rule.strip_prefix(name)?
+            .strip_prefix('[')?
+            .strip_suffix(']')
     }
 }
 
@@ -82,7 +84,10 @@ mod tests {
     use super::*;
 
     fn data(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]

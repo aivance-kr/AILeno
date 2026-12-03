@@ -8,10 +8,27 @@ use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 /// 바이너리에 내장되는 마이그레이션 (`migrations/` 폴더)
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// 가장 최근에 적용된 마이그레이션 1건만 되돌린다. 되돌린 버전을 반환하고, 적용된 것이 없으면 `None`.
+pub async fn rollback_latest(db: &MySqlPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
+    let versions: Vec<i64> = sqlx::query_scalar(
+        "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2",
+    )
+    .fetch_all(db)
+    .await?;
+    let Some(&latest) = versions.first() else {
+        return Ok(None);
+    };
+    // undo(target)은 target 버전보다 큰 마이그레이션을 모두 되돌린다 → 직전 버전(없으면 0)을 목표로 지정
+    let target = versions.get(1).copied().unwrap_or(0);
+    migrator.undo(db, target).await?;
+    Ok(Some(latest))
+}
+
 /// 컬럼/테이블 식별자 검증 (SQL 인젝션 방지). 영숫자, `_`, `.`만 허용.
 fn check_ident(s: &str) -> Result<(), AppError> {
     let ok = !s.is_empty()
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
         && !s.starts_with(|c: char| c.is_ascii_digit());
     if ok {
         Ok(())
@@ -31,8 +48,15 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
-        let sql = format!("SELECT * FROM {} WHERE {} = ? LIMIT 1", Self::TABLE, Self::PRIMARY_KEY);
-        Ok(sqlx::query_as::<_, Self>(&sql).bind(id).fetch_optional(db).await?)
+        let sql = format!(
+            "SELECT * FROM {} WHERE {} = ? LIMIT 1",
+            Self::TABLE,
+            Self::PRIMARY_KEY
+        );
+        Ok(sqlx::query_as::<_, Self>(&sql)
+            .bind(id)
+            .fetch_optional(db)
+            .await?)
     }
 
     async fn all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
@@ -41,11 +65,15 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     /// 삽입 후 `last_insert_id` 반환. 값은 모두 같은 타입이어야 한다(예: `&String`끼리, `&str`끼리).
-    async fn insert<V: ToString + Send + Sync>(db: &MySqlPool, data: &[(&str, V)]) -> Result<u64, AppError> {
+    async fn insert<V: ToString + Send + Sync>(
+        db: &MySqlPool,
+        data: &[(&str, V)],
+    ) -> Result<u64, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("insert 데이터가 비어 있습니다."));
         }
-        let mut b: QueryBuilder<MySql> = QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        let mut b: QueryBuilder<MySql> =
+            QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
         let mut cols = b.separated(", ");
         for (col, _) in data {
             check_ident(col)?;
@@ -60,7 +88,11 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
         Ok(b.build().execute(db).await?.last_insert_id())
     }
 
-    async fn update<V: ToString + Send + Sync>(db: &MySqlPool, id: i64, data: &[(&str, V)]) -> Result<bool, AppError> {
+    async fn update<V: ToString + Send + Sync>(
+        db: &MySqlPool,
+        id: i64,
+        data: &[(&str, V)],
+    ) -> Result<bool, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("update 데이터가 비어 있습니다."));
         }
@@ -79,8 +111,17 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
-        let sql = format!("DELETE FROM {} WHERE {} = ?", Self::TABLE, Self::PRIMARY_KEY);
-        Ok(sqlx::query(&sql).bind(id).execute(db).await?.rows_affected() > 0)
+        let sql = format!(
+            "DELETE FROM {} WHERE {} = ?",
+            Self::TABLE,
+            Self::PRIMARY_KEY
+        );
+        Ok(sqlx::query(&sql)
+            .bind(id)
+            .execute(db)
+            .await?
+            .rows_affected()
+            > 0)
     }
 }
 
@@ -145,7 +186,9 @@ where
         if let Err(e) = check_ident(col) {
             self.error.get_or_insert(e);
         } else if dir != "ASC" && dir != "DESC" {
-            self.error.get_or_insert(AppError::msg(format!("정렬 방향은 ASC/DESC만 가능합니다: {dir}")));
+            self.error.get_or_insert(AppError::msg(format!(
+                "정렬 방향은 ASC/DESC만 가능합니다: {dir}"
+            )));
         } else {
             self.orders.push(format!("{col} {dir}"));
         }
@@ -191,13 +234,21 @@ where
 
     pub async fn get(mut self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
         self.take_error()?;
-        Ok(self.build_select().build_query_as::<T>().fetch_all(db).await?)
+        Ok(self
+            .build_select()
+            .build_query_as::<T>()
+            .fetch_all(db)
+            .await?)
     }
 
     pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
         self.take_error()?;
         self.limit = Some(1);
-        Ok(self.build_select().build_query_as::<T>().fetch_optional(db).await?)
+        Ok(self
+            .build_select()
+            .build_query_as::<T>()
+            .fetch_optional(db)
+            .await?)
     }
 
     pub async fn count(mut self, db: &MySqlPool) -> Result<u64, AppError> {
@@ -213,7 +264,11 @@ where
     pub async fn paginate(mut self, ctx: &Ctx, per_page: u32) -> Result<(Vec<T>, Pager), AppError> {
         self.take_error()?;
         let per_page = per_page.max(1);
-        let current = ctx.get("page").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).max(1);
+        let current = ctx
+            .get("page")
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(1)
+            .max(1);
 
         let mut count_b: QueryBuilder<'static, MySql> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
@@ -259,11 +314,17 @@ pub struct Pager {
 
 impl Pager {
     fn url(&self, page: u32) -> String {
-        let mut pairs: Vec<(&str, String)> = self.query.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let mut pairs: Vec<(&str, String)> = self
+            .query
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone()))
+            .collect();
         pairs.push(("page", page.to_string()));
         let qs = serde_urlencoded::to_string(&pairs).unwrap_or_default();
         // href 속성 안에서 안전하도록 HTML 이스케이프
-        format!("{}?{}", self.base_path, qs).replace('&', "&amp;").replace('"', "&quot;")
+        format!("{}?{}", self.base_path, qs)
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
     }
 
     /// Bootstrap 호환 페이지 네비게이션 HTML
@@ -283,7 +344,9 @@ impl Pager {
         }
         for p in cur.saturating_sub(2).max(1)..=(cur + 2).min(self.total_pages) {
             if p == cur {
-                html.push_str(&format!(r#"<li class="page-item active"><span class="page-link">{p}</span></li>"#));
+                html.push_str(&format!(
+                    r#"<li class="page-item active"><span class="page-link">{p}</span></li>"#
+                ));
             } else {
                 html.push_str(&format!(
                     r#"<li class="page-item"><a class="page-link" href="{}">{p}</a></li>"#,
@@ -336,5 +399,130 @@ impl Object for Pager {
 impl Serialize for Pager {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         Value::from_object(self.clone()).serialize(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        #[allow(dead_code)]
+        id: i64,
+    }
+
+    fn builder() -> ModelBuilder<Row> {
+        ModelBuilder::new("posts")
+    }
+
+    #[test]
+    fn select_sql_is_bound_not_interpolated() {
+        let b = builder()
+            .where_eq("status", "published' OR '1'='1")
+            .where_like("title", "%공지%")
+            .order_by("id", "desc")
+            .limit(10)
+            .offset(20);
+        assert_eq!(
+            b.build_select().sql(),
+            "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20"
+        );
+    }
+
+    #[test]
+    fn offset_is_ignored_without_limit() {
+        let b = builder().offset(5);
+        assert_eq!(b.build_select().sql(), "SELECT * FROM posts");
+    }
+
+    #[test]
+    fn multiple_orders_are_joined() {
+        let b = builder().order_by("a", "ASC").order_by("b", "DESC");
+        assert_eq!(
+            b.build_select().sql(),
+            "SELECT * FROM posts ORDER BY a ASC, b DESC"
+        );
+    }
+
+    #[test]
+    fn check_ident_accepts_plain_and_dotted_names() {
+        assert!(check_ident("title").is_ok());
+        assert!(check_ident("posts.created_at").is_ok());
+        assert!(check_ident("_hidden1").is_ok());
+    }
+
+    #[test]
+    fn check_ident_rejects_injection_and_bad_shapes() {
+        for bad in [
+            "",
+            "id; DROP TABLE users",
+            "title--",
+            "a b",
+            "a`b",
+            "1col",
+            "na'me",
+            "x)",
+        ] {
+            assert!(check_ident(bad).is_err(), "거부되어야 함: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn builder_rejects_bad_identifiers_and_directions() {
+        assert!(builder().where_eq("id; DROP TABLE x", 1).error.is_some());
+        assert!(builder().order_by("id", "DESC; --").error.is_some());
+        assert!(builder().order_by("bad col", "ASC").error.is_some());
+        assert!(builder().order_by("id", "asc").error.is_none());
+    }
+
+    #[test]
+    fn rejected_builder_never_reaches_the_database() {
+        let mut b = builder().where_eq("id; DROP TABLE x", 1);
+        assert!(b.take_error().is_err());
+        assert!(b.take_error().is_ok(), "에러는 1회 소비");
+    }
+
+    fn pager(total_pages: u32, current: u32, query: &[(&str, &str)]) -> Pager {
+        Pager {
+            current_page: current,
+            per_page: 10,
+            total_items: u64::from(total_pages) * 10,
+            total_pages,
+            base_path: "/board".to_string(),
+            query: query
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn pager_links_empty_for_single_page() {
+        assert_eq!(pager(1, 1, &[]).links(), "");
+    }
+
+    #[test]
+    fn pager_links_escape_attribute_breaking_input() {
+        let html = pager(3, 2, &[("q", r#""><script>alert(1)</script>&x=1"#)]).links();
+        assert!(
+            !html.contains("<script>"),
+            "스크립트 태그가 그대로 나오면 안 된다"
+        );
+        assert!(
+            !html.contains(r#"href="/board?q="><"#),
+            "href 속성이 깨지면 안 된다"
+        );
+        assert!(html.contains("&amp;page=1"), "& 는 &amp; 로 이스케이프");
+        assert!(!html.contains("&page="), "이스케이프되지 않은 & 금지");
+    }
+
+    #[test]
+    fn pager_links_mark_current_and_disable_edges() {
+        let first = pager(3, 1, &[]).links();
+        assert!(first.contains(r#"page-item disabled"><span class="page-link">&laquo; 이전"#));
+        assert!(first.contains(r#"page-item active"><span class="page-link">1<"#));
+        let last = pager(3, 3, &[]).links();
+        assert!(last.contains(r#"page-item disabled"><span class="page-link">다음"#));
     }
 }

@@ -10,13 +10,22 @@
 1. **스캐폴딩 우선:** 새로운 모델, 컨트롤러, 필터, 마이그레이션 파일을 수동으로 생성하지 말고 반드시 `cargo spark` CLI를 먼저 실행하세요.
 2. **통합 컨텍스트(`Ctx`) 강제:** 모든 컨트롤러 액션의 인자는 오직 `ctx: Ctx` 하나만 사용하며, 반환 타입은 `AppResult`입니다.
 3. **CSRF 보안 필수:** HTML의 모든 `<form method="POST">` 내부에는 반드시 `{{ csrf_field() | safe }}`를 삽입하세요.
-4. **컴파일 무결성:** 코드 작성 후 반드시 `cargo check`를 실행하여 컴파일 에러와 경고를 모두 해결한 상태로 작업을 완료하세요.
+4. **컴파일 무결성:** 코드 작성 후 반드시 `cargo check`(필요 시 `cargo check --release`)를 실행하여 컴파일 에러와 경고를 모두 해결한 상태로 작업을 완료하세요. 테스트는 `cargo test`.
+5. **프레임워크 코어 수정 금지:** `src/framework/`는 사용자 코드가 아닙니다. 기능이 부족하면 수정 전에 사용자에게 먼저 알리세요.
+6. **SQL 안전:** 값은 반드시 `Model`/빌더의 바인딩 API로 전달하세요. 컬럼명·정렬 방향은 빌더가 식별자 검증을 하지만, 사용자 입력을 식별자로 직접 넘기지 마세요.
+7. **업로드 안전:** 파일은 `file.store("uploads/<폴더>")`로만 저장하세요(확장자 차단 목록과 서빙 하드닝이 적용됨). 허용 확장자/MIME 검사(`is_valid_ext`, `is_valid_mime`)를 컨트롤러에서 먼저 수행하세요.
+8. **비밀 정보:** `.env`는 커밋 금지, `.env.example`만 커밋. production에서는 `JWT_SECRET` 필수.
+9. **로깅:** `println!/eprintln!` 대신 `tracing::{info,warn,error}!`를 사용하세요. 비밀번호·토큰·쿠키·쿼리스트링은 로그에 남기지 않습니다. 요청 로그·`X-Request-Id`·`/healthz`·`/readyz`는 프레임워크가 자동 제공합니다.
 
 ---
 
 ## 2. 디렉토리 구조 및 `cargo spark` CLI
 
 ```text
+├── .env / .env.example      # 환경변수 (.env는 gitignore)
+├── build.rs                 # migrations/ 변경 감지 (sqlx::migrate! 재빌드)
+├── stubs/                   # spark 생성기 템플릿 (*.stub, 바이너리에 포함)
+├── docs/                    # PRD.md, TRD.md
 ├── migrations/              # SQLx 마이그레이션 파일 (릴리즈 빌드 시 바이너리 내장)
 ├── public/                  # 정적 파일 (CSS, JS, 이미지) 및 uploads/
 ├── views/                   # MiniJinja HTML 템플릿 (layouts/base.html 상속)
@@ -28,18 +37,22 @@
         ├── controllers/     # 요청 처리 및 응답 반환
         ├── models/          # DB 테이블 매핑 및 쿼리 로직
         ├── filters/         # 미들웨어 (인증, 권한, CSRF, JWT 등)
-        └── jobs/            # 비동기 백그라운드 작업 및 크론 태스크
+        ├── jobs/            # 비동기 백그라운드 작업 (Job 구현)
+        └── database/seeds/  # 시더 (mod.rs의 [MODULES]/[MATCHES] 마커는 CLI가 사용 — 지우지 말 것)
 ```
 
-### 자주 쓰는 CLI 명령어
-- `cargo spark serve` : 개발 서버 실행 (포트 및 DB 자동 연결)
-- `cargo spark make:controller <이름>` : `src/app/controllers/<이름>.rs` 생성
-- `cargo spark make:model <이름> --table <테이블명>` : `src/app/models/<이름>.rs` 생성
-- `cargo spark make:filter <이름>` : `src/app/filters/<이름>.rs` 생성
-- `cargo spark make:migration <이름>` : `migrations/<타임스탬프>_<이름>.sql` 생성
-- `cargo spark migrate` : 대기 중인 DB 마이그레이션 실행
-- `cargo spark db:seed` : 초기 더미/시드 데이터 삽입
-- `cargo spark make:auth` : 기본 세션 기반 로그인/회원가입 스캐폴딩
+### 자주 쓰는 CLI 명령어 (프로젝트 루트에서 실행)
+- `cargo spark serve [--watch]` : 개발 서버 (`--watch`는 cargo-watch 필요)
+- `cargo spark make:controller <이름>` : 컨트롤러 + `views/<이름>/index.html` 생성, `mod.rs` 자동 등록
+- `cargo spark make:model <이름> [--table <테이블명>]` : 모델 생성 (테이블 기본값: 스네이크케이스 + `s`)
+- `cargo spark make:filter <이름>` : `<이름>Filter` 생성 → `<이름>Filter::boxed()`로 바인딩
+- `cargo spark make:job <이름>` : `<이름>Job` 생성 → `ctx.dispatch(<이름>Job { .. }).await`
+- `cargo spark make:migration <이름>` : `migrations/<ts>_<이름>.up.sql/.down.sql` (`create_xxx`면 `xxx` 테이블 스텁)
+- `cargo spark make:seeder <이름>` / `cargo spark db:seed <이름>` : 시더 생성 / 실행
+- `cargo spark migrate` / `cargo spark migrate:rollback` : 마이그레이션 적용 / 최근 1건 롤백(.down.sql 필수)
+- `cargo spark make:auth` : 세션 로그인/회원가입/`AuthFilter`/users 마이그레이션 일괄 생성
+
+> 생성기는 `mod.rs`만 자동 등록합니다. **라우트는 `src/main.rs`에 직접 등록**하세요.
 
 ---
 
@@ -51,9 +64,11 @@
   - `ctx.post("key")` -> `Option<&String>` (`application/x-www-form-urlencoded` 또는 `multipart/form-data` 텍스트 필드)
   - `ctx.input("key")` -> `Option<&String>` (POST 우선 조회 후 없으면 GET 조회)
   - `ctx.file("key")` -> `Option<&UploadedFile>` (업로드된 파일 정보)
-  - `ctx.json_body` -> `Option<serde_json::Value>` (JSON API 요청 본문)
+  - `ctx.json_body` -> `Option<serde_json::Value>` (JSON API 요청 본문), `ctx.json_input::<T>()?` (구조체 역직렬화)
 - **파일 저장 (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (`public/uploads/board/<uuid>.ext`로 저장 후 웹 경로 `/public/uploads/board/<uuid>.ext` 반환)
+- **라우트 파라미터:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
+- **기타 필드:** `ctx.db`(MySqlPool), `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **유효성 검증 (Validation):**
   - 웹 폼용 (실패 시 자동 `redirect_back` + `errors` 플래시 + `old` 입력값 저장):
     ```rust
@@ -68,6 +83,9 @@
   - `ctx.session.set("user_id", 123).await?;`
   - `let uid: Option<i64> = ctx.session.get("user_id").await;`
   - `ctx.session.remove("user_id").await?;`
+  - `ctx.session.regenerate().await?;` (세션 ID 재발급 — **로그인 성공 직후, `user_id` 저장 전에 반드시 호출**해 세션 고정 공격 방어. `make:auth` 스캐폴딩에 포함)
+  - `ctx.session.destroy().await;` (로그아웃 시 세션 완전 파기)
+  - 저장소는 `SESSION_DRIVER=mysql`(기본, `sessions` 테이블을 부팅 시 자동 생성, 재시작 후에도 로그인 유지, 만료 세션 10분마다 자동 삭제) 또는 `memory`(DB 불필요, 재시작 시 초기화·단일 인스턴스 전용)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (다음 1회 요청 후 자동 소멸)
 - **응답 반환 (`AppResult`):**
   - HTML 뷰 렌더링: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
@@ -125,6 +143,39 @@
 - `{{ errors.field_name }}` : 해당 필드의 유효성 검증 실패 에러 메시지
 - `{{ flash.success }}` / `{{ flash.error }}` : 1회성 플래시 메시지
 - `{{ pager.links() | safe }}` : 이전/다음 및 페이지 번호 HTML 네비게이션 렌더링
+
+---
+
+### ④ 라우팅 · 필터 (`src/framework/core.rs`)
+- `App`은 **빌더(소유권 이동)**입니다: `app.get(..).post(..).group(..)...run(addr).await` 처럼 체이닝하세요. `app.get(..);`만 쓰고 버리면 라우트가 사라집니다.
+- 메서드: `get` `post` `put` `delete` `ws`, `group(prefix, &[필터..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. 경로 파라미터는 `/:id`.
+- 필터는 `#[derive(Default)]` + `impl Filter`(`before`/`after`) 후 `XxxFilter::boxed()`로 바인딩. 배열의 **첫 필터가 먼저** 실행됩니다. `make:filter`를 쓰세요.
+- `CsrfFilter`는 전역 등록(`/api/*`는 자동 제외). 폼은 `_csrf_token` 필드, HTMX/fetch는 `X-CSRF-TOKEN` 헤더(레이아웃 `hx-headers`에 이미 설정됨).
+- 보호 그룹 예: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
+
+### ⑤ 에러 처리 (`AppError`)
+- `?`로 `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2`, 세션 에러가 자동 변환(500)됩니다. 상세 메시지는 `APP_ENV=development`에서만 응답에 노출됩니다.
+- 상태 코드 지정: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`, 직접 생성: `AppError::msg("..")`, `AppError::Status(code, msg)`.
+- `ctx.validate_or_back(..).await?`는 실패 시 **이전 페이지 리다이렉트**로 조기 반환합니다(에러·이전 입력은 플래시 → `errors.field`, `old('field')`).
+
+### ⑥ REST API · JWT
+- 응답: `ctx.api_ok(data, msg)`(200), `api_created`(201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)`(422).
+- 인증: `JwtAuthFilter::boxed()` 그룹 안에서 `ctx.auth_id()` -> `Option<i64>`. 토큰 발급: `create_jwt(user_id, email)?`(HS256 고정, 만료 `JWT_EXPIRE_HOURS`).
+- `/api` 하위 경로는 세션/CSRF/플래시를 사용하지 않는 무상태 영역으로 취급됩니다.
+
+### ⑦ 실시간 · 큐 · 크론
+- SSE: 컨트롤러에서 `ctx.sse(Some("이벤트"))`, 발행은 `ctx.broadcast("이벤트", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
+- **Job:** `make:job` 후 `ctx.dispatch(job).await`. 실패 시 지수 백오프로 `max_retries()`(기본 2)회 재시도. 큐는 프로세스 메모리 기반이라 **재시작 시 대기 작업이 유실**됩니다.
+- **크론:** `Scheduler::new().cron("이름", "0 0 3 * * *", |state| async move {..})` 후 `app.with_scheduler(s)`. 표현식은 **초 포함 6~7자리**.
+
+### ⑧ 모델 · 빌더 추가 사항
+- 빌더: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`, 종결: `get` `first` `count` `paginate(&ctx, per_page)`.
+- `Model::all`, `find`, `insert`, `update`, `delete` 제공. `insert`/`update`의 값 슬라이스는 **모두 같은 타입**이어야 합니다(`&String`끼리 또는 `&str`끼리). 섞이면 컴파일 에러 → 전부 `.to_string()` 또는 `&String`으로 통일.
+- 모델은 `Serialize` + `FromRow` derive 필요. `TIMESTAMP` 컬럼은 `chrono::DateTime<chrono::Utc>`로 매핑합니다(`NaiveDateTime` 사용 금지). 비밀번호 해시 필드엔 `#[serde(skip_serializing)]`.
+- 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
+
+### ⑨ 설정 (`.env`, `AppConfig`)
+`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `JWT_SECRET` `JWT_EXPIRE_HOURS`. 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 
@@ -192,22 +243,28 @@ pub async fn show(ctx: Ctx) -> AppResult {
 
 ### 예제 2: 라우터 & 필터 바인딩 (`src/main.rs`)
 ```rust
-// 공개 라우트
-app.get("/posts", controllers::post_controller::index);
-app.get("/posts/:id", controllers::post_controller::show);
+use framework::{core::Filter, csrf::CsrfFilter, jwt::JwtAuthFilter};
+use app::filters::auth::AuthFilter;
 
-// 인증 + CSRF 보호가 필요한 그룹 라우트
-app.group("/posts", &[AuthFilter::boxed(), CsrfFilter::boxed()], |g| {
-    g.get("/create", controllers::post_controller::create);
-    g.post("/store", controllers::post_controller::store);
-    g.post("/:id/delete", controllers::post_controller::delete);
-});
-
-// 모바일 앱용 무상태 JWT API 그룹 라우트
-app.group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
-    g.get("/posts", controllers::api::post_api::index);
-});
+app.global_filter(CsrfFilter::boxed())
+    // 공개 라우트
+    .get("/posts", controllers::post_controller::index)
+    .get("/posts/:id", controllers::post_controller::show)
+    // 인증이 필요한 그룹 라우트 (CSRF는 전역 필터로 이미 적용됨)
+    .group("/posts", &[AuthFilter::boxed()], |g| {
+        g.get("/create", controllers::post_controller::create)
+            .post("/store", controllers::post_controller::store)
+            .post("/:id/delete", controllers::post_controller::delete)
+    })
+    // 모바일 앱용 무상태 JWT API 그룹 라우트
+    .group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
+        g.get("/posts", controllers::api::post_api::index)
+    })
+    .run(&config.bind_addr())
+    .await;
 ```
+
+> 주의: `/posts/:id`(공개)와 `/posts` 그룹의 `/create` 같은 정적 경로가 겹치면 정적 경로가 우선합니다.
 
 ### 예제 3: 뷰 템플릿 (`views/posts/create.html`)
 ```html
@@ -250,4 +307,22 @@ app.group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
 ## 5. 프로덕션 빌드 및 배포 규칙
 - 릴리즈 빌드(`cargo build --release`) 시 `rust-embed`와 `sqlx::migrate!`가 `views/`, `public/`, `migrations/` 폴더를 실행 바이너리 내부에 자동 압축 내장합니다.
 - 런타임에 사용자가 업로드하는 파일은 `public/uploads/` 경로에 저장되므로 운영 서버 배포 시 바이너리와 같은 디렉토리에 쓰기 권한이 있는 `public/uploads/` 폴더만 생성해 두면 됩니다.
+- `APP_ENV=production`에서는 `AUTO_MIGRATE`가 기본 true(부팅 시 마이그레이션 적용)이고 `JWT_SECRET`이 없으면 기동이 거부됩니다.
+- 개발 모드(`debug_assertions`)는 `views/`·`public/`을 디스크에서 실시간 로드(F5 즉시 반영), 릴리즈는 바이너리 내장입니다. 새 `views/` 파일을 추가한 뒤 릴리즈 빌드를 다시 해야 반영됩니다.
 
+## 6. 알려진 제약 (AI가 가정하지 말 것)
+- 세션 저장소는 `MemoryStore` — 재시작 시 로그인 풀림, 다중 인스턴스 불가. (개선 과제: PRD/TRD 참고)
+- Job 큐/크론은 단일 프로세스 내장 — 다중 인스턴스에서 크론이 중복 실행됩니다.
+- DB는 MySQL 전용(SQLx `mysql`). 다른 DB 문법을 쓰지 마세요.
+- 업로드 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422. SVG 업로드는 미지원.
+- 기획/설계 배경: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), 원본 구상 `Rust와 PHP 프레임워크 방향성.txt`.
+
+---
+
+## 6. 로컬 검증 훅 · CI
+
+- CI(`.github/workflows/ci.yml`)는 **`dev → main` 배포 PR에서만** 돈다. `feature → dev` 전 검증은 로컬 훅이 담당한다.
+- 클론당 1회 활성화: `git config core.hooksPath .githooks`
+  - `pre-commit`: 스테이징된 `*.rs`를 `cargo fmt`로 자동 정리·재스테이징
+  - `pre-push`: `fmt --check` → `clippy -D warnings` → `check --release` → `test` → `audit`(설치 시). `main` 직접 푸시 차단, 문서 전용 변경은 생략
+  - 긴급 우회: `SKIP_HOOKS=1 git push ...`

@@ -42,11 +42,19 @@ impl Filter for CsrfFilter {
         }
 
         let Some(expected) = session.get::<String>(CSRF_SESSION_KEY).await else {
-            return Err((StatusCode::FORBIDDEN, "CSRF 세션 토큰이 없거나 만료되었습니다.").into_response());
+            return Err((
+                StatusCode::FORBIDDEN,
+                "CSRF 세션 토큰이 없거나 만료되었습니다.",
+            )
+                .into_response());
         };
 
         // 1) 헤더(X-CSRF-TOKEN): HTMX / fetch
-        if let Some(h) = req.headers().get(CSRF_HEADER_NAME).and_then(|v| v.to_str().ok()) {
+        if let Some(h) = req
+            .headers()
+            .get(CSRF_HEADER_NAME)
+            .and_then(|v| v.to_str().ok())
+        {
             if h == expected {
                 return Ok(());
             }
@@ -59,7 +67,9 @@ impl Filter for CsrfFilter {
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if ct.starts_with("application/x-www-form-urlencoded") || ct.starts_with("multipart/form-data") {
+        if ct.starts_with("application/x-www-form-urlencoded")
+            || ct.starts_with("multipart/form-data")
+        {
             req.extensions_mut().insert(CsrfPending(expected));
             return Ok(());
         }

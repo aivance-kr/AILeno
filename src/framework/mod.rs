@@ -8,7 +8,16 @@ pub mod core;
 pub mod csrf;
 pub mod db;
 pub mod jwt;
+pub mod observability;
 pub mod realtime;
+pub mod session_store;
 pub mod upload;
 pub mod validation;
 pub mod worker;
+
+#[cfg(test)]
+pub mod testing;
+
+// 템플릿이 디버그 빌드의 디스크 로더에 의존하므로 디버그 프로파일에서만 컴파일한다.
+#[cfg(all(test, debug_assertions))]
+mod integration_tests;

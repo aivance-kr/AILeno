@@ -27,6 +27,23 @@ pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
 
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
 
+/// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionDriver {
+    Memory,
+    Mysql,
+}
+
+impl SessionDriver {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "memory" => Some(Self::Memory),
+            "mysql" => Some(Self::Mysql),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub app_env: String,
@@ -37,6 +54,7 @@ pub struct AppConfig {
     pub database_url: String,
     pub db_max_connections: u32,
     pub auto_migrate: bool,
+    pub session_driver: SessionDriver,
     pub session_lifetime_hours: i64,
     pub session_secure: bool,
     pub max_body_mb: usize,
@@ -54,9 +72,20 @@ impl AppConfig {
 
             let jwt_secret = env("JWT_SECRET", DEV_JWT_SECRET);
             if is_prod && jwt_secret == DEV_JWT_SECRET {
-                eprintln!("❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다.");
+                eprintln!(
+                    "❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다."
+                );
                 std::process::exit(1);
             }
+
+            // 기본값은 mysql(영속). 개발 중 DB 없이 쓰려면 SESSION_DRIVER=memory
+            let driver_raw = env("SESSION_DRIVER", "mysql");
+            let Some(session_driver) = SessionDriver::parse(&driver_raw) else {
+                eprintln!(
+                    "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | mysql)"
+                );
+                std::process::exit(1);
+            };
 
             Self {
                 app_name: env("APP_NAME", "AILeno App"),
@@ -66,6 +95,7 @@ impl AppConfig {
                 database_url: env("DATABASE_URL", ""),
                 db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
                 auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
+                session_driver,
                 session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
                 session_secure: env_bool("SESSION_SECURE", is_prod),
                 max_body_mb: env_num("MAX_BODY_MB", 20),
@@ -96,5 +126,17 @@ impl AppConfig {
             std::process::exit(1);
         }
         &self.database_url
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_driver_parses_known_values() {
+        assert_eq!(SessionDriver::parse("memory"), Some(SessionDriver::Memory));
+        assert_eq!(SessionDriver::parse(" MySQL "), Some(SessionDriver::Mysql));
+        assert_eq!(SessionDriver::parse("redis"), None);
     }
 }
