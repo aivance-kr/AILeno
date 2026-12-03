@@ -44,6 +44,23 @@ impl SessionDriver {
     }
 }
 
+/// 캐시 저장소 종류 (`CACHE_DRIVER=memory|redis`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheDriver {
+    Memory,
+    Redis,
+}
+
+impl CacheDriver {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "memory" => Some(Self::Memory),
+            "redis" => Some(Self::Redis),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub app_env: String,
@@ -57,6 +74,9 @@ pub struct AppConfig {
     pub session_driver: SessionDriver,
     pub session_lifetime_hours: i64,
     pub session_secure: bool,
+    pub cache_driver: CacheDriver,
+    pub redis_url: String,
+    pub cache_prefix: String,
     pub max_body_mb: usize,
     pub jwt_secret: String,
     pub jwt_expire_hours: i64,
@@ -87,6 +107,14 @@ impl AppConfig {
                 std::process::exit(1);
             };
 
+            // 기본값 memory: 설정이 없어도 부팅이 실패하지 않는다
+            let cache_raw = env("CACHE_DRIVER", "memory");
+            let Some(cache_driver) = CacheDriver::parse(&cache_raw) else {
+                eprintln!("❌ CACHE_DRIVER='{cache_raw}' 는 지원하지 않습니다. (memory | redis)");
+                std::process::exit(1);
+            };
+            let redis_url = env("REDIS_URL", "redis://127.0.0.1:6379");
+
             Self {
                 app_name: env("APP_NAME", "AILeno App"),
                 app_host: env("APP_HOST", "127.0.0.1"),
@@ -98,6 +126,9 @@ impl AppConfig {
                 session_driver,
                 session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
                 session_secure: env_bool("SESSION_SECURE", is_prod),
+                cache_driver,
+                redis_url,
+                cache_prefix: env("CACHE_PREFIX", "aileno:"),
                 max_body_mb: env_num("MAX_BODY_MB", 20),
                 jwt_secret,
                 jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
@@ -138,5 +169,12 @@ mod tests {
         assert_eq!(SessionDriver::parse("memory"), Some(SessionDriver::Memory));
         assert_eq!(SessionDriver::parse(" MySQL "), Some(SessionDriver::Mysql));
         assert_eq!(SessionDriver::parse("redis"), None);
+    }
+
+    #[test]
+    fn cache_driver_parses_known_values() {
+        assert_eq!(CacheDriver::parse("memory"), Some(CacheDriver::Memory));
+        assert_eq!(CacheDriver::parse(" Redis "), Some(CacheDriver::Redis));
+        assert_eq!(CacheDriver::parse("file"), None);
     }
 }

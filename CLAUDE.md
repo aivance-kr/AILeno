@@ -95,6 +95,10 @@
 - **실시간 푸시 & 비동기 큐:**
   - SSE 브로드캐스트: `ctx.broadcast("notice_created", "새 공지가 등록되었습니다.");`
   - 백그라운드 작업 등록: `ctx.dispatch(SendEmailJob { to, subject }).await;`
+- **캐시 (`ctx.cache`):** 값은 JSON 직렬화. `CACHE_DRIVER=memory|redis`(기본 memory, redis는 `REDIS_URL`).
+  - 조회+저장: `let v: T = ctx.cache.remember("posts:list", 300, || async { Ok::<_, AppError>(...) }).await?;` (TTL 초, 0=무기한)
+  - 직접: `ctx.cache.get::<T>(k)` / `set(k, &v, ttl)` / `forget(k)` (쓰기 시 관련 키 무효화)
+  - 원자적 카운터: `ctx.cache.incr(k, 1, ttl).await?` (TTL은 키 최초 생성 시에만 적용)
 
 ### ② `Model` & 체이닝 쿼리 빌더 (`src/framework/db.rs`)
 - **모델 정의:**

@@ -6,7 +6,7 @@
 
 use crate::framework::{
     config::AppConfig,
-    core::{App, AppResult, AppSession, Ctx, Filter},
+    core::{App, AppError, AppResult, AppSession, Ctx, Filter},
     csrf::CsrfFilter,
     db::{rollback_latest, Model},
     jwt::{create_jwt, JwtAuthFilter},
@@ -166,6 +166,22 @@ async fn items(ctx: Ctx) -> AppResult {
     ctx.view("items.html", context! { items, pager })
 }
 
+/// 캐시 통합 검증용: 첫 호출만 DB를 세고, 이후엔 캐시를 반환한다
+async fn cached_count(ctx: Ctx) -> AppResult {
+    let count: i64 = ctx
+        .cache
+        .remember("items:count", 60, || async {
+            Ok::<_, AppError>(Item::query().get(&ctx.db).await?.len() as i64)
+        })
+        .await?;
+    ctx.json(json!({ "count": count }))
+}
+
+async fn cache_invalidate(ctx: Ctx) -> AppResult {
+    ctx.cache.forget("items:count").await?;
+    ctx.json(json!({ "ok": true }))
+}
+
 async fn api_me(ctx: Ctx) -> AppResult {
     ctx.api_ok(json!({ "id": ctx.auth_id() }), "ok")
 }
@@ -216,6 +232,8 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/logout", logout)
         .post("/upload", upload)
         .get("/items", items)
+        .get("/cached-count", cached_count)
+        .get("/cache-forget", cache_invalidate)
         .group("/dashboard", &[AuthFilter::boxed()], |g| {
             g.get("/", dashboard)
         })
@@ -380,6 +398,24 @@ async fn follow_redirects_option_lands_on_final_page() {
         .await;
     assert_eq!(res.status, StatusCode::OK);
     assert!(res.text().contains("저장되었습니다."));
+}
+
+#[tokio::test]
+async fn ctx_cache_serves_stale_until_forgotten() {
+    let mut app = app!();
+    let count = |res: &crate::framework::testing::TestResponse| {
+        serde_json::from_str::<serde_json::Value>(&res.text()).unwrap()["count"].as_i64()
+    };
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(0));
+
+    Item::insert(&app.db.pool, &[("title", "새 항목")])
+        .await
+        .unwrap();
+    // 캐시된 값이 남아 있다
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(0));
+    // 무효화하면 갱신된다
+    app.client.get("/cache-forget").await;
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(1));
 }
 
 // ───────────────────────────── CSRF ─────────────────────────────

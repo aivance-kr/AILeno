@@ -97,6 +97,23 @@ jobs:
           echo "DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
           echo "TEST_DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
 
+          # 캐시 테스트용 Redis (같은 네트워크·같은 접속 방식)
+          RD="ci-redis-${{ github.run_id }}-${{ github.run_attempt }}"
+          echo "CI_REDIS_NAME=$RD" >> "$GITHUB_ENV"
+          if [ "$MODE" = container ]; then RPUBLISH=(); else RPUBLISH=(-p 127.0.0.1::6379); fi
+          docker run -d --name "$RD" --network "$NET" "${RPUBLISH[@]}" redis:7-alpine --save "" --appendonly no
+          for i in $(seq 1 30); do
+            docker exec "$RD" redis-cli ping 2>/dev/null | grep -q PONG && { echo "Redis ready"; break; }
+            [ "$i" = 30 ] && { docker logs "$RD" | tail -n 20; exit 1; }
+            sleep 1
+          done
+          if [ "$MODE" = container ]; then
+            RHOSTPORT="${RD}:6379"
+          else
+            RHOSTPORT="127.0.0.1:$(docker port "$RD" 6379/tcp | head -n1 | sed 's/.*://')"
+          fi
+          echo "TEST_REDIS_URL=redis://${RHOSTPORT}" >> "$GITHUB_ENV"
+
       - name: cargo test
         run: cargo test --all-targets
 
@@ -104,6 +121,7 @@ jobs:
         if: always()
         run: |
           [ -n "${CI_MYSQL_NAME:-}" ] && docker rm -f -v "$CI_MYSQL_NAME" || true
+          [ -n "${CI_REDIS_NAME:-}" ] && docker rm -f -v "$CI_REDIS_NAME" || true
           if [ -n "${CI_DOCKER_NET:-}" ]; then
             [ -n "${CI_RUNNER_CONTAINER:-}" ] && docker network disconnect -f "$CI_DOCKER_NET" "$CI_RUNNER_CONTAINER" || true
             docker network rm "$CI_DOCKER_NET" || true
