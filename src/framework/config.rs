@@ -25,6 +25,14 @@ pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// 개발 환경 여부. 알려진 개발용 값만 true — 그 외(오타 포함)는 운영과 같은 안전 쪽 기본값을 쓴다.
+fn is_dev_env(app_env: &str) -> bool {
+    matches!(
+        app_env.trim().to_lowercase().as_str(),
+        "development" | "dev" | "local" | "test"
+    )
+}
+
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
 
 /// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql`)
@@ -97,6 +105,7 @@ impl AppConfig {
             let _ = dotenvy::dotenv();
             let app_env = env("APP_ENV", "development");
             let is_prod = app_env.eq_ignore_ascii_case("production");
+            let is_dev = is_dev_env(&app_env);
 
             let jwt_secret = env("JWT_SECRET", DEV_JWT_SECRET);
             if is_prod && jwt_secret == DEV_JWT_SECRET {
@@ -140,7 +149,7 @@ impl AppConfig {
                 rate_limit_enabled: env_bool("RATE_LIMIT_ENABLED", true),
                 rate_limit_max: env_num("RATE_LIMIT_MAX", 120),
                 rate_limit_window_secs: env_num("RATE_LIMIT_WINDOW_SECS", 60),
-                rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", !is_prod),
+                rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", is_dev),
                 login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
                 login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
                 login_lock_secs: env_num("LOGIN_LOCK_SECS", 900),
@@ -179,6 +188,16 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_dev_envs_are_dev() {
+        for e in ["development", "Dev", " local ", "test"] {
+            assert!(is_dev_env(e), "{e}");
+        }
+        for e in ["production", "prod", "staging", "", "develop"] {
+            assert!(!is_dev_env(e), "{e}");
+        }
+    }
 
     #[test]
     fn session_driver_parses_known_values() {

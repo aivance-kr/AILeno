@@ -41,7 +41,13 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
         None => false,
     };
     let Some(user) = user.filter(|_| verified) else {
-        throttle.record_failure(email, &ctx.ip).await;
+        // 이번 실패로 잠기면(캐시 장애 포함) 잠금 안내를 보여 준다
+        if let Some(wait) = throttle.record_failure(email, &ctx.ip).await {
+            ctx.session
+                .set_flashdata("error", format!("로그인 시도가 너무 많습니다. {wait}초 후 다시 시도해 주세요."))
+                .await?;
+            return ctx.redirect("/login");
+        }
         ctx.session.set_flashdata("error", mismatch).await?;
         return ctx.redirect("/login");
     };
