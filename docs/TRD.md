@@ -39,6 +39,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `core.rs` | `AppError`, `AppSession`, `AppState`, `Ctx`(+`FromRequest`), `Filter`, `App` 빌더 |
 | `db.rs` | `Model` 트레이트, `ModelBuilder`, `Pager`(MiniJinja Object), `MIGRATOR` |
 | `validation.rs` | 파이프 규칙 검증기 |
+| `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 실패 횟수 → 일시 잠금), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, `store()` |
 | `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
@@ -128,7 +129,7 @@ CI 제안: PR마다 `cargo fmt --check` → `cargo clippy -D warnings` → `carg
 6. **템플릿 캐시 전략**: 개발 모드 요청마다 Environment 생성 비용 — 파일 mtime 기반 재사용 검토.
 7. **프레임워크 크레이트 분리**: `framework`를 별도 lib 크레이트로 분리하면 `dead_code` 허용 없이 버전 관리 가능.
 8. **업로드**: 매직바이트 검사, 용량/개수 제한 옵션, 외부 오리진·객체 스토리지 어댑터.
-9. **Rate limiting / 로그인 잠금**, 보안 헤더(HSTS, X-Frame-Options 등) 기본 미들웨어.
+9. 보안 헤더(HSTS, X-Frame-Options 등) 기본 미들웨어. (Rate limiting / 로그인 잠금은 F-18로 구현 완료)
 10. **axum 0.8 마이그레이션**: 경로 문법(`/:id` → `/{id}`)과 `async_trait` 제거 영향 평가.
 
 ## 12. 결정 기록 (ADR 요약)
