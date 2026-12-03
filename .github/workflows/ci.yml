@@ -53,14 +53,26 @@ jobs:
       - name: cargo check --release
         run: cargo check --release
 
-      # 컨테이너 러너는 호스트 게시 포트에 닿지 못하므로 실행별 네트워크 + 컨테이너 이름으로 접속한다.
+      # 러너 형태가 두 가지다: (1) 러너 자체가 도커 컨테이너 → 호스트 게시 포트에 닿지 못하므로
+      # 실행별 네트워크에 러너를 붙여 컨테이너 이름으로 접속, (2) 호스트에서 직접 실행(예: runner-03,
+      # hostname이 컨테이너가 아님) → 루프백에 임의 포트를 게시해 127.0.0.1로 접속.
       - name: Start MySQL (per-run network)
         run: |
           NET="ci-net-${{ github.run_id }}-${{ github.run_attempt }}"
           DB="ci-mysql-${{ github.run_id }}-${{ github.run_attempt }}"
           docker network create "$NET"
-          docker network connect "$NET" "$(hostname)"
-          docker run -d --name "$DB" --network "$NET" \
+          echo "CI_DOCKER_NET=$NET" >> "$GITHUB_ENV"
+          echo "CI_MYSQL_NAME=$DB" >> "$GITHUB_ENV"
+          if docker inspect "$(hostname)" >/dev/null 2>&1; then
+            MODE=container
+            docker network connect "$NET" "$(hostname)"
+            echo "CI_RUNNER_CONTAINER=$(hostname)" >> "$GITHUB_ENV"
+            PUBLISH=()
+          else
+            MODE=host
+            PUBLISH=(-p 127.0.0.1::3306)
+          fi
+          docker run -d --name "$DB" --network "$NET" "${PUBLISH[@]}" \
             -e MYSQL_ROOT_PASSWORD=ci_password -e MYSQL_DATABASE=aileno_test \
             --tmpfs /var/lib/mysql \
             mysql:8.0 \
@@ -76,9 +88,12 @@ jobs:
             [ "$i" = 60 ] && { docker logs "$DB" | tail -n 30; exit 1; }
             sleep 2
           done
-          echo "DATABASE_URL=mysql://root:ci_password@${DB}:3306/aileno_test" >> "$GITHUB_ENV"
-          echo "CI_DOCKER_NET=$NET" >> "$GITHUB_ENV"
-          echo "CI_MYSQL_NAME=$DB" >> "$GITHUB_ENV"
+          if [ "$MODE" = container ]; then
+            HOSTPORT="${DB}:3306"
+          else
+            HOSTPORT="127.0.0.1:$(docker port "$DB" 3306/tcp | head -n1 | sed 's/.*://')"
+          fi
+          echo "DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
 
       - name: cargo test
         run: cargo test --all-targets
@@ -88,7 +103,7 @@ jobs:
         run: |
           [ -n "${CI_MYSQL_NAME:-}" ] && docker rm -f -v "$CI_MYSQL_NAME" || true
           if [ -n "${CI_DOCKER_NET:-}" ]; then
-            docker network disconnect -f "$CI_DOCKER_NET" "$(hostname)" || true
+            [ -n "${CI_RUNNER_CONTAINER:-}" ] && docker network disconnect -f "$CI_DOCKER_NET" "$CI_RUNNER_CONTAINER" || true
             docker network rm "$CI_DOCKER_NET" || true
           fi
 
