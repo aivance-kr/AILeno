@@ -98,8 +98,11 @@ impl Scheduler {
     {
         let schedule = Schedule::from_str(expr)
             .unwrap_or_else(|e| panic!("잘못된 크론 표현식 '{name}' ({expr}): {e}"));
-        self.tasks
-            .push((name.to_string(), schedule, Arc::new(move |s| Box::pin(task(s)))));
+        self.tasks.push((
+            name.to_string(),
+            schedule,
+            Arc::new(move |s| Box::pin(task(s))),
+        ));
         self
     }
 
@@ -112,7 +115,9 @@ impl Scheduler {
             let state = state.clone();
             tokio::spawn(async move {
                 while let Some(next) = schedule.upcoming(Local).next() {
-                    let wait = (next - Local::now()).to_std().unwrap_or(Duration::from_secs(1));
+                    let wait = (next - Local::now())
+                        .to_std()
+                        .unwrap_or(Duration::from_secs(1));
                     tokio::time::sleep(wait).await;
                     println!("🕒 [Cron 실행] {name}");
                     task(state.clone()).await;

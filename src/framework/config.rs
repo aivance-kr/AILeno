@@ -54,7 +54,9 @@ impl AppConfig {
 
             let jwt_secret = env("JWT_SECRET", DEV_JWT_SECRET);
             if is_prod && jwt_secret == DEV_JWT_SECRET {
-                eprintln!("❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다.");
+                eprintln!(
+                    "❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다."
+                );
                 std::process::exit(1);
             }
 

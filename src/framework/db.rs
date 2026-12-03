@@ -11,7 +11,8 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 /// 컬럼/테이블 식별자 검증 (SQL 인젝션 방지). 영숫자, `_`, `.`만 허용.
 fn check_ident(s: &str) -> Result<(), AppError> {
     let ok = !s.is_empty()
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
         && !s.starts_with(|c: char| c.is_ascii_digit());
     if ok {
         Ok(())
@@ -31,8 +32,15 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
-        let sql = format!("SELECT * FROM {} WHERE {} = ? LIMIT 1", Self::TABLE, Self::PRIMARY_KEY);
-        Ok(sqlx::query_as::<_, Self>(&sql).bind(id).fetch_optional(db).await?)
+        let sql = format!(
+            "SELECT * FROM {} WHERE {} = ? LIMIT 1",
+            Self::TABLE,
+            Self::PRIMARY_KEY
+        );
+        Ok(sqlx::query_as::<_, Self>(&sql)
+            .bind(id)
+            .fetch_optional(db)
+            .await?)
     }
 
     async fn all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
@@ -41,11 +49,15 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     /// 삽입 후 `last_insert_id` 반환. 값은 모두 같은 타입이어야 한다(예: `&String`끼리, `&str`끼리).
-    async fn insert<V: ToString + Send + Sync>(db: &MySqlPool, data: &[(&str, V)]) -> Result<u64, AppError> {
+    async fn insert<V: ToString + Send + Sync>(
+        db: &MySqlPool,
+        data: &[(&str, V)],
+    ) -> Result<u64, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("insert 데이터가 비어 있습니다."));
         }
-        let mut b: QueryBuilder<MySql> = QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        let mut b: QueryBuilder<MySql> =
+            QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
         let mut cols = b.separated(", ");
         for (col, _) in data {
             check_ident(col)?;
@@ -60,7 +72,11 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
         Ok(b.build().execute(db).await?.last_insert_id())
     }
 
-    async fn update<V: ToString + Send + Sync>(db: &MySqlPool, id: i64, data: &[(&str, V)]) -> Result<bool, AppError> {
+    async fn update<V: ToString + Send + Sync>(
+        db: &MySqlPool,
+        id: i64,
+        data: &[(&str, V)],
+    ) -> Result<bool, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("update 데이터가 비어 있습니다."));
         }
@@ -79,8 +95,17 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
     }
 
     async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
-        let sql = format!("DELETE FROM {} WHERE {} = ?", Self::TABLE, Self::PRIMARY_KEY);
-        Ok(sqlx::query(&sql).bind(id).execute(db).await?.rows_affected() > 0)
+        let sql = format!(
+            "DELETE FROM {} WHERE {} = ?",
+            Self::TABLE,
+            Self::PRIMARY_KEY
+        );
+        Ok(sqlx::query(&sql)
+            .bind(id)
+            .execute(db)
+            .await?
+            .rows_affected()
+            > 0)
     }
 }
 
@@ -145,7 +170,9 @@ where
         if let Err(e) = check_ident(col) {
             self.error.get_or_insert(e);
         } else if dir != "ASC" && dir != "DESC" {
-            self.error.get_or_insert(AppError::msg(format!("정렬 방향은 ASC/DESC만 가능합니다: {dir}")));
+            self.error.get_or_insert(AppError::msg(format!(
+                "정렬 방향은 ASC/DESC만 가능합니다: {dir}"
+            )));
         } else {
             self.orders.push(format!("{col} {dir}"));
         }
@@ -191,13 +218,21 @@ where
 
     pub async fn get(mut self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
         self.take_error()?;
-        Ok(self.build_select().build_query_as::<T>().fetch_all(db).await?)
+        Ok(self
+            .build_select()
+            .build_query_as::<T>()
+            .fetch_all(db)
+            .await?)
     }
 
     pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
         self.take_error()?;
         self.limit = Some(1);
-        Ok(self.build_select().build_query_as::<T>().fetch_optional(db).await?)
+        Ok(self
+            .build_select()
+            .build_query_as::<T>()
+            .fetch_optional(db)
+            .await?)
     }
 
     pub async fn count(mut self, db: &MySqlPool) -> Result<u64, AppError> {
@@ -213,7 +248,11 @@ where
     pub async fn paginate(mut self, ctx: &Ctx, per_page: u32) -> Result<(Vec<T>, Pager), AppError> {
         self.take_error()?;
         let per_page = per_page.max(1);
-        let current = ctx.get("page").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).max(1);
+        let current = ctx
+            .get("page")
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(1)
+            .max(1);
 
         let mut count_b: QueryBuilder<'static, MySql> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
@@ -259,11 +298,17 @@ pub struct Pager {
 
 impl Pager {
     fn url(&self, page: u32) -> String {
-        let mut pairs: Vec<(&str, String)> = self.query.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let mut pairs: Vec<(&str, String)> = self
+            .query
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone()))
+            .collect();
         pairs.push(("page", page.to_string()));
         let qs = serde_urlencoded::to_string(&pairs).unwrap_or_default();
         // href 속성 안에서 안전하도록 HTML 이스케이프
-        format!("{}?{}", self.base_path, qs).replace('&', "&amp;").replace('"', "&quot;")
+        format!("{}?{}", self.base_path, qs)
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
     }
 
     /// Bootstrap 호환 페이지 네비게이션 HTML
@@ -283,7 +328,9 @@ impl Pager {
         }
         for p in cur.saturating_sub(2).max(1)..=(cur + 2).min(self.total_pages) {
             if p == cur {
-                html.push_str(&format!(r#"<li class="page-item active"><span class="page-link">{p}</span></li>"#));
+                html.push_str(&format!(
+                    r#"<li class="page-item active"><span class="page-link">{p}</span></li>"#
+                ));
             } else {
                 html.push_str(&format!(
                     r#"<li class="page-item"><a class="page-link" href="{}">{p}</a></li>"#,
