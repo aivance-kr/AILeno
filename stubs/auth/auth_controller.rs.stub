@@ -1,0 +1,89 @@
+use crate::app::models::user::User;
+use crate::framework::core::{AppError, AppResult, Ctx};
+use crate::framework::db::Model;
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use minijinja::context;
+
+/// 로그인 폼 (GET /login)
+pub async fn login_form(ctx: Ctx) -> AppResult {
+    ctx.view("auth/login.html", context! {})
+}
+
+/// 로그인 처리 (POST /login)
+pub async fn login_process(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[("email", "required|valid_email"), ("password", "required")])
+        .await?;
+
+    let email = ctx.post("email").map(String::as_str).unwrap_or_default();
+    let password = ctx.post("password").map(String::as_str).unwrap_or_default();
+
+    let mismatch = "이메일 또는 비밀번호가 일치하지 않습니다.";
+    let Some(user) = User::find_by_email(&ctx.db, email).await? else {
+        ctx.session.set_flashdata("error", mismatch).await?;
+        return ctx.redirect("/login");
+    };
+
+    let parsed = PasswordHash::new(&user.password_hash)?;
+    if Argon2::default().verify_password(password.as_bytes(), &parsed).is_err() {
+        ctx.session.set_flashdata("error", mismatch).await?;
+        return ctx.redirect("/login");
+    }
+
+    ctx.session.set("user_id", user.id).await?;
+    ctx.session.set("user_name", &user.name).await?;
+    ctx.session
+        .set_flashdata("success", format!("{}님, 환영합니다!", user.name))
+        .await?;
+    ctx.redirect("/")
+}
+
+/// 회원가입 폼 (GET /register)
+pub async fn register_form(ctx: Ctx) -> AppResult {
+    ctx.view("auth/register.html", context! {})
+}
+
+/// 회원가입 처리 (POST /register)
+pub async fn register_process(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("name", "required|min_length[2]|max_length[50]"),
+        ("email", "required|valid_email"),
+        ("password", "required|min_length[6]"),
+        ("password_confirm", "required|matches[password]"),
+    ])
+    .await?;
+
+    let name = ctx.post("name").cloned().unwrap_or_default();
+    let email = ctx.post("email").cloned().unwrap_or_default();
+    let password = ctx.post("password").cloned().unwrap_or_default();
+
+    if User::find_by_email(&ctx.db, &email).await?.is_some() {
+        ctx.session.set_flashdata("error", "이미 가입된 이메일 주소입니다.").await?;
+        return ctx.redirect("/register");
+    }
+
+    let salt = SaltString::generate(&mut OsRng);
+    let password_hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| AppError::msg(format!("비밀번호 암호화 실패: {e}")))?
+        .to_string();
+
+    User::insert(
+        &ctx.db,
+        &[("name", &name), ("email", &email), ("password_hash", &password_hash)],
+    )
+    .await?;
+
+    ctx.session
+        .set_flashdata("success", "회원가입이 완료되었습니다. 로그인해주세요.")
+        .await?;
+    ctx.redirect("/login")
+}
+
+/// 로그아웃 (GET /logout)
+pub async fn logout(ctx: Ctx) -> AppResult {
+    ctx.session.destroy().await;
+    ctx.redirect("/login")
+}

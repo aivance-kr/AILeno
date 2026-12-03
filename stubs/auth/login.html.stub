@@ -1,0 +1,22 @@
+{% extends "layouts/base.html" %}
+{% block title %}로그인{% endblock %}
+{% block content %}
+<div style="max-width: 400px; margin: 40px auto;">
+    <h2>로그인</h2>
+    <form action="/login" method="POST">
+        {{ csrf_field() | safe }}
+        <div style="margin-bottom: 12px;">
+            <label>이메일</label><br>
+            <input type="email" name="email" value="{{ old('email') }}" style="width: 100%; padding: 8px;">
+            {% if errors.email %}<small class="error">{{ errors.email }}</small>{% endif %}
+        </div>
+        <div style="margin-bottom: 12px;">
+            <label>비밀번호</label><br>
+            <input type="password" name="password" style="width: 100%; padding: 8px;">
+            {% if errors.password %}<small class="error">{{ errors.password }}</small>{% endif %}
+        </div>
+        <button type="submit" style="width: 100%; padding: 10px; background: #0066cc; color: #fff; border: none; border-radius: 4px;">로그인</button>
+    </form>
+    <p style="margin-top: 15px; text-align: center;">계정이 없으신가요? <a href="/register">회원가입</a></p>
+</div>
+{% endblock %}

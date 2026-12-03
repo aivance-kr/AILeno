@@ -1,0 +1,100 @@
+use std::env;
+use std::sync::OnceLock;
+
+/// 전역 싱글톤 설정 저장소 (어디서든 `AppConfig::get()`으로 접근)
+static CONFIG: OnceLock<AppConfig> = OnceLock::new();
+
+/// CI4 스타일 `env("KEY", "기본값")` 헬퍼
+pub fn env(key: &str, default: &str) -> String {
+    env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// 불리언 환경변수 (true/1/yes/on → true)
+pub fn env_bool(key: &str, default: bool) -> bool {
+    match env::var(key) {
+        Ok(val) => matches!(val.to_lowercase().as_str(), "true" | "1" | "yes" | "on"),
+        Err(_) => default,
+    }
+}
+
+/// 숫자 환경변수
+pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
+    env::var(key)
+        .ok()
+        .and_then(|v| v.parse::<T>().ok())
+        .unwrap_or(default)
+}
+
+const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
+
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub app_env: String,
+    pub app_name: String,
+    pub app_host: String,
+    pub app_port: u16,
+    pub view_dir: String,
+    pub database_url: String,
+    pub db_max_connections: u32,
+    pub auto_migrate: bool,
+    pub session_lifetime_hours: i64,
+    pub session_secure: bool,
+    pub max_body_mb: usize,
+    pub jwt_secret: String,
+    pub jwt_expire_hours: i64,
+}
+
+impl AppConfig {
+    /// `.env`를 로드하고 설정을 1회 초기화한다. `.env`가 없어도 OS 환경변수만으로 동작한다.
+    pub fn init() -> &'static Self {
+        CONFIG.get_or_init(|| {
+            let _ = dotenvy::dotenv();
+            let app_env = env("APP_ENV", "development");
+            let is_prod = app_env.eq_ignore_ascii_case("production");
+
+            let jwt_secret = env("JWT_SECRET", DEV_JWT_SECRET);
+            if is_prod && jwt_secret == DEV_JWT_SECRET {
+                eprintln!("❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다.");
+                std::process::exit(1);
+            }
+
+            Self {
+                app_name: env("APP_NAME", "AILeno App"),
+                app_host: env("APP_HOST", "127.0.0.1"),
+                app_port: env_num("APP_PORT", 3000),
+                view_dir: env("VIEW_DIR", "views"),
+                database_url: env("DATABASE_URL", ""),
+                db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
+                auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
+                session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
+                session_secure: env_bool("SESSION_SECURE", is_prod),
+                max_body_mb: env_num("MAX_BODY_MB", 20),
+                jwt_secret,
+                jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
+                app_env,
+            }
+        })
+    }
+
+    pub fn get() -> &'static Self {
+        Self::init()
+    }
+
+    pub fn is_dev(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("development")
+    }
+
+    pub fn bind_addr(&self) -> String {
+        format!("{}:{}", self.app_host, self.app_port)
+    }
+
+    /// DB가 필요한 명령에서만 호출한다. 미설정이면 안내 후 종료.
+    pub fn require_database_url(&self) -> &str {
+        if self.database_url.is_empty() {
+            eprintln!("❌ .env 또는 환경변수에 'DATABASE_URL'이 설정되지 않았습니다.");
+            eprintln!("   예: DATABASE_URL=mysql://root:password@127.0.0.1:3306/aileno");
+            std::process::exit(1);
+        }
+        &self.database_url
+    }
+}

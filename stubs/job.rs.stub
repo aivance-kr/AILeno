@@ -1,0 +1,18 @@
+use crate::framework::{core::AppState, worker::Job};
+use async_trait::async_trait;
+
+pub struct __NAME__Job {
+    // TODO: 작업에 필요한 데이터 필드를 추가하세요.
+}
+
+#[async_trait]
+impl Job for __NAME__Job {
+    fn name(&self) -> &'static str {
+        "__NAME__Job"
+    }
+
+    async fn handle(&self, _state: &AppState) -> Result<(), String> {
+        // TODO: 백그라운드에서 실행할 로직 (실패 시 Err → 자동 재시도)
+        Ok(())
+    }
+}

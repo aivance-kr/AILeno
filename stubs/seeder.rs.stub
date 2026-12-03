@@ -1,0 +1,10 @@
+use crate::framework::core::AppError;
+use sqlx::MySqlPool;
+
+pub async fn run(db: &MySqlPool) -> Result<(), AppError> {
+    let _ = db;
+    // TODO: 초기/더미 데이터를 삽입하세요. 예:
+    // Post::insert(db, &[("title", "첫 번째 게시글"), ("content", "내용입니다.")]).await?;
+    println!("   -> __NAME__ 데이터 삽입 완료");
+    Ok(())
+}

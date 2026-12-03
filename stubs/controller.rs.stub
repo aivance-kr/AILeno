@@ -1,0 +1,15 @@
+use crate::framework::core::{AppResult, Ctx};
+use minijinja::context;
+
+/// 목록 페이지 (GET /__SNAKE__)
+pub async fn index(ctx: Ctx) -> AppResult {
+    ctx.view("__SNAKE__/index.html", context! {
+        title => "__NAME__ 목록"
+    })
+}
+
+/// 저장 처리 (POST /__SNAKE__/store)
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.session.set_flashdata("success", "저장되었습니다.").await?;
+    ctx.redirect("/__SNAKE__")
+}

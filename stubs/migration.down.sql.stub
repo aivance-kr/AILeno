@@ -1,0 +1,2 @@
+-- Migration DOWN: __SNAKE__
+DROP TABLE IF EXISTS __SNAKE__;

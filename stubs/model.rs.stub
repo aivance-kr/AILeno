@@ -1,0 +1,13 @@
+use crate::framework::db::Model;
+use serde::Serialize;
+use sqlx::FromRow;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct __NAME__ {
+    pub id: i64,
+    // TODO: 테이블 컬럼에 맞게 필드를 추가하세요.
+}
+
+impl Model for __NAME__ {
+    const TABLE: &'static str = "__TABLE__";
+}

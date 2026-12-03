@@ -1,0 +1,14 @@
+use crate::framework::core::{AppSession, Filter};
+use async_trait::async_trait;
+use axum::{extract::Request, response::Response};
+
+#[derive(Default)]
+pub struct __NAME__Filter;
+
+#[async_trait]
+impl Filter for __NAME__Filter {
+    async fn before(&self, _req: &mut Request, _session: &AppSession) -> Result<(), Response> {
+        // TODO: 요청 전 검증 로직을 작성하세요. 실패 시 Err(응답)으로 조기 종료.
+        Ok(())
+    }
+}

@@ -1,0 +1,21 @@
+use crate::framework::core::{AppSession, Filter};
+use async_trait::async_trait;
+use axum::{
+    extract::Request,
+    response::{IntoResponse, Redirect, Response},
+};
+
+/// 세션 로그인 필수 필터. 미로그인 시 /login 으로 이동.
+#[derive(Default)]
+pub struct AuthFilter;
+
+#[async_trait]
+impl Filter for AuthFilter {
+    async fn before(&self, _req: &mut Request, session: &AppSession) -> Result<(), Response> {
+        if session.get::<i64>("user_id").await.is_none() {
+            let _ = session.set_flashdata("error", "로그인이 필요한 서비스입니다.").await;
+            return Err(Redirect::to("/login").into_response());
+        }
+        Ok(())
+    }
+}
