@@ -50,7 +50,11 @@ impl RealtimeHub {
             }
             Some(Ok(Event::default().event(msg.event).data(msg.data)))
         });
-        Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+        Sse::new(stream).keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RealtimeMessage> {

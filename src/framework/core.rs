@@ -26,7 +26,12 @@ use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
 use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
-use std::{collections::{BTreeMap, HashMap}, fmt, future::Future, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    future::Future,
+    sync::Arc,
+};
 use time::Duration;
 use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer};
 
@@ -63,7 +68,11 @@ impl IntoResponse for AppError {
             Self::Message(m) => {
                 eprintln!("❌ 서버 오류: {m}");
                 if AppConfig::get().is_dev() {
-                    (StatusCode::INTERNAL_SERVER_ERROR, format!("Server Error: {m}")).into_response()
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Server Error: {m}"),
+                    )
+                        .into_response()
                 } else {
                     (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
                 }
@@ -144,7 +153,10 @@ impl AppSession {
     }
 
     pub async fn get_flashdata<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        self.inner.remove::<T>(&format!("_flash_{key}")).await.unwrap_or(None)
+        self.inner
+            .remove::<T>(&format!("_flash_{key}"))
+            .await
+            .unwrap_or(None)
     }
 }
 
@@ -251,8 +263,12 @@ impl Ctx {
     pub async fn validate_or_back(&self, rules: &[(&str, &str)]) -> Result<(), AppError> {
         if let Err(errors) = Validator::validate(&self.post_data, rules) {
             self.session.set_flashdata("_errors", &errors).await?;
-            self.session.set_flashdata("_old_input", &self.post_data).await?;
-            return Err(AppError::Response(Redirect::to(self.back_url()).into_response()));
+            self.session
+                .set_flashdata("_old_input", &self.post_data)
+                .await?;
+            return Err(AppError::Response(
+                Redirect::to(self.back_url()).into_response(),
+            ));
         }
         Ok(())
     }
@@ -275,13 +291,19 @@ impl Ctx {
         let old = sh.old.clone();
 
         let mut vars: BTreeMap<String, Value> = BTreeMap::new();
-        vars.insert("app_name".into(), Value::from(AppConfig::get().app_name.clone()));
+        vars.insert(
+            "app_name".into(),
+            Value::from(AppConfig::get().app_name.clone()),
+        );
         vars.insert("errors".into(), Value::from_serialize(&sh.errors));
         vars.insert(
             "flash".into(),
-            Value::from_serialize(&json!({ "success": sh.flash_success, "error": sh.flash_error })),
+            Value::from_serialize(json!({ "success": sh.flash_success, "error": sh.flash_error })),
         );
-        vars.insert("csrf_token".into(), Value::from_function(move || t1.clone()));
+        vars.insert(
+            "csrf_token".into(),
+            Value::from_function(move || t1.clone()),
+        );
         vars.insert(
             "csrf_field".into(),
             Value::from_function(move || {
@@ -294,7 +316,9 @@ impl Ctx {
         vars.insert(
             "old".into(),
             Value::from_function(move |key: &str, default: Option<&str>| -> String {
-                old.get(key).cloned().unwrap_or_else(|| default.unwrap_or("").to_string())
+                old.get(key)
+                    .cloned()
+                    .unwrap_or_else(|| default.unwrap_or("").to_string())
             }),
         );
 
@@ -339,8 +363,12 @@ impl Ctx {
             .json_body
             .clone()
             .ok_or((StatusCode::BAD_REQUEST, "JSON 본문이 필요합니다."))?;
-        serde_json::from_value(body)
-            .map_err(|e| AppError::Status(StatusCode::BAD_REQUEST, format!("잘못된 JSON 요청 형식: {e}")))
+        serde_json::from_value(body).map_err(|e| {
+            AppError::Status(
+                StatusCode::BAD_REQUEST,
+                format!("잘못된 JSON 요청 형식: {e}"),
+            )
+        })
     }
 
     pub fn api_ok<S: Serialize>(&self, data: S, message: &str) -> AppResult {
@@ -440,7 +468,8 @@ impl FromRequest<AppState> for Ctx {
                     .await
                     .map_err(|e| e.into_response())?;
                 while let Ok(Some(field)) = multipart.next_field().await {
-                    let Some(name) = field.name().map(str::to_string).filter(|n| !n.is_empty()) else {
+                    let Some(name) = field.name().map(str::to_string).filter(|n| !n.is_empty())
+                    else {
                         continue;
                     };
                     if let Some(filename) = field.file_name().map(str::to_string) {
@@ -452,15 +481,19 @@ impl FromRequest<AppState> for Ctx {
                             .unwrap_or("application/octet-stream")
                             .to_string();
                         let bytes = field.bytes().await.map_err(|e| e.into_response())?;
-                        files.entry(name).or_default().push(UploadedFile { filename, content_type, bytes });
+                        files.entry(name).or_default().push(UploadedFile {
+                            filename,
+                            content_type,
+                            bytes,
+                        });
                     } else if let Ok(text) = field.text().await {
                         post_data.insert(name, text);
                     }
                 }
             } else {
-                let bytes = to_bytes(body, limit)
-                    .await
-                    .map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "요청 본문이 너무 큽니다.").into_response())?;
+                let bytes = to_bytes(body, limit).await.map_err(|_| {
+                    (StatusCode::PAYLOAD_TOO_LARGE, "요청 본문이 너무 큽니다.").into_response()
+                })?;
                 if content_type.starts_with("application/json") {
                     json_body = serde_json::from_slice(&bytes).ok();
                 } else if content_type.starts_with("application/x-www-form-urlencoded") {
@@ -472,7 +505,9 @@ impl FromRequest<AppState> for Ctx {
         // 폼 본문 기반 CSRF 검증 (CsrfFilter가 표식을 남긴 요청만)
         if let Some(CsrfPending(expected)) = csrf_pending {
             if post_data.get(CSRF_FIELD_NAME) != Some(&expected) {
-                return Err((StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response());
+                return Err(
+                    (StatusCode::FORBIDDEN, "유효하지 않은 CSRF 토큰입니다.").into_response()
+                );
             }
         }
 
@@ -483,7 +518,10 @@ impl FromRequest<AppState> for Ctx {
             shared.csrf = get_or_create_csrf_token(&session).await;
             if method == Method::GET {
                 shared.errors = session.get_flashdata("_errors").await.unwrap_or_default();
-                shared.old = session.get_flashdata("_old_input").await.unwrap_or_default();
+                shared.old = session
+                    .get_flashdata("_old_input")
+                    .await
+                    .unwrap_or_default();
                 shared.flash_success = session.get_flashdata("success").await;
                 shared.flash_error = session.get_flashdata("error").await;
             }
@@ -534,18 +572,20 @@ pub trait Filter: Send + Sync + 'static {
 fn apply_filters(router: Router<AppState>, filters: &[BoxedFilter]) -> Router<AppState> {
     filters.iter().rev().fold(router, |router, filter| {
         let filter = filter.clone();
-        router.layer(middleware::from_fn(move |session: Session, mut req: Request, next: Next| {
-            let filter = filter.clone();
-            async move {
-                let session = AppSession { inner: session };
-                if let Err(early) = filter.before(&mut req, &session).await {
-                    return early;
+        router.layer(middleware::from_fn(
+            move |session: Session, mut req: Request, next: Next| {
+                let filter = filter.clone();
+                async move {
+                    let session = AppSession { inner: session };
+                    if let Err(early) = filter.before(&mut req, &session).await {
+                        return early;
+                    }
+                    let mut res = next.run(req).await;
+                    filter.after(&mut res).await;
+                    res
                 }
-                let mut res = next.run(req).await;
-                filter.after(&mut res).await;
-                res
-            }
-        }))
+            },
+        ))
     })
 }
 
@@ -580,7 +620,11 @@ impl App {
 
         let router = Router::new().route("/public/*path", get(serve_public));
 
-        Ok(Self { router, state, global_filters: Vec::new() })
+        Ok(Self {
+            router,
+            state,
+            global_filters: Vec::new(),
+        })
     }
 
     pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -627,9 +671,11 @@ impl App {
     {
         self.router = self.router.route(
             path,
-            get(move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
-                ws.on_upgrade(move |socket| handler(socket, state))
-            }),
+            get(
+                move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
+                    ws.on_upgrade(move |socket| handler(socket, state))
+                },
+            ),
         );
         self
     }
@@ -664,7 +710,9 @@ impl App {
         let config = AppConfig::get();
         let session_layer = SessionManagerLayer::new(MemoryStore::default())
             .with_secure(config.session_secure)
-            .with_expiry(Expiry::OnInactivity(Duration::hours(config.session_lifetime_hours)));
+            .with_expiry(Expiry::OnInactivity(Duration::hours(
+                config.session_lifetime_hours,
+            )));
 
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)

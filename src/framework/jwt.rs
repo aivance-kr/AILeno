@@ -28,7 +28,11 @@ pub fn create_jwt(user_id: i64, email: &str) -> Result<String, AppError> {
         .checked_add_signed(Duration::hours(cfg.jwt_expire_hours))
         .ok_or_else(|| AppError::msg("JWT 만료 시간 계산 실패"))?
         .timestamp() as usize;
-    let claims = Claims { sub: user_id, email: email.to_string(), exp };
+    let claims = Claims {
+        sub: user_id,
+        email: email.to_string(),
+        exp,
+    };
     Ok(encode(
         &Header::new(Algorithm::HS256),
         &claims,
@@ -66,7 +70,9 @@ impl Filter for JwtAuthFilter {
             .and_then(|h| h.to_str().ok())
             .unwrap_or("");
         let Some(token) = header.strip_prefix("Bearer ") else {
-            return Err(unauthorized("Authorization: Bearer <token> 헤더가 필요합니다."));
+            return Err(unauthorized(
+                "Authorization: Bearer <token> 헤더가 필요합니다.",
+            ));
         };
         match verify_jwt(token) {
             Ok(claims) => {

@@ -40,7 +40,9 @@ impl UploadedFile {
     }
 
     pub fn is_valid_mime(&self, allowed: &[&str]) -> bool {
-        allowed.iter().any(|a| self.content_type.eq_ignore_ascii_case(a))
+        allowed
+            .iter()
+            .any(|a| self.content_type.eq_ignore_ascii_case(a))
     }
 
     /// `public/<sub_dir>/<uuid>.<ext>`로 저장하고 웹 경로(`/public/<sub_dir>/<uuid>.<ext>`)를 반환한다.

@@ -60,7 +60,11 @@ pub async fn serve_public(Path(path): Path<String>) -> Response {
     }
 
     match EmbeddedPublic::get(&normalized) {
-        Some(file) => build(mime.as_ref(), file.data.into_owned(), "public, max-age=86400"),
+        Some(file) => build(
+            mime.as_ref(),
+            file.data.into_owned(),
+            "public, max-age=86400",
+        ),
         None => (StatusCode::NOT_FOUND, "404 Not Found").into_response(),
     }
 }
@@ -70,16 +74,38 @@ pub async fn serve_public(Path(path): Path<String>) -> Response {
 fn build_upload(mime: &str, body: Vec<u8>) -> Response {
     let active = matches!(
         mime,
-        "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/xml" | "application/xml"
-            | "text/javascript" | "application/javascript"
+        "text/html"
+            | "application/xhtml+xml"
+            | "image/svg+xml"
+            | "text/xml"
+            | "application/xml"
+            | "text/javascript"
+            | "application/javascript"
     );
-    let safe_mime = if active { "application/octet-stream" } else { mime };
-    let disposition = if safe_mime.starts_with("image/") { "inline" } else { "attachment" };
+    let safe_mime = if active {
+        "application/octet-stream"
+    } else {
+        mime
+    };
+    let disposition = if safe_mime.starts_with("image/") {
+        "inline"
+    } else {
+        "attachment"
+    };
     let mut res = build(safe_mime, body, "public, max-age=3600");
     let h = res.headers_mut();
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
-    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox; default-src 'none'"));
-    h.insert(header::CONTENT_DISPOSITION, header::HeaderValue::from_static(disposition));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_static(disposition),
+    );
     res
 }
 

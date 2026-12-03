@@ -29,7 +29,10 @@ const STUB_LOGIN_VIEW: &str = include_str!("../stubs/auth/login.html.stub");
 const STUB_REGISTER_VIEW: &str = include_str!("../stubs/auth/register.html.stub");
 
 #[derive(Parser)]
-#[command(name = "spark", about = "AILeno — CI4 감성의 Rust 경량 웹 프레임워크 CLI")]
+#[command(
+    name = "spark",
+    about = "AILeno — CI4 감성의 Rust 경량 웹 프레임워크 CLI"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -128,7 +131,8 @@ fn to_pascal_case(s: &str) -> String {
         .filter(|p| !p.is_empty())
         .map(|p| {
             let mut c = p.chars();
-            c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
         })
         .collect()
 }
@@ -206,7 +210,15 @@ fn register_mod(dir: &str, mod_name: &str) {
 fn serve_watch() {
     println!("👀 핫 리로드 개발 서버 시작 (src/, Cargo.toml 감시)...");
     let status = Command::new("cargo")
-        .args(["watch", "-w", "src", "-w", "Cargo.toml", "-x", "run -- serve"])
+        .args([
+            "watch",
+            "-w",
+            "src",
+            "-w",
+            "Cargo.toml",
+            "-x",
+            "run -- serve",
+        ])
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -411,10 +423,11 @@ async fn run_migrate() {
 /// 가장 최근 적용된 마이그레이션 1개만 되돌린다.
 async fn run_migrate_rollback() {
     let Some(db) = connect_db().await else { return };
-    let applied: Result<Vec<i64>, _> =
-        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2")
-            .fetch_all(&db)
-            .await;
+    let applied: Result<Vec<i64>, _> = sqlx::query_scalar(
+        "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2",
+    )
+    .fetch_all(&db)
+    .await;
     let versions = match applied {
         Ok(v) => v,
         Err(e) => {
