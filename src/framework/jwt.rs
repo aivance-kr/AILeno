@@ -83,3 +83,73 @@ impl Filter for JwtAuthFilter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+
+    fn claims(exp_offset_secs: i64) -> Claims {
+        Claims {
+            sub: 1,
+            email: "a@b.co".to_string(),
+            exp: (Utc::now().timestamp() + exp_offset_secs) as usize,
+        }
+    }
+
+    fn sign(alg: Algorithm, claims: &Claims) -> String {
+        let secret = AppConfig::get().jwt_secret.clone();
+        encode(
+            &Header::new(alg),
+            claims,
+            &EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .expect("서명")
+    }
+
+    #[test]
+    fn issued_token_roundtrips() {
+        let token = create_jwt(7, "a@b.co").expect("발급");
+        let c = verify_jwt(&token).expect("검증");
+        assert_eq!((c.sub, c.email.as_str()), (7, "a@b.co"));
+    }
+
+    #[test]
+    fn rejects_non_hs256_algorithms_signed_with_same_secret() {
+        for alg in [Algorithm::HS384, Algorithm::HS512] {
+            assert!(verify_jwt(&sign(alg, &claims(3600))).is_err(), "{alg:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_alg_none_token() {
+        // {"alg":"none","typ":"JWT"}.{"sub":1,"email":"a@b.co","exp":...}. (서명 없음)
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"none","typ":"JWT"}"#);
+        let body = URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"sub":1,"email":"a@b.co","exp":{}}}"#,
+            Utc::now().timestamp() + 3600
+        ));
+        assert!(verify_jwt(&format!("{header}.{body}.")).is_err());
+    }
+
+    #[test]
+    fn rejects_expired_and_tampered_tokens() {
+        assert!(verify_jwt(&sign(Algorithm::HS256, &claims(-3600))).is_err());
+        let mut token = create_jwt(1, "a@b.co").expect("발급");
+        token.push('x');
+        assert!(verify_jwt(&token).is_err());
+        assert!(verify_jwt("garbage").is_err());
+    }
+
+    #[test]
+    fn rejects_token_signed_with_other_secret() {
+        let forged = encode(
+            &Header::new(Algorithm::HS256),
+            &claims(3600),
+            &EncodingKey::from_secret(b"another-secret"),
+        )
+        .expect("서명");
+        assert!(verify_jwt(&forged).is_err());
+    }
+}

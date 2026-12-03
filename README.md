@@ -116,8 +116,24 @@ app.global_filter(CsrfFilter::boxed())
 ```bash
 cargo check            # 경고 0 유지
 cargo check --release  # 운영 빌드 경로(rust-embed) 확인
-cargo test
+cargo test             # 유닛 테스트 + (TEST_DATABASE_URL 지정 시) DB 통합 테스트
 ```
+
+### 테스트 실행
+
+통합 테스트(가입/로그인, CSRF, 업로드, 페이지네이션, JWT API, 마이그레이션 롤백)는 **테스트 전용 MySQL**이 필요합니다. `TEST_DATABASE_URL`(또는 `.env`)로 지정하세요.
+
+```bash
+docker run -d --name aileno-test-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=aileno_test \
+  -p 127.0.0.1:3307:3306 --tmpfs /var/lib/mysql mysql:8.0
+TEST_DATABASE_URL=mysql://root:password@127.0.0.1:3307/aileno_test cargo test
+```
+
+- DB 이름이 `_test`로 끝나지 않으면 즉시 중단합니다(운영 DB 보호). `DATABASE_URL`로는 절대 대체하지 않습니다.
+- 각 테스트는 `aileno_test_<난수>` 스키마를 새로 만들어 마이그레이션을 적용하고, 끝나면 삭제합니다(테스트 간 격리·병렬 실행 가능).
+- `TEST_DATABASE_URL`이 없으면 DB 테스트를 건너뜁니다. CI(`CI` 환경변수 설정 시)에서는 실패로 처리합니다.
+- 헬퍼는 `src/framework/testing.rs`의 `TestClient`(쿠키 유지, CSRF 자동 추출, 폼/multipart/JSON, 리다이렉트 추적)와 `TestDb`입니다. 시나리오 예시는 `src/framework/integration_tests.rs`를 참고하세요.
+- 통합 테스트는 디버그 프로파일 전용입니다(템플릿 디스크 로더 사용).
 
 ## 배포
 
