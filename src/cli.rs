@@ -1,7 +1,10 @@
 //! `cargo spark ...` CLI — 코드 생성기, 마이그레이션, 시더, 개발 서버.
 //! 생성 템플릿은 `stubs/` 폴더에 있으며 컴파일 시 바이너리에 포함된다.
 
-use crate::framework::{config::AppConfig, db::MIGRATOR};
+use crate::framework::{
+    config::AppConfig,
+    db::{rollback_latest, MIGRATOR},
+};
 use chrono::Local;
 use clap::{Parser, Subcommand};
 use sqlx::MySqlPool;
@@ -423,28 +426,10 @@ async fn run_migrate() {
 /// 가장 최근 적용된 마이그레이션 1개만 되돌린다.
 async fn run_migrate_rollback() {
     let Some(db) = connect_db().await else { return };
-    let applied: Result<Vec<i64>, _> = sqlx::query_scalar(
-        "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2",
-    )
-    .fetch_all(&db)
-    .await;
-    let versions = match applied {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("❌ 적용된 마이그레이션을 조회할 수 없습니다 (먼저 migrate 실행 필요): {e}");
-            return;
-        }
-    };
-    let Some(latest) = versions.first() else {
-        println!("ℹ️ 롤백할 마이그레이션이 없습니다.");
-        return;
-    };
-    // undo(target)은 target 버전보다 큰 마이그레이션을 모두 되돌린다 → 직전 버전(없으면 0)을 목표로 지정
-    let target = versions.get(1).copied().unwrap_or(0);
-    println!("⏪ 마이그레이션 {latest} 롤백 중...");
-    match MIGRATOR.undo(&db, target).await {
-        Ok(()) => println!("✅ 롤백 완료."),
-        Err(e) => eprintln!("❌ 롤백 실패: {e}"),
+    match rollback_latest(&db, &MIGRATOR).await {
+        Ok(Some(latest)) => println!("✅ 마이그레이션 {latest} 롤백 완료."),
+        Ok(None) => println!("ℹ️ 롤백할 마이그레이션이 없습니다."),
+        Err(e) => eprintln!("❌ 롤백 실패 (먼저 migrate 실행 필요): {e}"),
     }
 }
 

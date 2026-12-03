@@ -62,6 +62,16 @@ impl fmt::Display for AppError {
     }
 }
 
+impl fmt::Debug for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Message(m) => write!(f, "AppError::Message({m:?})"),
+            Self::Status(code, m) => write!(f, "AppError::Status({code}, {m:?})"),
+            Self::Response(_) => f.write_str("AppError::Response(..)"),
+        }
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match self {
@@ -609,6 +619,12 @@ impl App {
             MIGRATOR.run(&db).await?;
         }
 
+        Ok(Self::with_pool(config, db))
+    }
+
+    /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
+    /// 큐 워커를 가동하므로 tokio 런타임 안에서 호출해야 한다.
+    pub fn with_pool(config: &AppConfig, db: MySqlPool) -> Self {
         let (queue, receiver) = JobQueue::channel(1024);
         let state = AppState {
             view_dir: config.view_dir.clone(),
@@ -620,11 +636,17 @@ impl App {
 
         let router = Router::new().route("/public/*path", get(serve_public));
 
-        Ok(Self {
+        Self {
             router,
             state,
             global_filters: Vec::new(),
-        })
+        }
+    }
+
+    /// 템플릿 디렉터리를 바꾼다(테스트용 임시 뷰 등).
+    pub fn view_dir(mut self, dir: impl Into<String>) -> Self {
+        self.state.view_dir = dir.into();
+        self
     }
 
     pub fn get<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -706,7 +728,8 @@ impl App {
         self
     }
 
-    pub async fn run(self, addr: &str) {
+    /// 전역 필터·본문 제한·세션 레이어까지 적용한 최종 라우터. `run`과 통합 테스트가 공유한다.
+    pub fn into_router(self) -> Router {
         let config = AppConfig::get();
         let session_layer = SessionManagerLayer::new(MemoryStore::default())
             .with_secure(config.session_secure)
@@ -715,10 +738,15 @@ impl App {
             )));
 
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
-        let app = apply_filters(self.router, &self.global_filters)
+        apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
             .layer(session_layer)
-            .with_state(self.state);
+            .with_state(self.state)
+    }
+
+    pub async fn run(self, addr: &str) {
+        let config = AppConfig::get();
+        let app = self.into_router();
 
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,
