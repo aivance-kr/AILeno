@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod assets;
+pub mod cache;
 pub mod config;
 pub mod core;
 pub mod csrf;

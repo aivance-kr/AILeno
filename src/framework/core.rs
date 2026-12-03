@@ -1,5 +1,6 @@
 use crate::framework::{
     assets::{configure_jinja_loader, serve_public},
+    cache::Cache,
     config::{AppConfig, SessionDriver},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
@@ -113,6 +114,7 @@ app_error_from_display!(
     jsonwebtoken::errors::Error,
     argon2::password_hash::Error,
     tower_sessions::session::Error,
+    crate::framework::cache::CacheError,
 );
 
 impl From<Response> for AppError {
@@ -185,6 +187,7 @@ pub struct AppState {
     pub db: MySqlPool,
     pub realtime: RealtimeHub,
     pub queue: JobQueue,
+    pub cache: Cache,
 }
 
 #[cfg(not(debug_assertions))]
@@ -218,6 +221,7 @@ impl AppState {
 pub struct Ctx {
     pub state: AppState,
     pub db: MySqlPool,
+    pub cache: Cache,
     pub method: Method,
     pub path: String,
     pub referer: Option<String>,
@@ -547,6 +551,7 @@ impl FromRequest<AppState> for Ctx {
         Ok(Ctx {
             state: state.clone(),
             db: state.db.clone(),
+            cache: state.cache.clone(),
             method,
             path,
             referer,
@@ -626,7 +631,18 @@ impl App {
             MIGRATOR.run(&db).await?;
         }
 
-        Ok(Self::with_pool(config, db))
+        let cache = Cache::from_config(config)
+            .await
+            .map_err(|e| sqlx::Error::Configuration(e.to_string().into()))?;
+        tracing::info!(driver = ?config.cache_driver, "캐시 초기화");
+
+        Ok(Self::with_pool(config, db).cache(cache))
+    }
+
+    /// 캐시 저장소를 교체한다(기본: 메모리).
+    pub fn cache(mut self, cache: Cache) -> Self {
+        self.state.cache = cache;
+        self
     }
 
     /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
@@ -638,6 +654,7 @@ impl App {
             db,
             realtime: RealtimeHub::new(1024),
             queue,
+            cache: Cache::memory(),
         };
         spawn_worker(receiver, state.clone());
 
