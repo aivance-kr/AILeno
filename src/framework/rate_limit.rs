@@ -20,10 +20,11 @@ use axum::{
 };
 use serde_json::json;
 use std::{
+    collections::HashMap,
     net::{IpAddr, SocketAddr},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -32,6 +33,38 @@ use std::{
 const UNKNOWN_IP: &str = "unknown";
 /// `unknown` 폴백 오류 로그를 프로세스당 1회만 남기기 위한 표식
 static UNKNOWN_IP_LOGGED: AtomicBool = AtomicBool::new(false);
+/// 캐시 쓰기 장애 시 잠금을 유지하는 프로세스 로컬 폴백 (계정+IP → 잠금 만료 시각).
+/// 읽기만 살아 있는 부분 장애에서도 `check()`가 거부하도록 한다.
+static FALLBACK_LOCKS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+/// 폴백 잠금 최대 개수 (공격자가 키를 늘려 메모리를 소진시키는 것 방지)
+const MAX_FALLBACK_LOCKS: usize = 10_000;
+
+fn fallback_lock(id: &str, until: u64) {
+    let mut guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    let now = now_secs();
+    if map.len() >= MAX_FALLBACK_LOCKS {
+        map.retain(|_, until| *until > now);
+    }
+    if map.len() < MAX_FALLBACK_LOCKS || map.contains_key(id) {
+        map.insert(id.to_string(), until);
+    }
+}
+
+/// 폴백 잠금이 걸려 있으면 남은 초
+fn fallback_remaining(id: &str) -> Option<u64> {
+    let guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    let until = *guard.as_ref()?.get(id)?;
+    let remaining = until.saturating_sub(now_secs());
+    (remaining > 0).then_some(remaining)
+}
+
+fn fallback_clear(id: &str) {
+    let mut guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = guard.as_mut() {
+        map.remove(id);
+    }
+}
 /// 로그인 계정 키 최대 길이 (긴 입력으로 캐시 키가 비대해지는 것 방지)
 const MAX_ACCOUNT_LEN: usize = 100;
 
@@ -260,7 +293,11 @@ impl LoginThrottle {
 
     /// 잠겨 있으면 `Some(남은 초)`. 캐시 오류로 확인할 수 없을 때도 `Some`(fail-closed).
     pub async fn check(&self, account: &str, ip: &str) -> Option<u64> {
-        let key = format!("login:lock:{}", Self::id(account, ip));
+        let id = Self::id(account, ip);
+        if let Some(remaining) = fallback_remaining(&id) {
+            return Some(remaining);
+        }
+        let key = format!("login:lock:{id}");
         match self.cache.get::<u64>(&key).await {
             Ok(Some(until)) => {
                 let remaining = until.saturating_sub(now_secs());
@@ -287,6 +324,7 @@ impl LoginThrottle {
             Err(e) => {
                 // 쓰기 장애로 실패가 누적되지 않으면 잠금이 무력화되므로 fail-closed
                 tracing::error!(error = %e, "로그인 실패 기록 오류 → 잠금 처리(fail-closed)");
+                fallback_lock(&id, now_secs() + self.lock_secs);
                 return Some(self.lock_secs);
             }
         };
@@ -300,6 +338,7 @@ impl LoginThrottle {
             .await
         {
             tracing::error!(error = %e, "로그인 잠금 설정 오류 → 잠금 처리(fail-closed)");
+            fallback_lock(&id, until);
             return Some(self.lock_secs);
         }
         tracing::warn!(ip = %ip, "로그인 시도 초과 → 일시 잠금");
@@ -309,6 +348,7 @@ impl LoginThrottle {
     /// 로그인 성공 시 실패 카운터와 잠금을 지운다.
     pub async fn clear(&self, account: &str, ip: &str) {
         let id = Self::id(account, ip);
+        fallback_clear(&id);
         let _ = self.cache.forget(&format!("login:fail:{id}")).await;
         let _ = self.cache.forget(&format!("login:lock:{id}")).await;
     }
@@ -486,9 +526,59 @@ mod tests {
     #[tokio::test]
     async fn login_check_fails_closed_when_cache_is_down() {
         let t = LoginThrottle::new(Cache::new(BrokenStore), 3, 60, 30);
-        assert_eq!(t.check("a", "ip").await, Some(30));
+        // 폴백 잠금은 프로세스 전역이라 다른 테스트와 겹치지 않는 고유 키를 쓴다
+        assert_eq!(t.check("broken@x.com", "9.9.0.1").await, Some(30));
         // 쓰기만 장애여도 실패 기록이 잠금으로 처리된다
-        assert_eq!(t.record_failure("a", "ip").await, Some(30));
+        assert_eq!(t.record_failure("broken@x.com", "9.9.0.1").await, Some(30));
+    }
+
+    /// 읽기는 성공하고 쓰기만 실패하는 캐시(부분 장애)
+    struct WriteOnlyBrokenStore;
+
+    #[async_trait]
+    impl crate::framework::cache::CacheStore for WriteOnlyBrokenStore {
+        async fn get(
+            &self,
+            _: &str,
+        ) -> Result<Option<String>, crate::framework::cache::CacheError> {
+            Ok(None)
+        }
+        async fn set(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<Duration>,
+        ) -> Result<(), crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("read-only".into()))
+        }
+        async fn forget(&self, _: &str) -> Result<bool, crate::framework::cache::CacheError> {
+            Ok(false)
+        }
+        async fn incr(
+            &self,
+            _: &str,
+            _: i64,
+            _: Option<Duration>,
+        ) -> Result<i64, crate::framework::cache::CacheError> {
+            Err(crate::framework::cache::CacheError("read-only".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn write_only_outage_keeps_lock_via_local_fallback() {
+        let t = LoginThrottle::new(Cache::new(WriteOnlyBrokenStore), 3, 60, 30);
+        // 읽기는 성공하므로 장애 전에는 통과
+        assert_eq!(t.check("wo@x.com", "9.9.9.1").await, None);
+        assert_eq!(t.record_failure("wo@x.com", "9.9.9.1").await, Some(30));
+        // 이후 check()가 로컬 폴백으로 거부
+        let remaining = t.check("wo@x.com", "9.9.9.1").await.unwrap();
+        assert!((1..=30).contains(&remaining));
+        // 다른 계정·IP는 영향 없음
+        assert_eq!(t.check("other@x.com", "9.9.9.1").await, None);
+        assert_eq!(t.check("wo@x.com", "9.9.9.2").await, None);
+        // 성공 로그인으로 해제
+        t.clear("wo@x.com", "9.9.9.1").await;
+        assert_eq!(t.check("wo@x.com", "9.9.9.1").await, None);
     }
 
     #[tokio::test]
