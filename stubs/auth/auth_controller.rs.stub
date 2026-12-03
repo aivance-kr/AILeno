@@ -32,6 +32,8 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
         return ctx.redirect("/login");
     }
 
+    // 세션 고정 방어: 인증 직후 세션 ID 재발급
+    ctx.session.regenerate().await?;
     ctx.session.set("user_id", user.id).await?;
     ctx.session.set("user_name", &user.name).await?;
     ctx.session

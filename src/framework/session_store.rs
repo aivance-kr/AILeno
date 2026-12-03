@@ -1,0 +1,206 @@
+//! MySQL 기반 영속 세션 저장소 (`tower-sessions` `SessionStore` 구현)
+//!
+//! - 테이블 `sessions`는 부팅 시 `ensure_table()`이 멱등하게 생성한다(별도 마이그레이션 불필요).
+//! - 만료 세션은 `load`에서 즉시 무시하고, `delete_expired()`가 주기적으로 물리 삭제한다.
+
+use async_trait::async_trait;
+use sqlx::MySqlPool;
+use time::OffsetDateTime;
+use tower_sessions::{
+    session::{Id, Record},
+    session_store::{Error, Result},
+    SessionStore,
+};
+
+const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS sessions (
+    id VARCHAR(40) NOT NULL PRIMARY KEY,
+    data LONGBLOB NOT NULL,
+    expiry_date BIGINT NOT NULL,
+    INDEX idx_sessions_expiry_date (expiry_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+
+#[derive(Debug, Clone)]
+pub struct MySqlSessionStore {
+    pool: MySqlPool,
+}
+
+/// 세션 ID → 키 컬럼 문자열 (i128 10진수)
+fn id_key(id: &Id) -> String {
+    id.0.to_string()
+}
+
+/// 만료 시각 → 유닉스 초 (UTC)
+fn expiry_to_ts(expiry: OffsetDateTime) -> i64 {
+    expiry.unix_timestamp()
+}
+
+fn ts_to_expiry(ts: i64) -> Result<OffsetDateTime> {
+    OffsetDateTime::from_unix_timestamp(ts).map_err(|e| Error::Decode(e.to_string()))
+}
+
+fn backend(e: sqlx::Error) -> Error {
+    Error::Backend(e.to_string())
+}
+
+impl MySqlSessionStore {
+    pub fn new(pool: MySqlPool) -> Self {
+        Self { pool }
+    }
+
+    /// `sessions` 테이블이 없으면 생성한다.
+    pub async fn ensure_table(&self) -> std::result::Result<(), sqlx::Error> {
+        sqlx::query(CREATE_TABLE_SQL).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// 만료된 세션 물리 삭제. 삭제 건수를 반환한다.
+    pub async fn delete_expired(&self) -> std::result::Result<u64, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM sessions WHERE expiry_date < ?")
+            .bind(OffsetDateTime::now_utc().unix_timestamp())
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected())
+    }
+
+    async fn upsert(&self, record: &Record) -> Result<()> {
+        let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
+        sqlx::query(
+            "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE data = VALUES(data), expiry_date = VALUES(expiry_date)",
+        )
+        .bind(id_key(&record.id))
+        .bind(data)
+        .bind(expiry_to_ts(record.expiry_date))
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionStore for MySqlSessionStore {
+    /// ID 충돌 시 새 ID로 재시도한다 (INSERT가 중복 키로 실패하면 ID 재발급).
+    async fn create(&self, record: &mut Record) -> Result<()> {
+        let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
+        loop {
+            let res =
+                sqlx::query("INSERT IGNORE INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)")
+                    .bind(id_key(&record.id))
+                    .bind(&data)
+                    .bind(expiry_to_ts(record.expiry_date))
+                    .execute(&self.pool)
+                    .await
+                    .map_err(backend)?;
+            if res.rows_affected() == 1 {
+                return Ok(());
+            }
+            record.id = Id::default();
+        }
+    }
+
+    async fn save(&self, record: &Record) -> Result<()> {
+        self.upsert(record).await
+    }
+
+    async fn load(&self, session_id: &Id) -> Result<Option<Record>> {
+        let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT data, expiry_date FROM sessions WHERE id = ? AND expiry_date >= ?",
+        )
+        .bind(id_key(session_id))
+        .bind(OffsetDateTime::now_utc().unix_timestamp())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?;
+        let Some((data, ts)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Record {
+            id: *session_id,
+            data: serde_json::from_slice(&data).map_err(|e| Error::Decode(e.to_string()))?,
+            expiry_date: ts_to_expiry(ts)?,
+        }))
+    }
+
+    async fn delete(&self, session_id: &Id) -> Result<()> {
+        sqlx::query("DELETE FROM sessions WHERE id = ?")
+            .bind(id_key(session_id))
+            .execute(&self.pool)
+            .await
+            .map_err(backend)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use time::Duration;
+
+    #[test]
+    fn expiry_roundtrip_keeps_unix_seconds() {
+        let now = OffsetDateTime::now_utc();
+        let back = ts_to_expiry(expiry_to_ts(now)).unwrap();
+        assert_eq!(back.unix_timestamp(), now.unix_timestamp());
+    }
+
+    #[test]
+    fn id_key_is_decimal_and_unique_per_id() {
+        let (a, b) = (Id::default(), Id::default());
+        assert_ne!(id_key(&a), id_key(&b));
+        assert!(id_key(&a).len() <= 40);
+    }
+
+    /// DB 테스트: `TEST_DATABASE_URL`이 있을 때만 실행 (없으면 건너뜀)
+    async fn test_store() -> Option<MySqlSessionStore> {
+        let url = std::env::var("TEST_DATABASE_URL").ok()?;
+        let pool = MySqlPool::connect(&url).await.expect("테스트 DB 연결 실패");
+        let store = MySqlSessionStore::new(pool);
+        store.ensure_table().await.unwrap();
+        Some(store)
+    }
+
+    fn record(ttl: Duration) -> Record {
+        let mut data = HashMap::new();
+        data.insert("user_id".to_string(), serde_json::json!(7));
+        Record {
+            id: Id::default(),
+            data,
+            expiry_date: OffsetDateTime::now_utc() + ttl,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_load_save_delete_roundtrip() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let mut rec = record(Duration::hours(1));
+        store.create(&mut rec).await.unwrap();
+
+        let loaded = store.load(&rec.id).await.unwrap().expect("저장된 세션");
+        assert_eq!(loaded.data["user_id"], 7);
+
+        rec.data.insert("user_id".into(), serde_json::json!(8));
+        store.save(&rec).await.unwrap();
+        assert_eq!(
+            store.load(&rec.id).await.unwrap().unwrap().data["user_id"],
+            8
+        );
+
+        store.delete(&rec.id).await.unwrap();
+        assert!(store.load(&rec.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn expired_session_is_not_loaded_and_is_purged() {
+        let Some(store) = test_store().await else {
+            return;
+        };
+        let mut rec = record(Duration::seconds(-10));
+        store.create(&mut rec).await.unwrap();
+        assert!(store.load(&rec.id).await.unwrap().is_none());
+        assert!(store.delete_expired().await.unwrap() >= 1);
+    }
+}

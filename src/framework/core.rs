@@ -1,10 +1,11 @@
 use crate::framework::{
     assets::{configure_jinja_loader, serve_public},
-    config::AppConfig,
+    config::{AppConfig, SessionDriver},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
     jwt::Claims,
     realtime::RealtimeHub,
+    session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
     worker::{spawn_worker, Job, JobQueue, Scheduler},
@@ -33,7 +34,7 @@ use std::{
     sync::Arc,
 };
 use time::Duration;
-use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer};
+use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore};
 
 // ───────────────────────────── 에러 ─────────────────────────────
 
@@ -150,6 +151,11 @@ impl AppSession {
     pub async fn remove(&self, key: &str) -> Result<(), AppError> {
         self.inner.remove::<serde_json::Value>(key).await?;
         Ok(())
+    }
+
+    /// 세션 ID 재발급 (로그인 직후 호출 — 세션 고정 공격 방어). 데이터는 유지된다.
+    pub async fn regenerate(&self) -> Result<(), AppError> {
+        Ok(self.inner.cycle_id().await?)
     }
 
     /// 세션 전체 파기 (로그아웃)
@@ -728,10 +734,15 @@ impl App {
         self
     }
 
-    /// 전역 필터·본문 제한·세션 레이어까지 적용한 최종 라우터. `run`과 통합 테스트가 공유한다.
+    /// 메모리 세션 저장소로 최종 라우터를 만든다. 통합 테스트가 사용한다.
     pub fn into_router(self) -> Router {
+        self.into_router_with_store(MemoryStore::default())
+    }
+
+    /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
+    pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
-        let session_layer = SessionManagerLayer::new(MemoryStore::default())
+        let session_layer = SessionManagerLayer::new(store)
             .with_secure(config.session_secure)
             .with_expiry(Expiry::OnInactivity(Duration::hours(
                 config.session_lifetime_hours,
@@ -746,7 +757,35 @@ impl App {
 
     pub async fn run(self, addr: &str) {
         let config = AppConfig::get();
-        let app = self.into_router();
+
+        let app = match config.session_driver {
+            SessionDriver::Memory => {
+                println!("🗂  세션 저장소: memory (재시작 시 초기화, 단일 인스턴스 전용)");
+                self.into_router_with_store(MemoryStore::default())
+            }
+            SessionDriver::Mysql => {
+                let store = MySqlSessionStore::new(self.state.db.clone());
+                if let Err(e) = store.ensure_table().await {
+                    eprintln!("❌ sessions 테이블 준비 실패: {e}");
+                    std::process::exit(1);
+                }
+                println!("🗂  세션 저장소: mysql (sessions 테이블)");
+                let cleanup = store.clone();
+                tokio::spawn(async move {
+                    // 만료 세션 정리: 10분마다 (load는 만료 행을 이미 무시하므로 용량 관리 목적)
+                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+                    loop {
+                        tick.tick().await;
+                        match cleanup.delete_expired().await {
+                            Ok(0) => {}
+                            Ok(n) => println!("🧹 만료 세션 {n}건 삭제"),
+                            Err(e) => eprintln!("⚠️ 만료 세션 정리 실패: {e}"),
+                        }
+                    }
+                });
+                self.into_router_with_store(store)
+            }
+        };
 
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,

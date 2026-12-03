@@ -9,6 +9,7 @@ pub mod csrf;
 pub mod db;
 pub mod jwt;
 pub mod realtime;
+pub mod session_store;
 pub mod upload;
 pub mod validation;
 pub mod worker;
