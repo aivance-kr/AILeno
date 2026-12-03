@@ -63,10 +63,11 @@ jobs:
           docker network create "$NET"
           echo "CI_DOCKER_NET=$NET" >> "$GITHUB_ENV"
           echo "CI_MYSQL_NAME=$DB" >> "$GITHUB_ENV"
-          if docker inspect "$(hostname)" >/dev/null 2>&1; then
+          if docker inspect --type container "$(hostname)" >/dev/null 2>&1; then
             MODE=container
-            docker network connect "$NET" "$(hostname)"
+            # 정리 스텝이 취소 시에도 disconnect하도록 연결 전에 먼저 기록한다.
             echo "CI_RUNNER_CONTAINER=$(hostname)" >> "$GITHUB_ENV"
+            docker network connect "$NET" "$(hostname)"
             PUBLISH=()
           else
             MODE=host
