@@ -10,6 +10,7 @@ pub mod csrf;
 pub mod db;
 pub mod jwt;
 pub mod observability;
+pub mod rate_limit;
 pub mod realtime;
 pub mod session_store;
 pub mod upload;

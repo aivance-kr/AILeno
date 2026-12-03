@@ -6,6 +6,7 @@ use crate::framework::{
     db::MIGRATOR,
     jwt::Claims,
     observability::{healthz, readyz, request_log},
+    rate_limit::client_ip,
     realtime::RealtimeHub,
     session_store::MySqlSessionStore,
     upload::UploadedFile,
@@ -222,6 +223,8 @@ pub struct Ctx {
     pub state: AppState,
     pub db: MySqlPool,
     pub cache: Cache,
+    /// 클라이언트 IP (`TRUST_PROXY=true`면 `X-Forwarded-For` 첫 값, 아니면 소켓 주소, 불명이면 "unknown")
+    pub ip: String,
     pub method: Method,
     pub path: String,
     pub referer: Option<String>,
@@ -455,6 +458,11 @@ impl FromRequest<AppState> for Ctx {
 
         let method = parts.method.clone();
         let path = parts.uri.path().to_string();
+        let ip = client_ip(
+            &parts.headers,
+            &parts.extensions,
+            AppConfig::get().trust_proxy,
+        );
         let referer = parts
             .headers
             .get(header::REFERER)
@@ -552,6 +560,7 @@ impl FromRequest<AppState> for Ctx {
             state: state.clone(),
             db: state.db.clone(),
             cache: state.cache.clone(),
+            ip,
             method,
             path,
             referer,
@@ -637,6 +646,11 @@ impl App {
         tracing::info!(driver = ?config.cache_driver, "캐시 초기화");
 
         Ok(Self::with_pool(config, db).cache(cache))
+    }
+
+    /// 현재 캐시 핸들(`RateLimitFilter` 등 캐시를 쓰는 필터 생성용).
+    pub fn cache_handle(&self) -> Cache {
+        self.state.cache.clone()
     }
 
     /// 캐시 저장소를 교체한다(기본: 메모리).
@@ -825,7 +839,9 @@ impl App {
             name = %config.app_name,
             "서버 시작: http://{addr}"
         );
-        if let Err(e) = axum::serve(listener, app).await {
+        // 클라이언트 소켓 주소(ConnectInfo)를 노출해 rate limit 이 IP 를 식별하게 한다
+        let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        if let Err(e) = axum::serve(listener, service).await {
             tracing::error!(error = %e, "서버 오류");
         }
     }

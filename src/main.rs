@@ -7,6 +7,7 @@ use framework::{
     core::{App, AppResult, Ctx, Filter},
     csrf::CsrfFilter,
     observability,
+    rate_limit::RateLimitFilter,
 };
 use minijinja::context;
 
@@ -27,7 +28,10 @@ async fn main() {
             }
         };
 
-        app.global_filter(CsrfFilter::boxed())
+        // 가장 먼저 실행: 폭주 요청을 세션/CSRF 처리 전에 저비용으로 차단
+        let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
+        app.global_filter(rate_limit)
+            .global_filter(CsrfFilter::boxed())
             .get("/", home)
             .run(&config.bind_addr())
             .await;
