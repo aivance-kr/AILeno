@@ -37,7 +37,7 @@ impl JobQueue {
     /// 작업을 큐에 투입 (논블로킹에 가까움: 버퍼가 가득 찰 때만 대기)
     pub async fn dispatch<J: Job>(&self, job: J) {
         if let Err(e) = self.sender.send(Box::new(job)).await {
-            eprintln!("❌ 작업 큐 전송 실패: {e}");
+            tracing::error!(error = %e, "작업 큐 전송 실패");
         }
     }
 }
@@ -45,7 +45,7 @@ impl JobQueue {
 /// 큐 워커 가동. 각 작업은 독립 태스크로 실행되고 실패 시 지수 백오프로 재시도한다.
 pub fn spawn_worker(mut receiver: mpsc::Receiver<Box<dyn Job>>, state: AppState) {
     tokio::spawn(async move {
-        println!("⚙️  백그라운드 작업 큐 워커 시작");
+        tracing::info!("백그라운드 작업 큐 워커 시작");
         while let Some(job) = receiver.recv().await {
             let job_state = state.clone();
             tokio::spawn(async move {
@@ -55,17 +55,19 @@ pub fn spawn_worker(mut receiver: mpsc::Receiver<Box<dyn Job>>, state: AppState)
                     attempts += 1;
                     match job.handle(&job_state).await {
                         Ok(()) => {
-                            println!("✅ [Job 완료] {} (시도 {attempts}회)", job.name());
+                            tracing::info!(job = job.name(), attempts, "Job 완료");
                             break;
                         }
                         Err(err) => {
-                            eprintln!(
-                                "⚠️ [Job 실패] {} ({attempts}/{}): {err}",
-                                job.name(),
-                                max_retries + 1
+                            tracing::warn!(
+                                job = job.name(),
+                                attempts,
+                                max_attempts = max_retries + 1,
+                                error = %err,
+                                "Job 실패"
                             );
                             if attempts > max_retries {
-                                eprintln!("❌ [Job 최종 포기] {}", job.name());
+                                tracing::error!(job = job.name(), "Job 최종 포기");
                                 break;
                             }
                             tokio::time::sleep(Duration::from_secs(1 << (attempts - 1))).await;
@@ -110,7 +112,7 @@ impl Scheduler {
         if self.tasks.is_empty() {
             return;
         }
-        println!("⏰ 크론 스케줄러 가동 ({}개 작업)", self.tasks.len());
+        tracing::info!(tasks = self.tasks.len(), "크론 스케줄러 가동");
         for (name, schedule, task) in self.tasks {
             let state = state.clone();
             tokio::spawn(async move {
@@ -119,7 +121,7 @@ impl Scheduler {
                         .to_std()
                         .unwrap_or(Duration::from_secs(1));
                     tokio::time::sleep(wait).await;
-                    println!("🕒 [Cron 실행] {name}");
+                    tracing::info!(task = %name, "Cron 실행");
                     task(state.clone()).await;
                 }
             });

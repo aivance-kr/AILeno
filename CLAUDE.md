@@ -15,6 +15,7 @@
 6. **SQL 안전:** 값은 반드시 `Model`/빌더의 바인딩 API로 전달하세요. 컬럼명·정렬 방향은 빌더가 식별자 검증을 하지만, 사용자 입력을 식별자로 직접 넘기지 마세요.
 7. **업로드 안전:** 파일은 `file.store("uploads/<폴더>")`로만 저장하세요(확장자 차단 목록과 서빙 하드닝이 적용됨). 허용 확장자/MIME 검사(`is_valid_ext`, `is_valid_mime`)를 컨트롤러에서 먼저 수행하세요.
 8. **비밀 정보:** `.env`는 커밋 금지, `.env.example`만 커밋. production에서는 `JWT_SECRET` 필수.
+9. **로깅:** `println!/eprintln!` 대신 `tracing::{info,warn,error}!`를 사용하세요. 비밀번호·토큰·쿠키·쿼리스트링은 로그에 남기지 않습니다. 요청 로그·`X-Request-Id`·`/healthz`·`/readyz`는 프레임워크가 자동 제공합니다.
 
 ---
 

@@ -124,7 +124,7 @@ CI 제안: PR마다 `cargo fmt --check` → `cargo clippy -D warnings` → `carg
 2. **작업 큐 영속화 / 크론 단일 실행**: DB 기반 `jobs` 테이블 + `SELECT … FOR UPDATE SKIP LOCKED`, 크론은 DB 락.
 3. **`Model` 값 타입 제약 해소**: 이종 값(`&str`/`&String`/숫자/`Option`)을 허용하는 `Value` 열거형 또는 매크로 `row!{}`. 현재는 슬라이스 요소 타입 단일.
 4. **빌더 확장**: OR/그룹 조건, `IN`, 조인, 선택 컬럼, 소프트 삭제, 트랜잭션 헬퍼(`ctx.tx()`).
-5. **관측성**: `tracing` 기반 구조화 로그, 요청 ID, `/healthz`, 메트릭.
+5. **관측성**: ✅ `tracing` 구조화 로그·요청 ID(`X-Request-Id`)·`/healthz`·`/readyz` 구현(`src/framework/observability.rs`). 남은 과제: 메트릭.
 6. **템플릿 캐시 전략**: 개발 모드 요청마다 Environment 생성 비용 — 파일 mtime 기반 재사용 검토.
 7. **프레임워크 크레이트 분리**: `framework`를 별도 lib 크레이트로 분리하면 `dead_code` 허용 없이 버전 관리 가능.
 8. **업로드**: 매직바이트 검사, 용량/개수 제한 옵션, 외부 오리진·객체 스토리지 어댑터.
