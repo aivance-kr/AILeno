@@ -2,6 +2,7 @@ use crate::framework::{
     assets::{configure_jinja_loader, serve_public},
     cache::Cache,
     config::{AppConfig, SessionDriver},
+    cors::build_cors_layer,
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
     jwt::Claims,
@@ -794,8 +795,19 @@ impl App {
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
-            .layer(session_layer)
-            .with_state(self.state.clone());
+            .layer(session_layer);
+
+        // CORS는 필터·세션 바깥에 둔다: preflight(OPTIONS)가 CSRF/rate limit에 막히지 않도록.
+        // 설정 검증은 AppConfig::init에서 끝났으므로 여기서는 실패하지 않는다.
+        let app = match build_cors_layer(
+            &config.cors_origins,
+            config.cors_credentials,
+            config.cors_max_age_secs,
+        ) {
+            Ok(Some(cors)) => app.layer(cors),
+            _ => app,
+        }
+        .with_state(self.state.clone());
 
         // 헬스체크는 전역 필터(CSRF 등)·세션 밖에 둔다: 프로브가 세션/쿠키를 만들지 않도록.
         let health = Router::new()

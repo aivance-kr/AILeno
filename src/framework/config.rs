@@ -92,6 +92,10 @@ pub struct AppConfig {
     pub login_max_attempts: u32,
     pub login_attempt_window_secs: u64,
     pub trust_proxy: bool,
+    /// 허용 출처 목록 (`CORS_ORIGINS`, 쉼표 구분). 비어 있으면 CORS 비활성
+    pub cors_origins: Vec<String>,
+    pub cors_credentials: bool,
+    pub cors_max_age_secs: u64,
     pub max_body_mb: usize,
     pub jwt_secret: String,
     pub jwt_expire_hours: i64,
@@ -131,6 +135,18 @@ impl AppConfig {
             };
             let redis_url = env("REDIS_URL", "redis://127.0.0.1:6379");
 
+            let cors_origins = crate::framework::cors::parse_origins(&env("CORS_ORIGINS", ""));
+            let cors_credentials = env_bool("CORS_CREDENTIALS", false);
+            let cors_max_age_secs = env_num("CORS_MAX_AGE_SECS", 600);
+            if let Err(msg) = crate::framework::cors::build_cors_layer(
+                &cors_origins,
+                cors_credentials,
+                cors_max_age_secs,
+            ) {
+                eprintln!("❌ {msg}");
+                std::process::exit(1);
+            }
+
             Self {
                 app_name: env("APP_NAME", "AILeno App"),
                 app_host: env("APP_HOST", "127.0.0.1"),
@@ -152,6 +168,9 @@ impl AppConfig {
                 login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
                 login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
                 trust_proxy: env_bool("TRUST_PROXY", false),
+                cors_origins,
+                cors_credentials,
+                cors_max_age_secs,
                 max_body_mb: env_num("MAX_BODY_MB", 20),
                 jwt_secret,
                 jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
