@@ -171,8 +171,8 @@
 
 ### ⑦ 실시간 · 큐 · 크론
 - SSE: 컨트롤러에서 `ctx.sse(Some("이벤트"))`, 발행은 `ctx.broadcast("이벤트", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
-- **Job:** `make:job` 후 `ctx.dispatch(job).await`. 실패 시 지수 백오프로 `max_retries()`(기본 2)회 재시도. 큐는 프로세스 메모리 기반이라 **재시작 시 대기 작업이 유실**됩니다.
-- **크론:** `Scheduler::new().cron("이름", "0 0 3 * * *", |state| async move {..})` 후 `app.with_scheduler(s)`. 표현식은 **초 포함 6~7자리**.
+- **Job:** `make:job` 후 `ctx.dispatch(job).await`. 작업은 MySQL `queue_jobs` 테이블(부팅 시 자동 생성)에 JSON으로 저장되는 **영속 큐**입니다. Job 구조체는 `Serialize + Deserialize` derive 필수, `fn name() -> &'static str`(연관 함수, 한 번 정하면 변경 금지). **재시작 후에도 실행되려면 `main.rs`에서 `app.register_job::<XxxJob>()`로 등록**하세요(`run()`/`into_router` 전에). 실패 시 지수 백오프(1,2,4…초, 상한 1시간)로 `max_retries()`(기본 2)회 재시도하고, 한도 초과 시 `status='dead'` 행으로 남습니다(`last_error` 확인). 점유 후 5분 안에 끝나지 않으면 다른 워커가 되찾으므로 Job은 **멱등**하게 작성하세요(at-least-once).
+- **크론:** `Scheduler::new().cron("이름", "0 0 3 * * *", |state| async move {..})` 후 `app.with_scheduler(s)`. 표현식은 **초 포함 6~7자리**. `cron_locks` 테이블(자동 생성)의 `(이름, 예정시각)` 락으로 다중 인스턴스에서도 회차당 1회만 실행됩니다(락 획득 실패·DB 오류 시 해당 회차는 건너뜀).
 
 ### ⑧ 모델 · 빌더 추가 사항
 - 빌더: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`, 종결: `get` `first` `count` `paginate(&ctx, per_page)`.
@@ -318,7 +318,7 @@ app.global_filter(CsrfFilter::boxed())
 
 ## 6. 알려진 제약 (AI가 가정하지 말 것)
 - 세션 저장소는 `MemoryStore` — 재시작 시 로그인 풀림, 다중 인스턴스 불가. (개선 과제: PRD/TRD 참고)
-- Job 큐/크론은 단일 프로세스 내장 — 다중 인스턴스에서 크론이 중복 실행됩니다.
+- Job은 at-least-once(재시작·점유 만료 시 재실행 가능), 크론은 DB 락으로 회차당 1회지만 실행 중 인스턴스가 죽으면 그 회차는 재실행되지 않습니다.
 - DB는 MySQL 전용(SQLx `mysql`). 다른 DB 문법을 쓰지 마세요.
 - 업로드 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422. SVG 업로드는 미지원.
 - 기획/설계 배경: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), 원본 구상 `Rust와 PHP 프레임워크 방향성.txt`.

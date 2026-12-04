@@ -440,7 +440,7 @@ impl Ctx {
     }
 
     /// 백그라운드 작업 큐에 투입 (즉시 반환)
-    pub async fn dispatch<J: Job>(&self, job: J) {
+    pub async fn dispatch<J: Job + Serialize + DeserializeOwned>(&self, job: J) {
         self.state.queue.dispatch(job).await;
     }
 }
@@ -660,9 +660,9 @@ impl App {
     }
 
     /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
-    /// 큐 워커를 가동하므로 tokio 런타임 안에서 호출해야 한다.
+    /// 큐 워커는 최종 라우터를 만들 때(`into_router*`/`run`) 가동되므로, 그 전에 `register_job`을 마칠 수 있다.
     pub fn with_pool(config: &AppConfig, db: MySqlPool) -> Self {
-        let (queue, receiver) = JobQueue::channel(1024);
+        let queue = JobQueue::new(db.clone());
         let state = AppState {
             view_dir: config.view_dir.clone(),
             db,
@@ -670,8 +670,6 @@ impl App {
             queue,
             cache: Cache::memory(),
         };
-        spawn_worker(receiver, state.clone());
-
         let router = Router::new().route("/public/*path", get(serve_public));
 
         Self {
@@ -679,6 +677,17 @@ impl App {
             state,
             global_filters: Vec::new(),
         }
+    }
+
+    /// 영속 큐 핸들(테스트·부팅 코드에서 직접 투입할 때).
+    pub fn queue_handle(&self) -> JobQueue {
+        self.state.queue.clone()
+    }
+
+    /// 작업 종류를 등록한다. 재시작 후 큐에 남은 작업을 역직렬화해 실행하려면 부팅 시 반드시 호출한다.
+    pub fn register_job<J: Job + DeserializeOwned>(self) -> Self {
+        self.state.queue.register::<J>();
+        self
     }
 
     /// 템플릿 디렉터리를 바꾼다(테스트용 임시 뷰 등).
@@ -774,6 +783,8 @@ impl App {
     /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
     pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
+        // 등록(register_job)이 끝난 뒤에 워커를 가동해야 재시작 직후 작업이 미등록으로 실패하지 않는다
+        spawn_worker(self.state.queue.clone(), self.state.clone());
         let session_layer = SessionManagerLayer::new(store)
             .with_secure(config.session_secure)
             .with_expiry(Expiry::OnInactivity(Duration::hours(
