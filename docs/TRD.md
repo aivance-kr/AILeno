@@ -38,7 +38,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `config.rs` | `.env` 로드, `AppConfig`(OnceLock), `env/env_bool/env_num`, production 필수값 검증 |
 | `core.rs` | `AppError`, `AppSession`, `AppState`, `Ctx`(+`FromRequest`), `Filter`, `App` 빌더 |
 | `db.rs` | `Model` 트레이트, `ModelBuilder`, `Pager`(MiniJinja Object), `MIGRATOR` |
-| `validation.rs` | 파이프 규칙 검증기 |
+| `validation.rs` | 파이프 규칙 검증기(ko/en 메시지·필드 라벨·커스텀 규칙·`unique` DB 규칙) |
 | `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 시도 횟수 원자 카운터, 초과·캐시 오류 시 거부), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, `store()` |

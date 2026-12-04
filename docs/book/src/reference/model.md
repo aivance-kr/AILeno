@@ -1,0 +1,65 @@
+# Model과 쿼리 빌더
+
+(`src/framework/db.rs`) 모델은 `Serialize` + `sqlx::FromRow`를 derive하고 `Model`을 구현합니다.
+
+```rust
+use crate::framework::db::Model; // find/insert/query 등을 쓰는 파일에 필수
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+    pub content: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl Model for Post {
+    const TABLE: &'static str = "posts";
+}
+```
+
+- `TIMESTAMP` 컬럼은 `chrono::DateTime<chrono::Utc>`로 매핑합니다(`NaiveDateTime` 금지).
+- 비밀번호 해시 필드엔 `#[serde(skip_serializing)]`.
+- 기본 PK 컬럼은 `id`(`PRIMARY_KEY` 상수로 변경 가능).
+
+## CRUD
+
+```rust
+let post = Post::find(&ctx.db, id).await?;                       // Option<Post>
+let all = Post::all(&ctx.db).await?;
+let new_id = Post::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;
+Post::update(&ctx.db, id, &[("title", &title)]).await?;          // bool
+Post::delete(&ctx.db, id).await?;                                // bool
+```
+
+`insert`/`update`의 값 슬라이스는 **모두 같은 타입**이어야 합니다(`&String`끼리 또는 `&str`끼리).
+
+## 체이닝 쿼리
+
+```rust
+let list = Post::query()
+    .where_eq("status", "published")
+    .where_like("title", "%공지%")
+    .order_by("id", "DESC")
+    .limit(10)
+    .get(&ctx.db)
+    .await?;
+```
+
+| 조건 | `where_eq` `where_ne` `where_gt` `where_lt` `where_like` |
+|------|------|
+| 정렬·범위 | `order_by(col, "ASC"\|"DESC")`, `limit(n)`, `offset(n)` |
+| 종결 | `get`, `first`, `count`, `paginate(&ctx, per_page)` |
+
+값은 바인딩되고 컬럼명·정렬 방향은 식별자 검증을 거칩니다. **사용자 입력을 식별자로 넘기지 마세요.**
+
+## 페이지네이션
+
+```rust
+let (posts, pager) = Post::query().order_by("id", "DESC").paginate(&ctx, 10).await?;
+ctx.view("posts/index.html", minijinja::context! { posts, pager })
+```
+
+URL의 `?page=N`을 자동 인식하며 템플릿에서 `{{ pager.links() | safe }}`로 네비게이션을 그립니다. `Pager`는 `current_page`, `per_page`, `total_items`, `total_pages`를 가집니다.
+
+> DB는 MySQL 전용입니다. 다른 DB 문법은 쓰지 마세요.

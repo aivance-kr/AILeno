@@ -1,0 +1,81 @@
+# 설정 (.env)
+
+`.env`는 커밋하지 않고 `.env.example`만 커밋합니다. 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`으로 읽습니다.
+
+## 애플리케이션
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `APP_ENV` | development | `production`이면 상세 에러 숨김, `SESSION_SECURE`/`AUTO_MIGRATE`·JSON 로그 기본 on |
+| `APP_NAME` | AILeno App | 앱 이름 |
+| `APP_LOCALE` | ko | 검증 메시지 언어 (`ko`\|`en`) |
+| `APP_HOST` | 127.0.0.1 | 바인딩 주소 (컨테이너는 `0.0.0.0`) |
+| `APP_PORT` | 3000 | 바인딩 포트 |
+| `VIEW_DIR` | views | 개발 모드 템플릿 경로 (운영은 바이너리 내장) |
+| `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
+
+## 데이터베이스
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` |
+| `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
+| `AUTO_MIGRATE` | production만 true | 부팅 시 마이그레이션 자동 적용 |
+| `TEST_DATABASE_URL` | - | 통합 테스트 DB. 이름이 `_test`로 끝나야 하며 없으면 DB 테스트는 건너뜀 |
+| `TEST_REDIS_URL` | - | Redis 통합 테스트용 |
+
+## 세션 · 보안
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `SESSION_DRIVER` | mysql | `mysql` \| `memory` |
+| `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
+| `SESSION_SECURE` | production만 true | 쿠키 Secure |
+| `SESSION_SAME_SITE` | strict | `strict` \| `lax` |
+| `SECURITY_HEADERS` | true | 보안 응답 헤더 |
+| `SECURITY_FRAME_OPTIONS` | DENY | `X-Frame-Options` |
+| `SECURITY_HSTS_MAX_AGE_SECS` | production+`SESSION_SECURE`면 1년, 아니면 0 | HSTS |
+| `SECURITY_CSP` | (비어 있음) | CSP 값. 비우면 미전송 |
+| `SECURITY_CSP_REPORT_ONLY` | true | 차단 없이 보고만 |
+| `FORCE_HTTPS` | false | http→https 308. `TRUST_PROXY=true` 필수 |
+| `FORCE_HTTPS_HOSTS` | - | 리다이렉트 허용 호스트(쉼표). `FORCE_HTTPS=true`면 필수 |
+| `TRUST_PROXY` | false | 리버스 프록시 뒤에서만 true (`X-Forwarded-For` 신뢰) |
+
+## CORS
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `CORS_ORIGINS` | (off) | 허용 출처(쉼표). 비우면 CORS 꺼짐. `*`는 `CORS_CREDENTIALS=true`와 함께 쓰면 부팅 거부 |
+| `CORS_CREDENTIALS` | false | 자격 증명 허용 |
+| `CORS_MAX_AGE_SECS` | 600 | preflight 캐시 |
+
+## 캐시 · 제한
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `CACHE_DRIVER` | memory | `memory` \| `redis` |
+| `REDIS_URL` | redis://127.0.0.1:6379 | Redis 접속 |
+| `CACHE_PREFIX` | aileno: | 캐시 키 접두사 |
+| `RATE_LIMIT_ENABLED` | true | rate limit 사용 |
+| `RATE_LIMIT_MAX` | 120 | 윈도우당 IP별 최대 요청 |
+| `RATE_LIMIT_WINDOW_SECS` | 60 | 윈도우(초) |
+| `RATE_LIMIT_FAIL_OPEN` | 개발 환경만 true | 캐시 오류 시 통과 여부 |
+| `LOGIN_MAX_ATTEMPTS` | 5 | 계정+IP별 허용 시도 |
+| `LOGIN_ATTEMPT_WINDOW_SECS` | 900 | 로그인 시도 윈도우 |
+
+## JWT
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `JWT_SECRET` | (dev 전용 기본값) | **production 필수, 32바이트 이상** |
+| `JWT_EXPIRE_HOURS` | 24 | 만료 |
+| `JWT_REVOCATION_FAIL_OPEN` | 개발 환경만 true | 폐기 목록 조회 실패 시 통과 여부 |
+
+## 로깅
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `LOG_LEVEL` | info | 필터 우선순위: `RUST_LOG` > `LOG_LEVEL` > info |
+| `LOG_FORMAT` | production=json, 그 외 pretty | `pretty` \| `json` |
+
+요청 로그, `X-Request-Id`, `/healthz`, `/readyz`는 프레임워크가 자동 제공합니다. 비밀번호·토큰·쿠키·쿼리스트링은 로그에 남기지 않습니다.
