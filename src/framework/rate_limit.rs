@@ -48,8 +48,9 @@ struct FallbackEntry {
     lock_until: u64,
 }
 
-/// 맵에 항목을 넣는다. 가득이면 만료분을 정리하고, 그래도 가득이면 잠금 만료가 가장 이른
-/// 항목(잠기지 않은 카운터 우선)을 밀어내 새 항목이 버려지지 않게 한다.
+/// 맵에 항목을 넣는다. 가득이면 만료분을 정리하고, 그래도 가득이면 잠기지 않은 카운터 중
+/// 윈도우 만료가 가장 이른 것을 밀어낸다. **활성 잠금은 절대 밀어내지 않는다** — 밀어낼 수 있는
+/// 항목이 없으면 새 항목을 버리고 error 로그를 남긴다(공격자가 키를 대량 생성해 잠금을 푸는 것 방지).
 fn insert_bounded(
     map: &mut HashMap<String, FallbackEntry>,
     id: &str,
@@ -62,13 +63,17 @@ fn insert_bounded(
         if map.len() >= max {
             let victim = map
                 .iter()
-                .min_by_key(|(_, e)| (e.lock_until, e.window_until))
-                .map(|(k, e)| (k.clone(), e.lock_until > now));
-            if let Some((key, was_locked)) = victim {
-                if was_locked {
-                    tracing::error!("로그인 폴백 잠금 표가 가득 차 활성 잠금을 밀어냄");
+                .filter(|(_, e)| e.lock_until <= now)
+                .min_by_key(|(_, e)| e.window_until)
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(key) => {
+                    map.remove(&key);
                 }
-                map.remove(&key);
+                None => {
+                    tracing::error!("로그인 폴백 표가 활성 잠금으로 가득 차 새 항목을 버림");
+                    return;
+                }
             }
         }
     }
@@ -669,36 +674,37 @@ mod tests {
     }
 
     #[test]
-    fn insert_bounded_evicts_earliest_lock_instead_of_dropping_new() {
-        let mut map = HashMap::new();
+    fn insert_bounded_never_evicts_active_locks() {
         let now = 1_000;
-        let entry = |lock_until| FallbackEntry {
+        let locked = |lock_until| FallbackEntry {
             fails: 3,
             window_until: now + 100,
             lock_until,
         };
-        insert_bounded(&mut map, "a", entry(now + 10), now, 2);
-        insert_bounded(&mut map, "b", entry(now + 50), now, 2);
-        // 가득: 잠금 만료가 가장 이른 "a"가 밀려나고 새 항목 "c"는 들어간다
-        insert_bounded(&mut map, "c", entry(now + 30), now, 2);
-        assert_eq!(map.len(), 2);
-        assert!(map.contains_key("c") && map.contains_key("b") && !map.contains_key("a"));
-        // 잠기지 않은 카운터는 활성 잠금보다 먼저 밀려난다
+        let counter = |window_until| FallbackEntry {
+            fails: 1,
+            window_until,
+            lock_until: 0,
+        };
+        // 잠기지 않은 카운터(윈도우 만료가 가장 이른 것)부터 밀려난다
         let mut map = HashMap::new();
-        insert_bounded(&mut map, "lock", entry(now + 50), now, 2);
-        insert_bounded(
-            &mut map,
-            "count",
-            FallbackEntry {
-                fails: 1,
-                window_until: now + 100,
-                lock_until: 0,
-            },
-            now,
-            2,
-        );
-        insert_bounded(&mut map, "new", entry(now + 20), now, 2);
-        assert!(map.contains_key("lock") && map.contains_key("new") && !map.contains_key("count"));
+        insert_bounded(&mut map, "lock", locked(now + 50), now, 3);
+        insert_bounded(&mut map, "c1", counter(now + 30), now, 3);
+        insert_bounded(&mut map, "c2", counter(now + 60), now, 3);
+        insert_bounded(&mut map, "new", locked(now + 20), now, 3);
+        assert!(map.contains_key("lock") && map.contains_key("new"));
+        assert!(!map.contains_key("c1") && map.contains_key("c2"));
+
+        // 전부 활성 잠금이면 기존 잠금을 지키고 새 항목을 버린다
+        let mut map = HashMap::new();
+        insert_bounded(&mut map, "a", locked(now + 10), now, 2);
+        insert_bounded(&mut map, "b", locked(now + 50), now, 2);
+        insert_bounded(&mut map, "c", locked(now + 30), now, 2);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("a") && map.contains_key("b") && !map.contains_key("c"));
+        // 이미 있는 키는 갱신된다
+        insert_bounded(&mut map, "a", locked(now + 90), now, 2);
+        assert_eq!(map["a"].lock_until, now + 90);
     }
 
     #[tokio::test]
