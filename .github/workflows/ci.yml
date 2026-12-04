@@ -148,3 +148,25 @@ jobs:
         run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
       - name: cargo audit
         run: cargo audit
+
+  docs:
+    name: mdBook 문서 빌드
+    # 포크 PR은 자체 호스팅 러너에서 실행하지 않는다(신뢰할 수 없는 코드 실행 방지).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64, docker]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Rust toolchain
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          rustup default stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+      - name: Install mdbook
+        run: command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.5.4
+      - name: mdbook build
+        run: mdbook build docs/book

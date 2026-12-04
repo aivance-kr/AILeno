@@ -1,5 +1,7 @@
 mod app;
 mod cli;
+#[cfg(test)]
+mod docs_check;
 mod framework;
 
 use framework::{
