@@ -82,7 +82,7 @@
   - 규칙은 대괄호 밖의 `|`로만 나뉘므로 `regex_match[^(a|b)$]`처럼 패턴에 `|` 사용 가능. 잘못된 인자·패턴·식별자는 조용히 통과하지 않고 에러 로그 + 검증 실패 처리.
   - 메시지 로케일: `APP_LOCALE=ko|en`(기본 ko). 필드 라벨: 필드명에 `=` 라벨 부착 `("email=이메일", "required")` → 메시지의 필드명만 라벨로 치환(에러 키·`old()`는 `email` 그대로).
   - 커스텀 규칙: `Validator::register_rule("even_len", |val, arg, all_data| if ok { Ok(()) } else { Err("{field} 오류".into()) })` 를 서버 가동 전(`main.rs`)에 등록 후 `"even_len"`/`"even_len[인자]"`로 사용. `{field}`는 라벨로 치환.
-  - `validate_or_back`은 비동기 경로라 `unique`(DB 조회, DB 오류는 500)까지 검사한다. 동기 `ctx.validate`/`Validator::validate`는 `unique`를 건너뛴다.
+  - `validate_or_back`은 비동기 경로라 `unique`(DB 조회, DB 오류는 500)까지 검사한다. 동기 `ctx.validate`/`Validator::validate`에서 `unique`는 실패 처리된다(조용히 통과 금지). 알 수 없는 규칙 이름도 실패 처리(오타 방지). `regex_match`는 부분 일치이므로 전체 일치는 `^…$`를 직접 쓴다. `valid_url`은 형식만 확인하며 SSRF·리다이렉트 방어용이 아니다.
 - **세션 & 플래시 데이터 (`ctx.session`):**
   - `ctx.session.set("user_id", 123).await?;`
   - `let uid: Option<i64> = ctx.session.get("user_id").await;`

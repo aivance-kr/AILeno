@@ -1,4 +1,4 @@
-use regex::Regex;
+use regex::RegexBuilder;
 use sqlx::MySqlPool;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -51,7 +51,7 @@ enum Check {
 /// CI4 스타일 파이프(`|`) 폼 검증기.
 ///
 /// 내장 규칙: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`,
-/// `matches[field]`, `in_list[a,b]`, `regex_match[패턴]`, `valid_url`, `unique[table.col(,무시할_id)]`.
+/// `matches[field]`, `in_list[a,b]`, `regex_match[패턴]`(부분 일치 — 전체 일치는 `^...$`로 직접 앵커), `valid_url`, `unique[table.col(,무시할_id)]`.
 /// 필드명에 `=`로 라벨을 붙이면 메시지의 `{field}`가 라벨로 바뀐다(`("email=이메일", "required")`, 에러 키는 `email`).
 /// 규칙 문자열은 대괄호 밖의 `|`로만 나뉘므로 `regex_match[^(a|b)$]`처럼 패턴에 `|`를 쓸 수 있다.
 pub struct Validator;
@@ -70,7 +70,7 @@ impl Validator {
         }
     }
 
-    /// 동기 검증(설정 로케일). `unique`는 DB가 필요하므로 건너뛴다 — DB 규칙은 `validate_async`를 쓴다.
+    /// 동기 검증(설정 로케일). `unique`는 DB가 필요하므로 이 경로에서는 실패 처리한다 — DB 규칙은 `validate_async`를 쓴다.
     pub fn validate(
         data: &HashMap<String, String>,
         rules: &[(&str, &str)],
@@ -88,7 +88,16 @@ impl Validator {
             let (field, label) = split_label(spec);
             let val = data.get(field).map(|s| s.trim()).unwrap_or("");
             for rule in split_rules(rule_str) {
-                if let Check::Fail(msg) = Self::check_rule(field, label, val, rule, data, locale) {
+                let failure = match Self::check_rule(field, label, val, rule, data, locale) {
+                    Check::Pass => None,
+                    Check::Fail(msg) => Some(msg),
+                    // DB 규칙을 동기 경로에서 조용히 건너뛰면 중복 검사가 무력화된다 → 실패 처리
+                    Check::Unique { .. } => match Self::bad_rule(field, rule, locale) {
+                        Check::Fail(msg) => Some(msg),
+                        _ => None,
+                    },
+                };
+                if let Some(msg) = failure {
                     errors.insert(field.to_string(), msg);
                     break;
                 }
@@ -205,7 +214,7 @@ impl Validator {
                 return fail("in_list", &[("list", arg)]);
             }
         } else if let Some(pattern) = Self::extract_arg(rule, "regex_match") {
-            match Regex::new(pattern) {
+            match RegexBuilder::new(pattern).size_limit(1 << 20).build() {
                 Ok(re) if re.is_match(val) => {}
                 Ok(_) => return fail("regex_match", &[]),
                 Err(_) => return Self::bad_rule(field, rule, locale),
@@ -229,14 +238,19 @@ impl Validator {
                 },
                 _ => Self::bad_rule(field, rule, locale),
             };
-        } else if let Some(custom) = Self::find_custom(rule) {
-            let (name, arg) = custom;
+        } else if let Some((name, arg)) = Self::find_custom(rule) {
             let rule_fn = registry().read().ok().and_then(|m| m.get(name).cloned());
-            if let Some(f) = rule_fn {
-                if let Err(m) = f(val, arg, all_data) {
-                    return Check::Fail(m.replace("{field}", label));
+            match rule_fn {
+                Some(f) => {
+                    if let Err(m) = f(val, arg, all_data) {
+                        return Check::Fail(m.replace("{field}", label));
+                    }
                 }
+                None => return Self::bad_rule(field, rule, locale),
             }
+        } else {
+            // 알 수 없는 규칙(오타·미등록)은 통과시키지 않고 실패 처리
+            return Self::bad_rule(field, rule, locale);
         }
         Check::Pass
     }
@@ -318,7 +332,10 @@ fn is_valid_url(val: &str) -> bool {
     else {
         return false;
     };
-    if val.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if val
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
         return false;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -518,13 +535,22 @@ mod tests {
     }
 
     #[test]
-    fn unique_rule_skipped_in_sync_and_bad_ident_fails() {
+    fn unique_rule_fails_closed_in_sync_and_bad_ident_fails() {
         assert!(run(
             &[("e", "a@b.co")],
             &[("e", "unique[users.email]")],
             Locale::Ko
         )
-        .is_empty());
+        .contains_key("e"));
+        // 알 수 없는 규칙·인자 깨진 규칙·URL 백슬래시도 실패
+        assert!(run(&[("e", "x")], &[("e", "requird")], Locale::Ko).contains_key("e"));
+        assert!(run(&[("e", "x")], &[("e", "min_length[abc]")], Locale::Ko).contains_key("e"));
+        assert!(run(
+            &[("e", "https://a.com\\@evil.com")],
+            &[("e", "valid_url")],
+            Locale::Ko
+        )
+        .contains_key("e"));
         assert!(run(
             &[("e", "x")],
             &[("e", "unique[users;drop.email]")],
