@@ -82,6 +82,16 @@ pub struct AppConfig {
     pub session_driver: SessionDriver,
     pub session_lifetime_hours: i64,
     pub session_secure: bool,
+    /// 세션 쿠키 SameSite (`SESSION_SAME_SITE`: strict | lax). 기본 strict
+    pub session_same_site_lax: bool,
+    /// 보안 응답 헤더 (`SECURITY_HEADERS`, 기본 on)
+    pub security_headers: bool,
+    pub security_frame_options: String,
+    /// 0이면 HSTS 미전송. 기본: production이고 SESSION_SECURE=true일 때 1년
+    pub security_hsts_max_age_secs: u64,
+    /// 비어 있으면 CSP 미전송
+    pub security_csp: String,
+    pub security_csp_report_only: bool,
     pub cache_driver: CacheDriver,
     pub redis_url: String,
     pub cache_prefix: String,
@@ -147,6 +157,37 @@ impl AppConfig {
                 std::process::exit(1);
             }
 
+            let session_secure = env_bool("SESSION_SECURE", is_prod);
+            let same_site_raw = env("SESSION_SAME_SITE", "strict");
+            let session_same_site_lax = match same_site_raw.trim().to_ascii_lowercase().as_str() {
+                "strict" => false,
+                "lax" => true,
+                _ => {
+                    eprintln!("❌ SESSION_SAME_SITE='{same_site_raw}' 는 지원하지 않습니다. (strict | lax)");
+                    std::process::exit(1);
+                }
+            };
+            let security_headers = env_bool("SECURITY_HEADERS", true);
+            let security_frame_options = env("SECURITY_FRAME_OPTIONS", "DENY");
+            let security_hsts_max_age_secs = env_num(
+                "SECURITY_HSTS_MAX_AGE_SECS",
+                if is_prod && session_secure { 31_536_000 } else { 0 },
+            );
+            let security_csp = env("SECURITY_CSP", "");
+            let security_csp_report_only = env_bool("SECURITY_CSP_REPORT_ONLY", true);
+            if let Err(msg) = crate::framework::security_headers::SecurityHeaders::build(
+                &crate::framework::security_headers::SecurityHeadersSettings {
+                    enabled: security_headers,
+                    frame_options: security_frame_options.clone(),
+                    hsts_max_age_secs: security_hsts_max_age_secs,
+                    csp: security_csp.clone(),
+                    csp_report_only: security_csp_report_only,
+                },
+            ) {
+                eprintln!("❌ {msg}");
+                std::process::exit(1);
+            }
+
             Self {
                 app_name: env("APP_NAME", "AILeno App"),
                 app_host: env("APP_HOST", "127.0.0.1"),
@@ -157,7 +198,13 @@ impl AppConfig {
                 auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
                 session_driver,
                 session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
-                session_secure: env_bool("SESSION_SECURE", is_prod),
+                session_secure,
+                session_same_site_lax,
+                security_headers,
+                security_frame_options,
+                security_hsts_max_age_secs,
+                security_csp,
+                security_csp_report_only,
                 cache_driver,
                 redis_url,
                 cache_prefix: env("CACHE_PREFIX", "aileno:"),

@@ -9,6 +9,7 @@ use crate::framework::{
     observability::{healthz, readyz, request_log},
     rate_limit::client_ip,
     realtime::RealtimeHub,
+    security_headers::{SecurityHeaders, SecurityHeadersSettings},
     session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
@@ -38,7 +39,9 @@ use std::{
     sync::Arc,
 };
 use time::Duration;
-use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore};
+use tower_sessions::{
+    cookie::SameSite, Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore,
+};
 
 // ───────────────────────────── 에러 ─────────────────────────────
 
@@ -788,6 +791,13 @@ impl App {
         spawn_worker(self.state.queue.clone(), self.state.clone());
         let session_layer = SessionManagerLayer::new(store)
             .with_secure(config.session_secure)
+            // 쿠키 속성을 기본값에 맡기지 않고 명시한다: JS에서 못 읽게(HttpOnly), SameSite는 설정(기본 Strict)
+            .with_http_only(true)
+            .with_same_site(if config.session_same_site_lax {
+                SameSite::Lax
+            } else {
+                SameSite::Strict
+            })
             .with_expiry(Expiry::OnInactivity(Duration::hours(
                 config.session_lifetime_hours,
             )));
@@ -815,7 +825,22 @@ impl App {
             .route("/readyz", get(readyz))
             .with_state(self.state);
 
-        app.merge(health).layer(middleware::from_fn(request_log))
+        // 보안 헤더는 헬스체크·정적 파일·에러 응답까지 전부 덮도록 가장 바깥에 둔다.
+        // 설정 검증은 AppConfig::init에서 끝났으므로 여기서는 실패하지 않는다.
+        let security = SecurityHeaders::build(&SecurityHeadersSettings {
+            enabled: config.security_headers,
+            frame_options: config.security_frame_options.clone(),
+            hsts_max_age_secs: config.security_hsts_max_age_secs,
+            csp: config.security_csp.clone(),
+            csp_report_only: config.security_csp_report_only,
+        })
+        .unwrap_or_else(|_| SecurityHeaders::disabled());
+
+        app.merge(health)
+            .layer(middleware::from_fn(move |req, next| {
+                security.clone().apply(req, next)
+            }))
+            .layer(middleware::from_fn(request_log))
     }
 
     pub async fn run(self, addr: &str) {
