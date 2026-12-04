@@ -173,6 +173,7 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ./target/release/aileno serve
 
 ## 문서
 
+- [`docs/book`](docs/book/src/SUMMARY.md) — **문서 사이트**(mdBook): 시작하기·API 레퍼런스·게시판 튜토리얼·배포 가이드. 로컬 빌드: `mdbook serve docs/book --open`
 - [`CLAUDE.md`](CLAUDE.md) — 개발 규칙·API 레퍼런스 (AI 코딩 지침서)
 - [`docs/PRD.md`](docs/PRD.md) — 제품 요구사항
 - [`docs/TRD.md`](docs/TRD.md) — 기술 설계

@@ -1,0 +1,197 @@
+# 게시판 만들기
+
+로그인한 사용자가 글을 쓰고, 누구나 목록·상세를 보는 게시판을 만듭니다. 목표는 **첫 CRUD를 1시간 안에** 완성하는 것입니다.
+[설치와 첫 실행](../guide/getting-started.md)을 마친 상태에서 시작합니다.
+
+## 1. 스캐폴딩
+
+생성기를 먼저 씁니다. 파일을 손으로 만들지 마세요.
+
+```bash
+cargo spark make:auth                      # 로그인/회원가입 + AuthFilter + users 마이그레이션
+cargo spark make:migration create_posts    # posts 테이블 스텁
+cargo spark make:model Post --table posts
+cargo spark make:controller Post
+```
+
+## 2. 테이블 정의
+
+생성된 `migrations/<ts>_create_posts.up.sql`에 컬럼을 추가합니다.
+
+```sql
+CREATE TABLE IF NOT EXISTS posts (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(150) NOT NULL,
+    content TEXT NOT NULL,
+    image_path VARCHAR(255) NOT NULL DEFAULT '',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
+`.down.sql`에는 `DROP TABLE IF EXISTS posts;`를 넣고 적용합니다.
+
+```bash
+cargo spark migrate
+```
+
+## 3. 모델
+
+`src/app/models/post.rs`의 필드를 테이블에 맞춥니다. `TIMESTAMP`는 `DateTime<Utc>`입니다.
+
+```rust
+use crate::framework::db::Model;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+    pub content: String,
+    pub image_path: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl Model for Post {
+    const TABLE: &'static str = "posts";
+}
+```
+
+## 4. 컨트롤러
+
+`src/app/controllers/post.rs`에 목록·작성 폼·저장·상세를 구현합니다.
+
+```rust
+use crate::app::models::post::Post;
+use crate::framework::core::{AppResult, Ctx};
+use crate::framework::db::Model;
+use axum::http::StatusCode;
+
+/// 목록 (페이지네이션)
+pub async fn index(ctx: Ctx) -> AppResult {
+    let (posts, pager) = Post::query().order_by("id", "DESC").paginate(&ctx, 10).await?;
+    ctx.view("posts/index.html", minijinja::context! { posts, pager })
+}
+
+/// 작성 폼
+pub async fn create(ctx: Ctx) -> AppResult {
+    ctx.view("posts/create.html", minijinja::context! {})
+}
+
+/// 저장 (검증 + 업로드 + INSERT + 플래시)
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("title=제목", "required|min_length[2]|max_length[150]"),
+        ("content=내용", "required|min_length[5]"),
+    ])
+    .await?;
+
+    let title = ctx.post("title").unwrap().to_string();
+    let content = ctx.post("content").unwrap().to_string();
+
+    let mut image_path = String::new();
+    if let Some(file) = ctx.file("thumbnail") {
+        if !file.filename.is_empty() {
+            if !file.is_valid_ext(&["jpg", "jpeg", "png", "gif", "webp"]) {
+                return ctx.api_fail(StatusCode::UNPROCESSABLE_ENTITY, "이미지 파일만 올릴 수 있습니다.");
+            }
+            image_path = file.store("uploads/posts").await?;
+        }
+    }
+
+    Post::insert(
+        &ctx.db,
+        &[("title", &title), ("content", &content), ("image_path", &image_path)],
+    )
+    .await?;
+
+    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
+    ctx.redirect("/posts")
+}
+
+/// 상세
+pub async fn show(ctx: Ctx) -> AppResult {
+    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let post = Post::find(&ctx.db, id)
+        .await?
+        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+    ctx.view("posts/show.html", minijinja::context! { post })
+}
+```
+
+> 컨트롤러 액션의 인자는 `ctx: Ctx` 하나, 반환은 `AppResult`입니다. `?`로 DB·템플릿 에러가 500으로 변환됩니다.
+
+## 5. 뷰
+
+`views/posts/create.html` — 모든 POST 폼에 `csrf_field()`가 필수입니다.
+
+```html
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<h2>새 글 작성</h2>
+
+{% if flash.error %}<div class="alert alert-danger">{{ flash.error }}</div>{% endif %}
+
+<form action="/posts/store" method="POST" enctype="multipart/form-data">
+  {{ csrf_field() | safe }}
+
+  <div>
+    <label>제목</label>
+    <input type="text" name="title" value="{{ old('title') }}">
+    {% if errors.title %}<small class="error">{{ errors.title }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>내용</label>
+    <textarea name="content">{{ old('content') }}</textarea>
+    {% if errors.content %}<small class="error">{{ errors.content }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>썸네일 이미지</label>
+    <input type="file" name="thumbnail" accept="image/*">
+  </div>
+
+  <button type="submit">등록하기</button>
+</form>
+{% endblock %}
+```
+
+`views/posts/index.html`에는 `{% for post in posts %}`로 목록을 그리고 마지막에 `{{ pager.links() | safe }}`를 둡니다.
+
+## 6. 라우트 등록
+
+생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`에 직접 추가합니다. 공개 라우트와 로그인이 필요한 그룹을 나눕니다.
+
+```rust
+use crate::app::filters::auth::AuthFilter;
+
+app.global_filter(rate_limit)
+    .global_filter(CsrfFilter::boxed())
+    .get("/", home)
+    .get("/posts", app::controllers::post::index)
+    .get("/posts/:id", app::controllers::post::show)
+    .group("/posts", &[AuthFilter::boxed()], |g| {
+        g.get("/create", app::controllers::post::create)
+            .post("/store", app::controllers::post::store)
+    })
+    .run(&config.bind_addr())
+    .await;
+```
+
+`/posts/:id`와 `/posts/create`가 겹치면 정적 경로가 우선합니다.
+
+## 7. 확인
+
+```bash
+cargo spark serve --watch
+cargo check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+`/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
+
+## 다음 단계
+
+- 수정·삭제를 추가하려면 `Post::update` / `Post::delete`와 `POST /posts/:id/delete` 라우트를 그룹에 등록하세요.
+- 목록이 느리면 [캐시](../reference/cache.md)의 `remember`로 감싸고 쓰기 때 `forget`하세요.
+- 알림 메일 같은 후속 작업은 [큐](../reference/queue.md)로 분리하세요.
