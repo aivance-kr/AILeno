@@ -295,9 +295,11 @@ impl JobQueue {
 
 /// 1, 2, 4, … 초(상한 1시간) 지수 백오프
 fn backoff_secs(attempts: u32) -> i64 {
-    1i64.checked_shl(attempts.saturating_sub(1))
-        .unwrap_or(MAX_BACKOFF_SECS)
-        .min(MAX_BACKOFF_SECS)
+    // 시프트 폭이 크면 음수/오버플로가 되므로 12회(4096초 > 상한) 이후는 바로 상한으로 고정
+    if attempts > 12 {
+        return MAX_BACKOFF_SECS;
+    }
+    (1i64 << attempts.saturating_sub(1)).min(MAX_BACKOFF_SECS)
 }
 
 fn truncate(error: &str) -> String {
@@ -463,6 +465,9 @@ mod tests {
         assert_eq!(backoff_secs(2), 2);
         assert_eq!(backoff_secs(4), 8);
         assert_eq!(backoff_secs(100), MAX_BACKOFF_SECS);
+        for attempts in [0, 13, 63, 64, 65, u32::MAX] {
+            assert!((1..=MAX_BACKOFF_SECS).contains(&backoff_secs(attempts)));
+        }
     }
 
     /// 조건이 참이 될 때까지 최대 15초 대기
