@@ -6,6 +6,7 @@ pub mod assets;
 pub mod cache;
 pub mod config;
 pub mod core;
+pub mod cors;
 pub mod csrf;
 pub mod db;
 pub mod jwt;

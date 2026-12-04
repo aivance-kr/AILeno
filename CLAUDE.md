@@ -181,7 +181,7 @@
 - 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
 
 ### ⑨ 설정 (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
+`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 
