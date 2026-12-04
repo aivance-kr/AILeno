@@ -853,18 +853,21 @@ impl App {
         })
         .unwrap_or_else(|_| SecurityHeaders::disabled());
 
-        let app = app
-            .merge(health)
-            .layer(middleware::from_fn(move |req, next| {
-                security.clone().apply(req, next)
-            }));
+        let app = app.merge(health);
 
-        // https 리다이렉트는 보안 헤더 바깥: 리다이렉트 응답에도 헤더가 붙고, 세션·필터 처리 전에 돌려보낸다.
+        // https 리다이렉트는 보안 헤더보다 안쪽: 리다이렉트·400 같은 조기 응답에도 보안 헤더가 붙도록
+        // 보안 헤더 레이어를 더 바깥에 둔다(axum은 나중에 건 레이어가 바깥).
         let app = if config.force_https {
-            app.layer(middleware::from_fn(force_https))
+            let hosts = Arc::new(config.force_https_hosts.clone());
+            app.layer(middleware::from_fn(move |req, next| {
+                force_https(hosts.clone(), req, next)
+            }))
         } else {
             app
         };
+        let app = app.layer(middleware::from_fn(move |req, next| {
+            security.clone().apply(req, next)
+        }));
         app.layer(middleware::from_fn(request_log))
     }
 

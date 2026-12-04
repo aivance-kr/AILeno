@@ -166,7 +166,7 @@
 
 ### ⑥ REST API · JWT
 - 응답: `ctx.api_ok(data, msg)`(200), `api_created`(201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)`(422).
-- 인증: `JwtAuthFilter::boxed()` 그룹 안에서 `ctx.auth_id()` -> `Option<i64>`. 토큰 발급: `create_jwt(user_id, email)?`(HS256 고정, 만료 `JWT_EXPIRE_HOURS`, 토큰마다 고유 `jti`). 로그아웃·탈취 대응으로 토큰을 폐기하려면 그룹에 `JwtAuthFilter::with_revocation(app.cache_handle())`를 쓰고 로그아웃 액션에서 `ctx.revoke_jwt().await?`를 호출한다(`boxed()`는 폐기 목록을 보지 않음. 운영은 `CACHE_DRIVER=redis` 권장). production의 `JWT_SECRET`은 32바이트 이상.
+- 인증: `JwtAuthFilter::boxed()` 그룹 안에서 `ctx.auth_id()` -> `Option<i64>`. 토큰 발급: `create_jwt(user_id, email)?`(HS256 고정, 만료 `JWT_EXPIRE_HOURS`, 토큰마다 고유 `jti`). 로그아웃·탈취 대응으로 토큰을 폐기하려면 그룹에 `JwtAuthFilter::with_revocation(app.cache_handle())`를 쓰고 로그아웃 액션에서 `ctx.revoke_jwt().await?`를 호출한다(`boxed()`는 폐기 목록을 보지 않음. 운영은 `CACHE_DRIVER=redis` 권장). 폐기 필터를 쓰면 `jti` 없는 예전 토큰은 거부된다(재로그인 필요). production의 `JWT_SECRET`은 32바이트 이상.
 - `/api` 하위 경로는 세션/CSRF/플래시를 사용하지 않는 무상태 영역으로 취급됩니다.
 
 ### ⑦ 실시간 · 큐 · 크론
@@ -181,7 +181,7 @@
 - 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
 
 ### ⑨ 설정 (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE`(strict|lax) `SECURITY_HEADERS`(기본 on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS`(production+SESSION_SECURE면 1년) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY`(기본 true) `FORCE_HTTPS`(프록시 뒤 `TRUST_PROXY=true`에서만) `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 true) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
+`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE`(strict|lax) `SECURITY_HEADERS`(기본 on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS`(production+SESSION_SECURE면 1년) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY`(기본 true) `FORCE_HTTPS`(프록시 뒤 `TRUST_PROXY=true`에서만, `FORCE_HTTPS_HOSTS` 필수) `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 true) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 

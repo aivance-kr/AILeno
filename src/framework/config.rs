@@ -114,6 +114,8 @@ pub struct AppConfig {
     pub jwt_revocation_fail_open: bool,
     /// http 요청을 https로 되돌릴지 (`FORCE_HTTPS`). 프록시 뒤(`TRUST_PROXY=true`)에서만 쓸 수 있다
     pub force_https: bool,
+    /// 리다이렉트를 허용하는 호스트 목록 (`FORCE_HTTPS_HOSTS`). `FORCE_HTTPS=true`면 필수
+    pub force_https_hosts: Vec<String>,
     pub jwt_expire_hours: i64,
 }
 
@@ -141,6 +143,15 @@ impl AppConfig {
             }
             let trust_proxy = env_bool("TRUST_PROXY", false);
             let force_https = env_bool("FORCE_HTTPS", false);
+            let force_https_hosts =
+                crate::framework::force_https::parse_hosts(&env("FORCE_HTTPS_HOSTS", ""));
+            if force_https {
+                if let Err(msg) = crate::framework::force_https::validate_hosts(&force_https_hosts)
+                {
+                    eprintln!("❌ {msg}");
+                    std::process::exit(1);
+                }
+            }
             if force_https && !trust_proxy {
                 eprintln!(
                     "❌ FORCE_HTTPS=true 는 TRUST_PROXY=true(TLS를 끝내는 프록시가 X-Forwarded-Proto를 붙이는 구성)에서만 쓸 수 있습니다."
@@ -236,6 +247,7 @@ impl AppConfig {
                 login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
                 trust_proxy,
                 force_https,
+                force_https_hosts,
                 cors_origins,
                 cors_credentials,
                 cors_max_age_secs,

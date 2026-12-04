@@ -60,10 +60,12 @@ pub fn verify_jwt(token: &str) -> Result<Claims, String> {
 }
 
 /// 토큰을 만료 시각까지 폐기한다. 폐기 표시는 토큰 잔여 수명만큼만 캐시에 남는다.
-/// `jti`가 없는 예전 토큰은 폐기할 수 없으므로 아무것도 하지 않는다.
+/// `jti`가 없는 예전 토큰은 폐기할 수 없으므로, 성공으로 착각하지 않도록 오류를 돌려준다.
 pub async fn revoke_jwt(cache: &Cache, claims: &Claims) -> Result<(), CacheError> {
     if claims.jti.is_empty() {
-        return Ok(());
+        return Err(CacheError(
+            "jti가 없는 토큰은 폐기할 수 없습니다. 다시 로그인해 새 토큰을 발급받으세요.".into(),
+        ));
     }
     let remaining = (claims.exp as i64 - Utc::now().timestamp()).max(1) as u64;
     cache
@@ -110,6 +112,12 @@ impl JwtAuthFilter {
     }
 
     pub fn with_revocation_policy(cache: Cache, fail_open: bool) -> BoxedFilter {
+        let cfg = AppConfig::get();
+        if cfg.cache_driver == crate::framework::config::CacheDriver::Memory && !cfg.is_dev() {
+            tracing::warn!(
+                "JWT 폐기 목록이 메모리 캐시에 저장됩니다: 재시작 시 사라지고 인스턴스 간 공유되지 않으며 상한 초과 시 퇴출될 수 있습니다. 운영에서는 CACHE_DRIVER=redis를 쓰세요."
+            );
+        }
         std::sync::Arc::new(Self {
             revocation: Some(Revocation { cache, fail_open }),
         })
@@ -132,6 +140,10 @@ impl Filter for JwtAuthFilter {
         match verify_jwt(token) {
             Ok(claims) => {
                 if let Some(rev) = &self.revocation {
+                    // 폐기할 수 없는 토큰(jti 없음)은 폐기 기능을 켠 이상 신뢰하지 않는다
+                    if claims.jti.is_empty() {
+                        return Err(unauthorized("재로그인이 필요합니다."));
+                    }
                     match is_jwt_revoked(&rev.cache, &claims.jti).await {
                         Ok(false) => {}
                         Ok(true) => return Err(unauthorized("폐기된 토큰입니다.")),
@@ -260,8 +272,35 @@ mod tests {
         let cache = Cache::memory();
         let mut c = claims(3600);
         c.jti = String::new();
-        revoke_jwt(&cache, &c).await.unwrap();
-        assert!(!is_jwt_revoked(&cache, &c.jti).await.unwrap());
+        assert!(revoke_jwt(&cache, &c).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn filter_with_revocation_rejects_token_without_jti() {
+        use axum::http::header::AUTHORIZATION;
+        let secret = AppConfig::get().jwt_secret.clone();
+        let legacy = serde_json::json!({
+            "sub": 1, "email": "a@b.co", "exp": Utc::now().timestamp() + 3600
+        });
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &legacy,
+            &EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap();
+        let mut req = axum::http::Request::builder()
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let session = AppSession::for_test();
+
+        let strict = JwtAuthFilter::with_revocation_policy(Cache::memory(), false);
+        assert!(strict.before(&mut req, &session).await.is_err());
+        // 폐기 기능을 안 쓰는 기본 필터는 예전 토큰도 만료까지 허용
+        assert!(JwtAuthFilter::boxed()
+            .before(&mut req, &session)
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
