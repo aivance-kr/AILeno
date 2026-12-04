@@ -33,6 +33,8 @@ fn is_dev_env(app_env: &str) -> bool {
     )
 }
 
+/// production JWT_SECRET 최소 길이(HS256 키로 충분한 엔트로피)
+const MIN_PROD_JWT_SECRET_LEN: usize = 32;
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
 
 /// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql`)
@@ -108,6 +110,12 @@ pub struct AppConfig {
     pub cors_max_age_secs: u64,
     pub max_body_mb: usize,
     pub jwt_secret: String,
+    /// 폐기 목록 조회 실패 시 JWT 인증을 통과시킬지 (`JWT_REVOCATION_FAIL_OPEN`, 기본: 개발 환경만 true)
+    pub jwt_revocation_fail_open: bool,
+    /// http 요청을 https로 되돌릴지 (`FORCE_HTTPS`). 프록시 뒤(`TRUST_PROXY=true`)에서만 쓸 수 있다
+    pub force_https: bool,
+    /// 리다이렉트를 허용하는 호스트 목록 (`FORCE_HTTPS_HOSTS`). `FORCE_HTTPS=true`면 필수
+    pub force_https_hosts: Vec<String>,
     pub jwt_expire_hours: i64,
 }
 
@@ -124,6 +132,29 @@ impl AppConfig {
             if is_prod && jwt_secret == DEV_JWT_SECRET {
                 eprintln!(
                     "❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다."
+                );
+                std::process::exit(1);
+            }
+            if is_prod && jwt_secret.len() < MIN_PROD_JWT_SECRET_LEN {
+                eprintln!(
+                    "❌ 치명적 오류: production의 JWT_SECRET은 {MIN_PROD_JWT_SECRET_LEN}바이트 이상이어야 합니다. (예: openssl rand -base64 48)"
+                );
+                std::process::exit(1);
+            }
+            let trust_proxy = env_bool("TRUST_PROXY", false);
+            let force_https = env_bool("FORCE_HTTPS", false);
+            let force_https_hosts =
+                crate::framework::force_https::parse_hosts(&env("FORCE_HTTPS_HOSTS", ""));
+            if force_https {
+                if let Err(msg) = crate::framework::force_https::validate_hosts(&force_https_hosts)
+                {
+                    eprintln!("❌ {msg}");
+                    std::process::exit(1);
+                }
+            }
+            if force_https && !trust_proxy {
+                eprintln!(
+                    "❌ FORCE_HTTPS=true 는 TRUST_PROXY=true(TLS를 끝내는 프록시가 X-Forwarded-Proto를 붙이는 구성)에서만 쓸 수 있습니다."
                 );
                 std::process::exit(1);
             }
@@ -214,12 +245,15 @@ impl AppConfig {
                 rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", is_dev),
                 login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
                 login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
-                trust_proxy: env_bool("TRUST_PROXY", false),
+                trust_proxy,
+                force_https,
+                force_https_hosts,
                 cors_origins,
                 cors_credentials,
                 cors_max_age_secs,
                 max_body_mb: env_num("MAX_BODY_MB", 20),
                 jwt_secret,
+                jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),
                 jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
                 app_env,
             }

@@ -5,6 +5,7 @@ use crate::framework::{
     cors::build_cors_layer,
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
+    force_https::force_https,
     jwt::Claims,
     observability::{healthz, readyz, request_log},
     rate_limit::client_ip,
@@ -148,6 +149,14 @@ pub struct AppSession {
 }
 
 impl AppSession {
+    /// 필터 단위 테스트용 빈 세션
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Self {
+            inner: Session::new(None, Arc::new(MemoryStore::default()), None),
+        }
+    }
+
     pub async fn set<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
         Ok(self.inner.insert(key, value).await?)
     }
@@ -383,6 +392,14 @@ impl Ctx {
     /// JWT 인증된 사용자 ID (`JwtAuthFilter` 통과 시)
     pub fn auth_id(&self) -> Option<i64> {
         self.jwt_user.as_ref().map(|c| c.sub)
+    }
+
+    /// 현재 요청의 JWT를 만료 시각까지 폐기한다(API 로그아웃). `JwtAuthFilter::with_revocation`과 함께 쓴다.
+    pub async fn revoke_jwt(&self) -> Result<(), AppError> {
+        if let Some(claims) = &self.jwt_user {
+            crate::framework::jwt::revoke_jwt(&self.cache, claims).await?;
+        }
+        Ok(())
     }
 
     /// JSON 본문을 구조체로 역직렬화
@@ -836,11 +853,22 @@ impl App {
         })
         .unwrap_or_else(|_| SecurityHeaders::disabled());
 
-        app.merge(health)
-            .layer(middleware::from_fn(move |req, next| {
-                security.clone().apply(req, next)
+        let app = app.merge(health);
+
+        // https 리다이렉트는 보안 헤더보다 안쪽: 리다이렉트·400 같은 조기 응답에도 보안 헤더가 붙도록
+        // 보안 헤더 레이어를 더 바깥에 둔다(axum은 나중에 건 레이어가 바깥).
+        let app = if config.force_https {
+            let hosts = Arc::new(config.force_https_hosts.clone());
+            app.layer(middleware::from_fn(move |req, next| {
+                force_https(hosts.clone(), req, next)
             }))
-            .layer(middleware::from_fn(request_log))
+        } else {
+            app
+        };
+        let app = app.layer(middleware::from_fn(move |req, next| {
+            security.clone().apply(req, next)
+        }));
+        app.layer(middleware::from_fn(request_log))
     }
 
     pub async fn run(self, addr: &str) {
