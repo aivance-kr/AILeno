@@ -33,29 +33,95 @@ use std::{
 const UNKNOWN_IP: &str = "unknown";
 /// `unknown` 폴백 오류 로그를 프로세스당 1회만 남기기 위한 표식
 static UNKNOWN_IP_LOGGED: AtomicBool = AtomicBool::new(false);
-/// 캐시 쓰기 장애 시 잠금을 유지하는 프로세스 로컬 폴백 (계정+IP → 잠금 만료 시각).
+/// 캐시 장애 시 로그인 잠금을 유지하는 프로세스 로컬 폴백 (계정+IP → 상태).
 /// 읽기만 살아 있는 부분 장애에서도 `check()`가 거부하도록 한다.
-static FALLBACK_LOCKS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
-/// 폴백 잠금 최대 개수 (공격자가 키를 늘려 메모리를 소진시키는 것 방지)
+static FALLBACK_LOCKS: Mutex<Option<HashMap<String, FallbackEntry>>> = Mutex::new(None);
+/// 폴백 항목 최대 개수 (공격자가 키를 늘려 메모리를 소진시키는 것 방지)
 const MAX_FALLBACK_LOCKS: usize = 10_000;
+/// 폴백 잠금 최대 지속 시간(초). 일시적 캐시 장애가 장시간 잠금으로 번지지 않게 한다
+const FALLBACK_LOCK_CAP_SECS: u64 = 60;
 
-fn fallback_lock(id: &str, until: u64) {
+#[derive(Default, Clone, Copy)]
+struct FallbackEntry {
+    fails: u32,
+    window_until: u64,
+    lock_until: u64,
+}
+
+/// 맵에 항목을 넣는다. 가득이면 만료분을 정리하고, 그래도 가득이면 잠기지 않은 카운터 중
+/// 윈도우 만료가 가장 이른 것을 밀어낸다. **활성 잠금은 절대 밀어내지 않는다** — 밀어낼 수 있는
+/// 항목이 없으면 새 항목을 버리고 error 로그를 남긴다(공격자가 키를 대량 생성해 잠금을 푸는 것 방지).
+fn insert_bounded(
+    map: &mut HashMap<String, FallbackEntry>,
+    id: &str,
+    entry: FallbackEntry,
+    now: u64,
+    max: usize,
+) {
+    if map.len() >= max && !map.contains_key(id) {
+        map.retain(|_, e| e.lock_until > now || e.window_until > now);
+        if map.len() >= max {
+            let victim = map
+                .iter()
+                .filter(|(_, e)| e.lock_until <= now)
+                .min_by_key(|(_, e)| e.window_until)
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(key) => {
+                    map.remove(&key);
+                }
+                None => {
+                    tracing::error!("로그인 폴백 표가 활성 잠금으로 가득 차 새 항목을 버림");
+                    return;
+                }
+            }
+        }
+    }
+    map.insert(id.to_string(), entry);
+}
+
+/// 폴백 잠금 설치(임계치 도달이 확인된 경우). 지속 시간은 상한으로 제한한다.
+fn fallback_lock(id: &str, lock_secs: u64) -> u64 {
+    let now = now_secs();
+    let secs = lock_secs.min(FALLBACK_LOCK_CAP_SECS);
     let mut guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
+    let mut entry = map.get(id).copied().unwrap_or_default();
+    entry.lock_until = now + secs;
+    insert_bounded(map, id, entry, now, MAX_FALLBACK_LOCKS);
+    secs
+}
+
+/// 캐시에 실패를 기록하지 못할 때의 로컬 카운터. 한도에 도달해 잠기면 `Some(잠금 초)`.
+fn fallback_record_failure(
+    id: &str,
+    max_attempts: u32,
+    window_secs: u64,
+    lock_secs: u64,
+) -> Option<u64> {
     let now = now_secs();
-    if map.len() >= MAX_FALLBACK_LOCKS {
-        map.retain(|_, until| *until > now);
+    let mut guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    let mut entry = map.get(id).copied().unwrap_or_default();
+    if entry.window_until <= now {
+        entry.fails = 0;
+        entry.window_until = now + window_secs;
     }
-    if map.len() < MAX_FALLBACK_LOCKS || map.contains_key(id) {
-        map.insert(id.to_string(), until);
+    entry.fails += 1;
+    let locked = entry.fails >= max_attempts;
+    let secs = lock_secs.min(FALLBACK_LOCK_CAP_SECS);
+    if locked {
+        entry.lock_until = now + secs;
     }
+    insert_bounded(map, id, entry, now, MAX_FALLBACK_LOCKS);
+    locked.then_some(secs)
 }
 
 /// 폴백 잠금이 걸려 있으면 남은 초
 fn fallback_remaining(id: &str) -> Option<u64> {
     let guard = FALLBACK_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    let until = *guard.as_ref()?.get(id)?;
-    let remaining = until.saturating_sub(now_secs());
+    let entry = guard.as_ref()?.get(id)?;
+    let remaining = entry.lock_until.saturating_sub(now_secs());
     (remaining > 0).then_some(remaining)
 }
 
@@ -65,6 +131,7 @@ fn fallback_clear(id: &str) {
         map.remove(id);
     }
 }
+
 /// 로그인 계정 키 최대 길이 (긴 입력으로 캐시 키가 비대해지는 것 방지)
 const MAX_ACCOUNT_LEN: usize = 100;
 
@@ -312,7 +379,8 @@ impl LoginThrottle {
         }
     }
 
-    /// 실패를 기록한다. 이번 실패로 한도에 도달해 잠기면 `Some(잠금 초)`. 캐시 쓰기 오류도 `Some`(fail-closed).
+    /// 실패를 기록한다. 이번 실패로 한도에 도달해 잠기면 `Some(잠금 초)`.
+    /// 캐시 쓰기 오류 시에는 로컬 폴백 카운터가 한도에 도달했을 때만 잠근다(최대 60초).
     pub async fn record_failure(&self, account: &str, ip: &str) -> Option<u64> {
         let id = Self::id(account, ip);
         let count = match self
@@ -322,10 +390,18 @@ impl LoginThrottle {
         {
             Ok(n) => n,
             Err(e) => {
-                // 쓰기 장애로 실패가 누적되지 않으면 잠금이 무력화되므로 fail-closed
-                tracing::error!(error = %e, "로그인 실패 기록 오류 → 잠금 처리(fail-closed)");
-                fallback_lock(&id, now_secs() + self.lock_secs);
-                return Some(self.lock_secs);
+                // 쓰기 장애로 실패가 누적되지 않으면 잠금이 무력화되므로 로컬 카운터로 대신 센다.
+                // IP를 알 수 없으면(모든 클라이언트가 한 키로 묶임) 오잠금을 막기 위해 적용하지 않는다
+                tracing::error!(error = %e, "로그인 실패 기록 오류 → 로컬 폴백 카운터");
+                if ip == UNKNOWN_IP {
+                    return None;
+                }
+                return fallback_record_failure(
+                    &id,
+                    self.max_attempts,
+                    self.window_secs,
+                    self.lock_secs,
+                );
             }
         };
         if count < i64::from(self.max_attempts) {
@@ -337,9 +413,11 @@ impl LoginThrottle {
             .set(&format!("login:lock:{id}"), &until, self.lock_secs)
             .await
         {
-            tracing::error!(error = %e, "로그인 잠금 설정 오류 → 잠금 처리(fail-closed)");
-            fallback_lock(&id, until);
-            return Some(self.lock_secs);
+            tracing::error!(error = %e, "로그인 잠금 설정 오류 → 로컬 폴백 잠금");
+            if ip == UNKNOWN_IP {
+                return None;
+            }
+            return Some(fallback_lock(&id, self.lock_secs));
         }
         tracing::warn!(ip = %ip, "로그인 시도 초과 → 일시 잠금");
         Some(self.lock_secs)
@@ -528,7 +606,10 @@ mod tests {
         let t = LoginThrottle::new(Cache::new(BrokenStore), 3, 60, 30);
         // 폴백 잠금은 프로세스 전역이라 다른 테스트와 겹치지 않는 고유 키를 쓴다
         assert_eq!(t.check("broken@x.com", "9.9.0.1").await, Some(30));
-        // 쓰기만 장애여도 실패 기록이 잠금으로 처리된다
+        // 쓰기까지 장애여도 로컬 카운터가 한도(3회)에 도달하면 잠금
+        for _ in 0..2 {
+            assert_eq!(t.record_failure("broken@x.com", "9.9.0.1").await, None);
+        }
         assert_eq!(t.record_failure("broken@x.com", "9.9.0.1").await, Some(30));
     }
 
@@ -565,20 +646,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_only_outage_keeps_lock_via_local_fallback() {
-        let t = LoginThrottle::new(Cache::new(WriteOnlyBrokenStore), 3, 60, 30);
-        // 읽기는 성공하므로 장애 전에는 통과
-        assert_eq!(t.check("wo@x.com", "9.9.9.1").await, None);
-        assert_eq!(t.record_failure("wo@x.com", "9.9.9.1").await, Some(30));
-        // 이후 check()가 로컬 폴백으로 거부
-        let remaining = t.check("wo@x.com", "9.9.9.1").await.unwrap();
-        assert!((1..=30).contains(&remaining));
+    async fn write_only_outage_locks_only_after_threshold_and_caps_duration() {
+        let t = LoginThrottle::new(Cache::new(WriteOnlyBrokenStore), 3, 60, 900);
+        let (acct, ip) = ("wo@x.com", "9.9.9.1");
+        // 읽기는 성공하므로 장애 전에는 통과, 한도 전까지는 잠그지 않는다
+        assert_eq!(t.check(acct, ip).await, None);
+        assert_eq!(t.record_failure(acct, ip).await, None);
+        assert_eq!(t.record_failure(acct, ip).await, None);
+        assert_eq!(t.check(acct, ip).await, None);
+        // 3번째 실패에서 폴백 잠금, 지속 시간은 60초 상한
+        assert_eq!(t.record_failure(acct, ip).await, Some(60));
+        let remaining = t.check(acct, ip).await.unwrap();
+        assert!((1..=60).contains(&remaining));
         // 다른 계정·IP는 영향 없음
-        assert_eq!(t.check("other@x.com", "9.9.9.1").await, None);
-        assert_eq!(t.check("wo@x.com", "9.9.9.2").await, None);
+        assert_eq!(t.check("other@x.com", ip).await, None);
+        assert_eq!(t.check(acct, "9.9.9.2").await, None);
         // 성공 로그인으로 해제
-        t.clear("wo@x.com", "9.9.9.1").await;
-        assert_eq!(t.check("wo@x.com", "9.9.9.1").await, None);
+        t.clear(acct, ip).await;
+        assert_eq!(t.check(acct, ip).await, None);
+    }
+
+    #[tokio::test]
+    async fn write_outage_does_not_lock_unknown_ip() {
+        let t = LoginThrottle::new(Cache::new(WriteOnlyBrokenStore), 1, 60, 30);
+        assert_eq!(t.record_failure("u@x.com", UNKNOWN_IP).await, None);
+        assert_eq!(t.check("u@x.com", UNKNOWN_IP).await, None);
+    }
+
+    #[test]
+    fn insert_bounded_never_evicts_active_locks() {
+        let now = 1_000;
+        let locked = |lock_until| FallbackEntry {
+            fails: 3,
+            window_until: now + 100,
+            lock_until,
+        };
+        let counter = |window_until| FallbackEntry {
+            fails: 1,
+            window_until,
+            lock_until: 0,
+        };
+        // 잠기지 않은 카운터(윈도우 만료가 가장 이른 것)부터 밀려난다
+        let mut map = HashMap::new();
+        insert_bounded(&mut map, "lock", locked(now + 50), now, 3);
+        insert_bounded(&mut map, "c1", counter(now + 30), now, 3);
+        insert_bounded(&mut map, "c2", counter(now + 60), now, 3);
+        insert_bounded(&mut map, "new", locked(now + 20), now, 3);
+        assert!(map.contains_key("lock") && map.contains_key("new"));
+        assert!(!map.contains_key("c1") && map.contains_key("c2"));
+
+        // 전부 활성 잠금이면 기존 잠금을 지키고 새 항목을 버린다
+        let mut map = HashMap::new();
+        insert_bounded(&mut map, "a", locked(now + 10), now, 2);
+        insert_bounded(&mut map, "b", locked(now + 50), now, 2);
+        insert_bounded(&mut map, "c", locked(now + 30), now, 2);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("a") && map.contains_key("b") && !map.contains_key("c"));
+        // 이미 있는 키는 갱신된다
+        insert_bounded(&mut map, "a", locked(now + 90), now, 2);
+        assert_eq!(map["a"].lock_until, now + 90);
     }
 
     #[tokio::test]
