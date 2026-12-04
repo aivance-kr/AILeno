@@ -1,11 +1,16 @@
 use crate::framework::{
     assets::{configure_jinja_loader, serve_public},
+    cache::Cache,
     config::{AppConfig, SessionDriver},
+    cors::build_cors_layer,
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     db::MIGRATOR,
+    force_https::force_https,
     jwt::Claims,
     observability::{healthz, readyz, request_log},
+    rate_limit::client_ip,
     realtime::RealtimeHub,
+    security_headers::{SecurityHeaders, SecurityHeadersSettings},
     session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
@@ -35,7 +40,9 @@ use std::{
     sync::Arc,
 };
 use time::Duration;
-use tower_sessions::{Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore};
+use tower_sessions::{
+    cookie::SameSite, Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore,
+};
 
 // ───────────────────────────── 에러 ─────────────────────────────
 
@@ -113,6 +120,7 @@ app_error_from_display!(
     jsonwebtoken::errors::Error,
     argon2::password_hash::Error,
     tower_sessions::session::Error,
+    crate::framework::cache::CacheError,
 );
 
 impl From<Response> for AppError {
@@ -141,6 +149,14 @@ pub struct AppSession {
 }
 
 impl AppSession {
+    /// 필터 단위 테스트용 빈 세션
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Self {
+            inner: Session::new(None, Arc::new(MemoryStore::default()), None),
+        }
+    }
+
     pub async fn set<T: Serialize>(&self, key: &str, value: T) -> Result<(), AppError> {
         Ok(self.inner.insert(key, value).await?)
     }
@@ -185,6 +201,7 @@ pub struct AppState {
     pub db: MySqlPool,
     pub realtime: RealtimeHub,
     pub queue: JobQueue,
+    pub cache: Cache,
 }
 
 #[cfg(not(debug_assertions))]
@@ -218,6 +235,9 @@ impl AppState {
 pub struct Ctx {
     pub state: AppState,
     pub db: MySqlPool,
+    pub cache: Cache,
+    /// 클라이언트 IP (`TRUST_PROXY=true`면 `X-Forwarded-For` 첫 값, 아니면 소켓 주소, 불명이면 "unknown")
+    pub ip: String,
     pub method: Method,
     pub path: String,
     pub referer: Option<String>,
@@ -374,6 +394,14 @@ impl Ctx {
         self.jwt_user.as_ref().map(|c| c.sub)
     }
 
+    /// 현재 요청의 JWT를 만료 시각까지 폐기한다(API 로그아웃). `JwtAuthFilter::with_revocation`과 함께 쓴다.
+    pub async fn revoke_jwt(&self) -> Result<(), AppError> {
+        if let Some(claims) = &self.jwt_user {
+            crate::framework::jwt::revoke_jwt(&self.cache, claims).await?;
+        }
+        Ok(())
+    }
+
     /// JSON 본문을 구조체로 역직렬화
     pub fn json_input<T: DeserializeOwned>(&self) -> Result<T, AppError> {
         let body = self
@@ -433,7 +461,7 @@ impl Ctx {
     }
 
     /// 백그라운드 작업 큐에 투입 (즉시 반환)
-    pub async fn dispatch<J: Job>(&self, job: J) {
+    pub async fn dispatch<J: Job + Serialize + DeserializeOwned>(&self, job: J) {
         self.state.queue.dispatch(job).await;
     }
 }
@@ -451,6 +479,11 @@ impl FromRequest<AppState> for Ctx {
 
         let method = parts.method.clone();
         let path = parts.uri.path().to_string();
+        let ip = client_ip(
+            &parts.headers,
+            &parts.extensions,
+            AppConfig::get().trust_proxy,
+        );
         let referer = parts
             .headers
             .get(header::REFERER)
@@ -547,6 +580,8 @@ impl FromRequest<AppState> for Ctx {
         Ok(Ctx {
             state: state.clone(),
             db: state.db.clone(),
+            cache: state.cache.clone(),
+            ip,
             method,
             path,
             referer,
@@ -626,21 +661,36 @@ impl App {
             MIGRATOR.run(&db).await?;
         }
 
-        Ok(Self::with_pool(config, db))
+        let cache = Cache::from_config(config)
+            .await
+            .map_err(|e| sqlx::Error::Configuration(e.to_string().into()))?;
+        tracing::info!(driver = ?config.cache_driver, "캐시 초기화");
+
+        Ok(Self::with_pool(config, db).cache(cache))
+    }
+
+    /// 현재 캐시 핸들(`RateLimitFilter` 등 캐시를 쓰는 필터 생성용).
+    pub fn cache_handle(&self) -> Cache {
+        self.state.cache.clone()
+    }
+
+    /// 캐시 저장소를 교체한다(기본: 메모리).
+    pub fn cache(mut self, cache: Cache) -> Self {
+        self.state.cache = cache;
+        self
     }
 
     /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
-    /// 큐 워커를 가동하므로 tokio 런타임 안에서 호출해야 한다.
+    /// 큐 워커는 최종 라우터를 만들 때(`into_router*`/`run`) 가동되므로, 그 전에 `register_job`을 마칠 수 있다.
     pub fn with_pool(config: &AppConfig, db: MySqlPool) -> Self {
-        let (queue, receiver) = JobQueue::channel(1024);
+        let queue = JobQueue::new(db.clone());
         let state = AppState {
             view_dir: config.view_dir.clone(),
             db,
             realtime: RealtimeHub::new(1024),
             queue,
+            cache: Cache::memory(),
         };
-        spawn_worker(receiver, state.clone());
-
         let router = Router::new().route("/public/*path", get(serve_public));
 
         Self {
@@ -648,6 +698,17 @@ impl App {
             state,
             global_filters: Vec::new(),
         }
+    }
+
+    /// 영속 큐 핸들(테스트·부팅 코드에서 직접 투입할 때).
+    pub fn queue_handle(&self) -> JobQueue {
+        self.state.queue.clone()
+    }
+
+    /// 작업 종류를 등록한다. 재시작 후 큐에 남은 작업을 역직렬화해 실행하려면 부팅 시 반드시 호출한다.
+    pub fn register_job<J: Job + DeserializeOwned>(self) -> Self {
+        self.state.queue.register::<J>();
+        self
     }
 
     /// 템플릿 디렉터리를 바꾼다(테스트용 임시 뷰 등).
@@ -743,8 +804,17 @@ impl App {
     /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
     pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
+        // 등록(register_job)이 끝난 뒤에 워커를 가동해야 재시작 직후 작업이 미등록으로 실패하지 않는다
+        spawn_worker(self.state.queue.clone(), self.state.clone());
         let session_layer = SessionManagerLayer::new(store)
             .with_secure(config.session_secure)
+            // 쿠키 속성을 기본값에 맡기지 않고 명시한다: JS에서 못 읽게(HttpOnly), SameSite는 설정(기본 Strict)
+            .with_http_only(true)
+            .with_same_site(if config.session_same_site_lax {
+                SameSite::Lax
+            } else {
+                SameSite::Strict
+            })
             .with_expiry(Expiry::OnInactivity(Duration::hours(
                 config.session_lifetime_hours,
             )));
@@ -752,8 +822,19 @@ impl App {
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
-            .layer(session_layer)
-            .with_state(self.state.clone());
+            .layer(session_layer);
+
+        // CORS는 필터·세션 바깥에 둔다: preflight(OPTIONS)가 CSRF/rate limit에 막히지 않도록.
+        // 설정 검증은 AppConfig::init에서 끝났으므로 여기서는 실패하지 않는다.
+        let app = match build_cors_layer(
+            &config.cors_origins,
+            config.cors_credentials,
+            config.cors_max_age_secs,
+        ) {
+            Ok(Some(cors)) => app.layer(cors),
+            _ => app,
+        }
+        .with_state(self.state.clone());
 
         // 헬스체크는 전역 필터(CSRF 등)·세션 밖에 둔다: 프로브가 세션/쿠키를 만들지 않도록.
         let health = Router::new()
@@ -761,7 +842,33 @@ impl App {
             .route("/readyz", get(readyz))
             .with_state(self.state);
 
-        app.merge(health).layer(middleware::from_fn(request_log))
+        // 보안 헤더는 헬스체크·정적 파일·에러 응답까지 전부 덮도록 가장 바깥에 둔다.
+        // 설정 검증은 AppConfig::init에서 끝났으므로 여기서는 실패하지 않는다.
+        let security = SecurityHeaders::build(&SecurityHeadersSettings {
+            enabled: config.security_headers,
+            frame_options: config.security_frame_options.clone(),
+            hsts_max_age_secs: config.security_hsts_max_age_secs,
+            csp: config.security_csp.clone(),
+            csp_report_only: config.security_csp_report_only,
+        })
+        .unwrap_or_else(|_| SecurityHeaders::disabled());
+
+        let app = app.merge(health);
+
+        // https 리다이렉트는 보안 헤더보다 안쪽: 리다이렉트·400 같은 조기 응답에도 보안 헤더가 붙도록
+        // 보안 헤더 레이어를 더 바깥에 둔다(axum은 나중에 건 레이어가 바깥).
+        let app = if config.force_https {
+            let hosts = Arc::new(config.force_https_hosts.clone());
+            app.layer(middleware::from_fn(move |req, next| {
+                force_https(hosts.clone(), req, next)
+            }))
+        } else {
+            app
+        };
+        let app = app.layer(middleware::from_fn(move |req, next| {
+            security.clone().apply(req, next)
+        }));
+        app.layer(middleware::from_fn(request_log))
     }
 
     pub async fn run(self, addr: &str) {
@@ -808,7 +915,9 @@ impl App {
             name = %config.app_name,
             "서버 시작: http://{addr}"
         );
-        if let Err(e) = axum::serve(listener, app).await {
+        // 클라이언트 소켓 주소(ConnectInfo)를 노출해 rate limit 이 IP 를 식별하게 한다
+        let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        if let Err(e) = axum::serve(listener, service).await {
             tracing::error!(error = %e, "서버 오류");
         }
     }

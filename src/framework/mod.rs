@@ -3,13 +3,18 @@
 #![allow(dead_code)]
 
 pub mod assets;
+pub mod cache;
 pub mod config;
 pub mod core;
+pub mod cors;
 pub mod csrf;
 pub mod db;
+pub mod force_https;
 pub mod jwt;
 pub mod observability;
+pub mod rate_limit;
 pub mod realtime;
+pub mod security_headers;
 pub mod session_store;
 pub mod upload;
 pub mod validation;

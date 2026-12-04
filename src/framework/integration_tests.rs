@@ -6,10 +6,11 @@
 
 use crate::framework::{
     config::AppConfig,
-    core::{App, AppResult, AppSession, Ctx, Filter},
+    core::{App, AppError, AppResult, AppSession, Ctx, Filter},
     csrf::CsrfFilter,
     db::{rollback_latest, Model},
     jwt::{create_jwt, JwtAuthFilter},
+    rate_limit::LoginThrottle,
     testing::{test_db, FilePart, TestClient, TestDb},
 };
 use argon2::{
@@ -117,6 +118,14 @@ async fn register(ctx: Ctx) -> AppResult {
 async fn login(ctx: Ctx) -> AppResult {
     let email = ctx.post("email").cloned().unwrap_or_default();
     let password = ctx.post("password").cloned().unwrap_or_default();
+    // 스캐폴딩(make:auth)과 같은 로그인 시도 제한 흐름 (테스트는 윈도우 내 3회까지 허용)
+    let throttle = LoginThrottle::new(ctx.cache.clone(), 3, 60);
+    if throttle.attempt(&email, &ctx.ip).await.is_err() {
+        ctx.session
+            .set_flashdata("error", "로그인 시도가 너무 많습니다.")
+            .await?;
+        return ctx.redirect("/form");
+    }
     let user = User::query()
         .where_eq("email", &email)
         .first(&ctx.db)
@@ -136,6 +145,7 @@ async fn login(ctx: Ctx) -> AppResult {
             .await?;
         return ctx.redirect("/form");
     };
+    throttle.clear(&email, &ctx.ip).await;
     ctx.session.set("user_id", user.id).await?;
     ctx.redirect("/dashboard")
 }
@@ -164,6 +174,22 @@ async fn items(ctx: Ctx) -> AppResult {
         .paginate(&ctx, 2)
         .await?;
     ctx.view("items.html", context! { items, pager })
+}
+
+/// 캐시 통합 검증용: 첫 호출만 DB를 세고, 이후엔 캐시를 반환한다
+async fn cached_count(ctx: Ctx) -> AppResult {
+    let count: i64 = ctx
+        .cache
+        .remember("items:count", 60, || async {
+            Ok::<_, AppError>(Item::query().get(&ctx.db).await?.len() as i64)
+        })
+        .await?;
+    ctx.json(json!({ "count": count }))
+}
+
+async fn cache_invalidate(ctx: Ctx) -> AppResult {
+    ctx.cache.forget("items:count").await?;
+    ctx.json(json!({ "ok": true }))
 }
 
 async fn api_me(ctx: Ctx) -> AppResult {
@@ -216,6 +242,8 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/logout", logout)
         .post("/upload", upload)
         .get("/items", items)
+        .get("/cached-count", cached_count)
+        .get("/cache-forget", cache_invalidate)
         .group("/dashboard", &[AuthFilter::boxed()], |g| {
             g.get("/", dashboard)
         })
@@ -254,6 +282,44 @@ const VALID_USER: [(&str, &str); 4] = [
     ("password", "secret123"),
     ("password_confirm", "secret123"),
 ];
+
+#[tokio::test]
+async fn login_locks_after_repeated_failures_and_success_clears() {
+    let mut app = app!();
+    app.client.peer("10.1.1.1:4000");
+    app.client.post_form("/register", &VALID_USER).await;
+
+    let login = |pw: &'static str| [("email", "gil@example.com"), ("password", pw)];
+    // 2회 실패 후 성공하면 카운터가 초기화된다
+    for _ in 0..2 {
+        app.client.post_form("/login", &login("bad")).await;
+    }
+    let ok = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(ok.location(), Some("/dashboard"));
+    app.client.get("/logout").await;
+
+    // 3회 연속 실패 → 잠금: 올바른 비밀번호도 거부
+    for _ in 0..3 {
+        app.client.post_form("/login", &login("bad")).await;
+    }
+    let locked = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(locked.location(), Some("/form"));
+    assert!(app
+        .client
+        .get("/form")
+        .await
+        .text()
+        .contains("너무 많습니다"));
+    assert_eq!(
+        app.client.get("/dashboard").await.location(),
+        Some("/login")
+    );
+
+    // 다른 IP에서는 로그인 가능
+    app.client.peer("10.2.2.2:4000");
+    let other = app.client.post_form("/login", &login("secret123")).await;
+    assert_eq!(other.location(), Some("/dashboard"));
+}
 
 #[tokio::test]
 async fn register_login_logout_flow() {
@@ -380,6 +446,24 @@ async fn follow_redirects_option_lands_on_final_page() {
         .await;
     assert_eq!(res.status, StatusCode::OK);
     assert!(res.text().contains("저장되었습니다."));
+}
+
+#[tokio::test]
+async fn ctx_cache_serves_stale_until_forgotten() {
+    let mut app = app!();
+    let count = |res: &crate::framework::testing::TestResponse| {
+        serde_json::from_str::<serde_json::Value>(&res.text()).unwrap()["count"].as_i64()
+    };
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(0));
+
+    Item::insert(&app.db.pool, &[("title", "새 항목")])
+        .await
+        .unwrap();
+    // 캐시된 값이 남아 있다
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(0));
+    // 무효화하면 갱신된다
+    app.client.get("/cache-forget").await;
+    assert_eq!(count(&app.client.get("/cached-count").await), Some(1));
 }
 
 // ───────────────────────────── CSRF ─────────────────────────────
@@ -686,4 +770,40 @@ async fn readyz_returns_503_without_leaking_details_when_db_down() {
 
     // 프로세스 생존 체크는 DB와 무관하게 통과해야 한다.
     assert_eq!(app.client.get("/healthz").await.status, StatusCode::OK);
+}
+
+// ───────────────────────────── 보안 헤더·세션 쿠키 ─────────────────────────────
+
+#[tokio::test]
+async fn security_headers_cover_pages_and_probes_and_session_cookie_is_hardened() {
+    let Some(mut app) = spawn_app().await else {
+        return;
+    };
+
+    for path in ["/form", "/healthz"] {
+        let res = app.client.get(path).await;
+        assert_eq!(
+            res.header("x-content-type-options".parse().unwrap()),
+            Some("nosniff"),
+            "{path}"
+        );
+        assert_eq!(
+            res.header("x-frame-options".parse().unwrap()),
+            Some("DENY"),
+            "{path}"
+        );
+        assert!(
+            res.header("referrer-policy".parse().unwrap()).is_some(),
+            "{path}"
+        );
+    }
+
+    // 세션을 만드는 페이지의 쿠키는 HttpOnly + SameSite가 명시돼야 한다
+    let res = app.client.get("/form").await;
+    let cookie = res
+        .header(axum::http::header::SET_COOKIE)
+        .expect("세션 쿠키")
+        .to_ascii_lowercase();
+    assert!(cookie.contains("httponly"), "{cookie}");
+    assert!(cookie.contains("samesite=strict"), "{cookie}");
 }

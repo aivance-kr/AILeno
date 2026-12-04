@@ -95,6 +95,10 @@
 - **실시간 푸시 & 비동기 큐:**
   - SSE 브로드캐스트: `ctx.broadcast("notice_created", "새 공지가 등록되었습니다.");`
   - 백그라운드 작업 등록: `ctx.dispatch(SendEmailJob { to, subject }).await;`
+- **캐시 (`ctx.cache`):** 값은 JSON 직렬화. `CACHE_DRIVER=memory|redis`(기본 memory, redis는 `REDIS_URL`).
+  - 조회+저장: `let v: T = ctx.cache.remember("posts:list", 300, || async { Ok::<_, AppError>(...) }).await?;` (TTL 초, 0=무기한)
+  - 직접: `ctx.cache.get::<T>(k)` / `set(k, &v, ttl)` / `forget(k)` (쓰기 시 관련 키 무효화)
+  - 원자적 카운터: `ctx.cache.incr(k, 1, ttl).await?` (TTL은 키 최초 생성 시에만 적용)
 
 ### ② `Model` & 체이닝 쿼리 빌더 (`src/framework/db.rs`)
 - **모델 정의:**
@@ -151,6 +155,8 @@
 - 메서드: `get` `post` `put` `delete` `ws`, `group(prefix, &[필터..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. 경로 파라미터는 `/:id`.
 - 필터는 `#[derive(Default)]` + `impl Filter`(`before`/`after`) 후 `XxxFilter::boxed()`로 바인딩. 배열의 **첫 필터가 먼저** 실행됩니다. `make:filter`를 쓰세요.
 - `CsrfFilter`는 전역 등록(`/api/*`는 자동 제외). 폼은 `_csrf_token` 필드, HTMX/fetch는 `X-CSRF-TOKEN` 헤더(레이아웃 `hx-headers`에 이미 설정됨).
+- **Rate limit**: `RateLimitFilter::from_config(app.cache_handle(), "global")`(또는 `build(cache, scope, max, window_secs, trust_proxy, fail_open)`)를 `global_filter`/`group`에 바인딩. 초과 시 429 + `Retry-After`(`/api`는 `api_fail` JSON 포맷). 첫 필터로 등록해 폭주 요청을 먼저 차단. `/public/*`은 제외. 캐시 오류 시 `RATE_LIMIT_FAIL_OPEN`(기본: development/dev/local/test만 true=통과, 그 외 모든 `APP_ENV`는 false=차단)에 따라 통과/차단. `scope`가 다르면 카운터 분리.
+- **로그인 시도 제한**: 컨트롤러에서 `LoginThrottle::from_config(&ctx.cache)` → 인증 전 `attempt(email, &ctx.ip)`(한도 초과·캐시 오류면 `Err(대기초)` = fail-closed) → 성공 시 `clear`. 계정+IP 기준(타인이 남의 계정을 잠그지 못함). `make:auth` 스캐폴딩에 포함. `ctx.ip`는 `TRUST_PROXY=true`일 때만 `X-Forwarded-For`의 가장 오른쪽 값(신뢰 프록시 1단이 덧붙인 값) 신뢰(프록시 뒤에서만 켤 것).
 - 보호 그룹 예: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
 
 ### ⑤ 에러 처리 (`AppError`)
@@ -160,13 +166,13 @@
 
 ### ⑥ REST API · JWT
 - 응답: `ctx.api_ok(data, msg)`(200), `api_created`(201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)`(422).
-- 인증: `JwtAuthFilter::boxed()` 그룹 안에서 `ctx.auth_id()` -> `Option<i64>`. 토큰 발급: `create_jwt(user_id, email)?`(HS256 고정, 만료 `JWT_EXPIRE_HOURS`).
+- 인증: `JwtAuthFilter::boxed()` 그룹 안에서 `ctx.auth_id()` -> `Option<i64>`. 토큰 발급: `create_jwt(user_id, email)?`(HS256 고정, 만료 `JWT_EXPIRE_HOURS`, 토큰마다 고유 `jti`). 로그아웃·탈취 대응으로 토큰을 폐기하려면 그룹에 `JwtAuthFilter::with_revocation(app.cache_handle())`를 쓰고 로그아웃 액션에서 `ctx.revoke_jwt().await?`를 호출한다(`boxed()`는 폐기 목록을 보지 않음. 운영은 `CACHE_DRIVER=redis` 권장). 폐기 필터를 쓰면 `jti` 없는 예전 토큰은 거부된다(재로그인 필요). production의 `JWT_SECRET`은 32바이트 이상.
 - `/api` 하위 경로는 세션/CSRF/플래시를 사용하지 않는 무상태 영역으로 취급됩니다.
 
 ### ⑦ 실시간 · 큐 · 크론
 - SSE: 컨트롤러에서 `ctx.sse(Some("이벤트"))`, 발행은 `ctx.broadcast("이벤트", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
-- **Job:** `make:job` 후 `ctx.dispatch(job).await`. 실패 시 지수 백오프로 `max_retries()`(기본 2)회 재시도. 큐는 프로세스 메모리 기반이라 **재시작 시 대기 작업이 유실**됩니다.
-- **크론:** `Scheduler::new().cron("이름", "0 0 3 * * *", |state| async move {..})` 후 `app.with_scheduler(s)`. 표현식은 **초 포함 6~7자리**.
+- **Job:** `make:job` 후 `ctx.dispatch(job).await`. 작업은 MySQL `queue_jobs` 테이블(부팅 시 자동 생성)에 JSON으로 저장되는 **영속 큐**입니다. Job 구조체는 `Serialize + Deserialize` derive 필수, `fn name() -> &'static str`(연관 함수, 한 번 정하면 변경 금지). **재시작 후에도 실행되려면 `main.rs`에서 `app.register_job::<XxxJob>()`로 등록**하세요(`run()`/`into_router` 전에). 실패 시 지수 백오프(1,2,4…초, 상한 1시간)로 `max_retries()`(기본 2)회 재시도하고, 한도 초과 시 `status='dead'` 행으로 남습니다(`last_error` 확인). 점유 후 5분 안에 끝나지 않으면 다른 워커가 되찾으므로 Job은 **멱등**하게 작성하세요(at-least-once).
+- **크론:** `Scheduler::new().cron("이름", "0 0 3 * * *", |state| async move {..})` 후 `app.with_scheduler(s)`. 표현식은 **초 포함 6~7자리**. `cron_locks` 테이블(자동 생성)의 `(이름, 예정시각)` 락으로 다중 인스턴스에서도 회차당 1회만 실행됩니다(락 획득 실패·DB 오류 시 해당 회차는 건너뜀).
 
 ### ⑧ 모델 · 빌더 추가 사항
 - 빌더: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`, 종결: `get` `first` `count` `paginate(&ctx, per_page)`.
@@ -175,7 +181,7 @@
 - 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
 
 ### ⑨ 설정 (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `JWT_SECRET` `JWT_EXPIRE_HOURS`. 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
+`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE`(strict|lax) `SECURITY_HEADERS`(기본 on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS`(production+SESSION_SECURE면 1년) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY`(기본 true) `FORCE_HTTPS`(프록시 뒤 `TRUST_PROXY=true`에서만, `FORCE_HTTPS_HOSTS` 필수) `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 true) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 
@@ -311,15 +317,32 @@ app.global_filter(CsrfFilter::boxed())
 - 개발 모드(`debug_assertions`)는 `views/`·`public/`을 디스크에서 실시간 로드(F5 즉시 반영), 릴리즈는 바이너리 내장입니다. 새 `views/` 파일을 추가한 뒤 릴리즈 빌드를 다시 해야 반영됩니다.
 
 ## 6. 알려진 제약 (AI가 가정하지 말 것)
-- 세션 저장소는 `MemoryStore` — 재시작 시 로그인 풀림, 다중 인스턴스 불가. (개선 과제: PRD/TRD 참고)
-- Job 큐/크론은 단일 프로세스 내장 — 다중 인스턴스에서 크론이 중복 실행됩니다.
+- 세션 저장소는 기본 MySQL(`SESSION_DRIVER=mysql`)이라 재시작·다중 인스턴스에서도 유지됩니다. `memory`는 개발용 단일 인스턴스 전용입니다.
+- SSE/WebSocket 브로드캐스트는 프로세스 내부 채널이라 다중 인스턴스 간에 전파되지 않습니다. (개선 과제: PRD/TRD 참고)
+- Job은 at-least-once(재시작·점유 만료 시 재실행 가능), 크론은 DB 락으로 회차당 1회지만 실행 중 인스턴스가 죽으면 그 회차는 재실행되지 않습니다.
 - DB는 MySQL 전용(SQLx `mysql`). 다른 DB 문법을 쓰지 마세요.
 - 업로드 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422. SVG 업로드는 미지원.
 - 기획/설계 배경: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), 원본 구상 `Rust와 PHP 프레임워크 방향성.txt`.
 
 ---
 
-## 6. 로컬 검증 훅 · CI
+## 7. 프레임워크 위험과 AI 작업 규칙
+
+이 프레임워크의 가치는 "AI가 안전하고 일관되게 코드를 쓰도록 좁은 길을 깔아주는 것"입니다(근거와 전체 표: [`README.md`](README.md)). 아래 위험을 AI가 키우지 않도록 작업 중 다음을 지키세요.
+
+| 위험 | AI가 지킬 것 |
+|------|--------------|
+| **학습 데이터 없음** — 이 프레임워크를 AI가 사전 지식으로 알지 못함 | 이 문서의 API만 사용하고, 기억에 의존해 Axum/SQLx/타 프레임워크 문법을 추측하지 않습니다. 모르는 API는 `src/framework/`를 읽어 확인하거나 사용자에게 묻습니다. 코어 API가 바뀌면 같은 PR에서 이 문서를 갱신합니다. |
+| **유지보수 부담** — 보안·세션·CSRF·업로드 직접 책임 | 보안 기능을 새로 직접 구현하지 말고 기존 필터·검증된 크레이트를 씁니다. 보안 동작을 바꾸면 통합 테스트로 고정합니다. 푸시 전 `cargo audit` 결과를 확인합니다. |
+| **코어 비대화** — 기능이 늘면 "좁은 표면" 장점 상실 | `src/framework/`에 기능을 임의로 추가하지 않습니다. 실제 서비스에서 필요가 확인된 경우에만, 수정 전에 사용자에게 알리고 승인받습니다. 사용자 코드(`src/app/`)에서 해결 가능하면 거기서 해결합니다. |
+| **이득이 증명되지 않음** | 생 Axum과의 성능·개발량 비교는 기능 완성 후 별도 수행 예정입니다. 그 전에는 "더 빠르다/더 안전하다"를 근거 없이 단정하지 않습니다. |
+| **단일 프로세스 한계** — SSE/WS 브로드캐스트 등 | 다중 인스턴스 전제의 기능을 만들 때는 위 6장의 제약을 먼저 확인하고, 해당되면 사용자에게 알립니다. 큐 Job은 멱등하게, 크론은 회차 누락 가능성을 감안해 작성합니다. |
+| **MySQL 전용** | MySQL 외 DB 문법을 쓰지 않습니다. 다른 DB 요구가 나오면 구현하지 말고 사용자와 먼저 상의합니다. |
+| **AI 일관성 의존** | 스캐폴딩(`cargo spark`)을 먼저 쓰고, 완료 전 `cargo check`·`clippy -D warnings`·`cargo test`로 직접 검증합니다. 규약 위반이 반복되면 이 문서에 규칙으로 추가합니다. |
+
+---
+
+## 8. 로컬 검증 훅 · CI
 
 - CI(`.github/workflows/ci.yml`)는 **`dev → main` 배포 PR에서만** 돈다. `feature → dev` 전 검증은 로컬 훅이 담당한다.
 - 클론당 1회 활성화: `git config core.hooksPath .githooks`
