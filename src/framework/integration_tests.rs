@@ -118,9 +118,9 @@ async fn register(ctx: Ctx) -> AppResult {
 async fn login(ctx: Ctx) -> AppResult {
     let email = ctx.post("email").cloned().unwrap_or_default();
     let password = ctx.post("password").cloned().unwrap_or_default();
-    // 스캐폴딩(make:auth)과 같은 로그인 시도 제한 흐름 (테스트는 3회 실패 시 잠금)
-    let throttle = LoginThrottle::new(ctx.cache.clone(), 3, 60, 30);
-    if throttle.check(&email, &ctx.ip).await.is_some() {
+    // 스캐폴딩(make:auth)과 같은 로그인 시도 제한 흐름 (테스트는 윈도우 내 3회까지 허용)
+    let throttle = LoginThrottle::new(ctx.cache.clone(), 3, 60);
+    if throttle.attempt(&email, &ctx.ip).await.is_err() {
         ctx.session
             .set_flashdata("error", "로그인 시도가 너무 많습니다.")
             .await?;
@@ -140,7 +140,6 @@ async fn login(ctx: Ctx) -> AppResult {
             .unwrap_or(false)
     });
     let Some(user) = user.filter(|_| ok) else {
-        throttle.record_failure(&email, &ctx.ip).await;
         ctx.session
             .set_flashdata("error", "이메일 또는 비밀번호가 일치하지 않습니다.")
             .await?;

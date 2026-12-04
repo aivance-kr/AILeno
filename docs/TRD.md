@@ -39,7 +39,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `core.rs` | `AppError`, `AppSession`, `AppState`, `Ctx`(+`FromRequest`), `Filter`, `App` 빌더 |
 | `db.rs` | `Model` 트레이트, `ModelBuilder`, `Pager`(MiniJinja Object), `MIGRATOR` |
 | `validation.rs` | 파이프 규칙 검증기 |
-| `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 실패 횟수 → 일시 잠금), `client_ip` |
+| `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 시도 횟수 원자 카운터, 초과·캐시 오류 시 거부), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, `store()` |
 | `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
