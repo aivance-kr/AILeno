@@ -78,7 +78,11 @@
         ("age", "numeric"),
     ]).await?;
     ```
-  - 지원 규칙: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`, `matches[field]`
+  - 지원 규칙: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`, `matches[field]`, `in_list[a,b]`, `regex_match[패턴]`, `valid_url`, `unique[table.col]`(수정 시 자기 행 제외: `unique[table.col,<id>]`, PK 컬럼명은 `id` 고정)
+  - 규칙은 대괄호 밖의 `|`로만 나뉘므로 `regex_match[^(a|b)$]`처럼 패턴에 `|` 사용 가능. 잘못된 인자·패턴·식별자는 조용히 통과하지 않고 에러 로그 + 검증 실패 처리.
+  - 메시지 로케일: `APP_LOCALE=ko|en`(기본 ko). 필드 라벨: 필드명에 `=` 라벨 부착 `("email=이메일", "required")` → 메시지의 필드명만 라벨로 치환(에러 키·`old()`는 `email` 그대로).
+  - 커스텀 규칙: `Validator::register_rule("even_len", |val, arg, all_data| if ok { Ok(()) } else { Err("{field} 오류".into()) })` 를 서버 가동 전(`main.rs`)에 등록 후 `"even_len"`/`"even_len[인자]"`로 사용. `{field}`는 라벨로 치환.
+  - `validate_or_back`은 비동기 경로라 `unique`(DB 조회, DB 오류는 500)까지 검사한다. 동기 `ctx.validate`/`Validator::validate`는 `unique`를 건너뛴다.
 - **세션 & 플래시 데이터 (`ctx.session`):**
   - `ctx.session.set("user_id", 123).await?;`
   - `let uid: Option<i64> = ctx.session.get("user_id").await;`
@@ -181,7 +185,7 @@
 - 모델 메서드(`find`, `insert` …)를 쓰는 파일에는 `use crate::framework::db::Model;` 필수.
 
 ### ⑨ 설정 (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE`(strict|lax) `SECURITY_HEADERS`(기본 on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS`(production+SESSION_SECURE면 1년) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY`(기본 true) `FORCE_HTTPS`(프록시 뒤 `TRUST_PROXY=true`에서만, `FORCE_HTTPS_HOSTS` 필수) `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 true) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
+`APP_ENV` `APP_NAME` `APP_LOCALE`(ko|en, 기본 ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE`(기본: production만 true) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB`(기본 20) `CORS_ORIGINS`(쉼표 구분, 비면 CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE`(strict|lax) `SECURITY_HEADERS`(기본 on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS`(production+SESSION_SECURE면 1년) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY`(기본 true) `FORCE_HTTPS`(프록시 뒤 `TRUST_PROXY=true`에서만, `FORCE_HTTPS_HOSTS` 필수) `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 true) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX`(120) `RATE_LIMIT_WINDOW_SECS`(60) `LOGIN_MAX_ATTEMPTS`(5) `LOGIN_ATTEMPT_WINDOW_SECS`(900) `RATE_LIMIT_FAIL_OPEN`(개발 환경만 true) `TRUST_PROXY`(false). 운영에서 rate limit·로그인 잠금은 `CACHE_DRIVER=redis` 권장(메모리는 10,000개 상한 초과 시 퇴출). 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`.
 
 ---
 

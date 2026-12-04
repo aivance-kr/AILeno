@@ -75,6 +75,7 @@ impl CacheDriver {
 pub struct AppConfig {
     pub app_env: String,
     pub app_name: String,
+    pub app_locale: String,
     pub app_host: String,
     pub app_port: u16,
     pub view_dir: String,
@@ -221,6 +222,7 @@ impl AppConfig {
 
             Self {
                 app_name: env("APP_NAME", "AILeno App"),
+                app_locale: env("APP_LOCALE", "ko"),
                 app_host: env("APP_HOST", "127.0.0.1"),
                 app_port: env_num("APP_PORT", 3000),
                 view_dir: env("VIEW_DIR", "views"),

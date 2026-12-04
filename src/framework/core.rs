@@ -298,7 +298,8 @@ impl Ctx {
 
     /// 실패 시 에러·이전 입력값을 플래시에 저장하고 이전 페이지로 리다이렉트(`?`로 조기 반환)
     pub async fn validate_or_back(&self, rules: &[(&str, &str)]) -> Result<(), AppError> {
-        if let Err(errors) = Validator::validate(&self.post_data, rules) {
+        // DB 규칙(`unique`)까지 확인하는 비동기 경로. DB 오류는 500으로 전파(fail-closed)
+        if let Err(errors) = Validator::validate_async(&self.post_data, rules, &self.db).await? {
             self.session.set_flashdata("_errors", &errors).await?;
             self.session
                 .set_flashdata("_old_input", &self.post_data)
