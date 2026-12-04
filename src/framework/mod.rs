@@ -13,6 +13,7 @@ pub mod jwt;
 pub mod observability;
 pub mod rate_limit;
 pub mod realtime;
+pub mod security_headers;
 pub mod session_store;
 pub mod upload;
 pub mod validation;

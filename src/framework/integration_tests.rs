@@ -771,3 +771,39 @@ async fn readyz_returns_503_without_leaking_details_when_db_down() {
     // 프로세스 생존 체크는 DB와 무관하게 통과해야 한다.
     assert_eq!(app.client.get("/healthz").await.status, StatusCode::OK);
 }
+
+// ───────────────────────────── 보안 헤더·세션 쿠키 ─────────────────────────────
+
+#[tokio::test]
+async fn security_headers_cover_pages_and_probes_and_session_cookie_is_hardened() {
+    let Some(mut app) = spawn_app().await else {
+        return;
+    };
+
+    for path in ["/form", "/healthz"] {
+        let res = app.client.get(path).await;
+        assert_eq!(
+            res.header("x-content-type-options".parse().unwrap()),
+            Some("nosniff"),
+            "{path}"
+        );
+        assert_eq!(
+            res.header("x-frame-options".parse().unwrap()),
+            Some("DENY"),
+            "{path}"
+        );
+        assert!(
+            res.header("referrer-policy".parse().unwrap()).is_some(),
+            "{path}"
+        );
+    }
+
+    // 세션을 만드는 페이지의 쿠키는 HttpOnly + SameSite가 명시돼야 한다
+    let res = app.client.get("/form").await;
+    let cookie = res
+        .header(axum::http::header::SET_COOKIE)
+        .expect("세션 쿠키")
+        .to_ascii_lowercase();
+    assert!(cookie.contains("httponly"), "{cookie}");
+    assert!(cookie.contains("samesite=strict"), "{cookie}");
+}
