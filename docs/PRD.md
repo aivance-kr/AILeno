@@ -57,7 +57,7 @@ PHP/CI4는 생산성이 높지만 요청마다 프로세스가 소멸하는 구�
 | F-08 | MiniJinja 뷰 + 레이아웃 + 개발 핫리로드 | P0 | ✅ |
 | F-09 | spark CLI: make:*, migrate, rollback, db:seed, make:auth | P0 | ✅ |
 | F-10 | JWT 인증 필터 + REST 응답 헬퍼 | P1 | ✅ |
-| F-11 | SSE/WebSocket 브로드캐스트 | P1 | ✅ (자동 테스트 없음) |
+| F-11 | SSE/WebSocket 브로드캐스트 | P1 | ✅ |
 | F-12 | 작업 큐(재시도) + 크론 스케줄러 | P1 | 🔶 (비영속, 단일 프로세스) |
 | F-13 | 단일 바이너리 배포(rust-embed, 내장 마이그레이션) | P1 | ✅ |
 | F-14 | 영속 세션 저장소(DB/Redis) | P1 | ⬜ |
