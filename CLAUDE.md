@@ -65,6 +65,7 @@
   - `ctx.input("key")` -> `Option<&String>` (POST 우선 조회 후 없으면 GET 조회)
   - `ctx.file("key")` -> `Option<&UploadedFile>` (업로드된 파일 정보)
   - `ctx.json_body` -> `Option<serde_json::Value>` (JSON API 요청 본문), `ctx.json_input::<T>()?` (구조체 역직렬화)
+  - `ctx.header("name")` -> `Option<&str>` (요청 헤더. 클라이언트가 위조할 수 있으므로 필터가 제거·설정한 헤더만 신뢰)
 - **파일 저장 (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (`public/uploads/board/<uuid>.ext`로 저장 후 웹 경로 `/public/uploads/board/<uuid>.ext` 반환)
 - **라우트 파라미터:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
@@ -162,6 +163,8 @@
 - **Rate limit**: `RateLimitFilter::from_config(app.cache_handle(), "global")`(또는 `build(cache, scope, max, window_secs, trust_proxy, fail_open)`)를 `global_filter`/`group`에 바인딩. 초과 시 429 + `Retry-After`(`/api`는 `api_fail` JSON 포맷). 첫 필터로 등록해 폭주 요청을 먼저 차단. `/public/*`은 제외. 캐시 오류 시 `RATE_LIMIT_FAIL_OPEN`(기본: development/dev/local/test만 true=통과, 그 외 모든 `APP_ENV`는 false=차단)에 따라 통과/차단. `scope`가 다르면 카운터 분리.
 - **로그인 시도 제한**: 컨트롤러에서 `LoginThrottle::from_config(&ctx.cache)` → 인증 전 `attempt(email, &ctx.ip)`(한도 초과·캐시 오류면 `Err(대기초)` = fail-closed) → 성공 시 `clear`. 계정+IP 기준(타인이 남의 계정을 잠그지 못함). `make:auth` 스캐폴딩에 포함. `ctx.ip`는 `TRUST_PROXY=true`일 때만 `X-Forwarded-For`의 가장 오른쪽 값(신뢰 프록시 1단이 덧붙인 값) 신뢰(프록시 뒤에서만 켤 것).
 - 보호 그룹 예: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
+
+- **Wasm 필터** (`wasm` feature, `src/framework/wasm_filter.rs`): `Arc::new(WasmFilter::new(WasmFilter::options(dir), config.trust_proxy, &["x-user-id"])?)`를 바인딩. 실패 시 503(fail-closed), 디렉터리가 비면 통과하므로 `options.required` 지정. 상세: `docs/book/src/reference/filter.md`.
 
 ### ⑤ 에러 처리 (`AppError`)
 - `?`로 `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2`, 세션 에러가 자동 변환(500)됩니다. 상세 메시지는 `APP_ENV=development`에서만 응답에 노출됩니다.
@@ -324,6 +327,7 @@ app.global_filter(CsrfFilter::boxed())
 - 세션 저장소는 기본 MySQL(`SESSION_DRIVER=mysql`)이라 재시작·다중 인스턴스에서도 유지됩니다. `memory`는 개발용 단일 인스턴스 전용입니다.
 - SSE/WebSocket 브로드캐스트는 프로세스 내부 채널이라 다중 인스턴스 간에 전파되지 않습니다. (개선 과제: PRD/TRD 참고)
 - Job은 at-least-once(재시작·점유 만료 시 재실행 가능), 크론은 DB 락으로 회차당 1회지만 실행 중 인스턴스가 죽으면 그 회차는 재실행되지 않습니다.
+- `ainex-core`(비공개 git 의존성) 때문에 feature 를 꺼도 빌드에 `aivance-kr/aivance` 읽기 권한이 필요합니다. rev 를 올릴 때는 `tests/guests/ainex-filter/wit/` 도 같이 맞춥니다.
 - DB는 MySQL 전용(SQLx `mysql`). 다른 DB 문법을 쓰지 마세요.
 - 업로드 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422. SVG 업로드는 미지원.
 - 기획/설계 배경: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), 원본 구상 `Rust와 PHP 프레임워크 방향성.txt`.
@@ -351,5 +355,5 @@ app.global_filter(CsrfFilter::boxed())
 - CI(`.github/workflows/ci.yml`)는 **`dev → main` 배포 PR에서만** 돈다. `feature → dev` 전 검증은 로컬 훅이 담당한다.
 - 클론당 1회 활성화: `git config core.hooksPath .githooks`
   - `pre-commit`: 스테이징된 `*.rs`를 `cargo fmt`로 자동 정리·재스테이징
-  - `pre-push`: `fmt --check` → `clippy -D warnings` → `check --release` → `test` → `audit`(설치 시). `main` 직접 푸시 차단, 문서 전용 변경은 생략
+  - `pre-push`: `fmt --check` → `clippy -D warnings` → `check --release` → `wasm` feature(wasmtime 미포함 확인·clippy·테스트) → `test` → `audit`(설치 시). `main` 직접 푸시 차단, 문서 전용 변경은 생략
   - 긴급 우회: `SKIP_HOOKS=1 git push ...`

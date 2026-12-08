@@ -18,6 +18,8 @@ pub mod security_headers;
 pub mod session_store;
 pub mod upload;
 pub mod validation;
+#[cfg(feature = "wasm")]
+pub mod wasm_filter;
 pub mod worker;
 
 #[cfg(test)]
