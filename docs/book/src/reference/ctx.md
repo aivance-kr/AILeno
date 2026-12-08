@@ -14,6 +14,7 @@
 | `ctx.files("key")` | `Option<&Vec<UploadedFile>>` | 같은 키의 모든 업로드 파일 |
 | `ctx.json_body` | `Option<serde_json::Value>` | JSON 본문 |
 | `ctx.json_input::<T>()?` | `T` | JSON 구조체 역직렬화 |
+| `ctx.header("name")` | `Option<&str>` | 요청 헤더(첫 값). 클라이언트가 위조할 수 있음 |
 
 기타 필드: `ctx.db`(MySqlPool), `ctx.cache`, `ctx.session`, `ctx.ip`, `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`.
 

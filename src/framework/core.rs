@@ -23,7 +23,7 @@ use axum::{
         ws::{WebSocket, WebSocketUpgrade},
         DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Query, Request, State,
     },
-    http::{header, Method, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
@@ -248,6 +248,7 @@ pub struct Ctx {
     pub files: HashMap<String, Vec<UploadedFile>>,
     pub session: AppSession,
     pub jwt_user: Option<Claims>,
+    headers: HeaderMap,
     /// 뷰 렌더링용으로 요청 시작 시 미리 읽어 둔 값 (CSRF 토큰, 플래시, 검증 에러, 이전 입력)
     shared: ViewShared,
 }
@@ -262,6 +263,12 @@ struct ViewShared {
 }
 
 impl Ctx {
+    /// 요청 헤더 값(첫 번째). 이름은 대소문자를 가리지 않으며, 문자열이 아닌 값은 `None`.
+    /// 클라이언트가 보낸 값은 위조할 수 있으므로 필터가 제거·설정한 헤더가 아니면 믿지 않는다.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
     /// URL 쿼리스트링 값 (`?key=val`)
     pub fn get(&self, key: &str) -> Option<&String> {
         self.query.get(key)
@@ -479,6 +486,7 @@ impl FromRequest<AppState> for Ctx {
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "세션 초기화 오류").into_response())?;
 
         let method = parts.method.clone();
+        let headers = parts.headers.clone();
         let path = parts.uri.path().to_string();
         let ip = client_ip(
             &parts.headers,
@@ -593,6 +601,7 @@ impl FromRequest<AppState> for Ctx {
             files,
             session,
             jwt_user,
+            headers,
             shared,
         })
     }

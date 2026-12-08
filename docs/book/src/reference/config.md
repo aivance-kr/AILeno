@@ -71,6 +71,13 @@
 | `JWT_EXPIRE_HOURS` | 24 | 만료 |
 | `JWT_REVOCATION_FAIL_OPEN` | 개발 환경만 true | 폐기 목록 조회 실패 시 통과 여부 |
 
+## Wasm 필터 예제 (`wasm` feature)
+
+| 키 | 기본값 | 설명 |
+|----|--------|------|
+| `WASM_FILTER_DIR` | (비어 있음) | 플러그인 디렉터리. 지정하면 `/api/wasm/me` 를 [Wasm 필터](filter.md#wasm-필터) 뒤에 연다 |
+| `WASM_DEMO_TOKEN` | (비어 있음) | 예제 bearer-auth 가 받는 토큰(시연용) |
+
 ## 로깅
 
 | 키 | 기본값 | 설명 |

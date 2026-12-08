@@ -42,6 +42,24 @@ jobs:
           command -v cc >/dev/null 2>&1 || (sudo -n apt-get update && sudo -n apt-get install -y build-essential) || true
           cargo --version
 
+      # 비공개 의존성(ainex-core): feature 를 꺼도 cargo 가 소스를 받아야 한다.
+      # AINEX_READ_TOKEN = aivance-kr/aivance 의 Contents 읽기 전용 토큰
+      - name: Allow private git dependency
+        env:
+          AINEX_READ_TOKEN: ${{ secrets.AINEX_READ_TOKEN }}
+        run: |
+          if [ -z "$AINEX_READ_TOKEN" ]; then
+            echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1
+          fi
+          # 러너의 전역 git 설정을 남기지 않도록 실행별 파일을 쓴다
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
+          git config --global \
+            "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" \
+            "https://github.com/aivance-kr/aivance"
+          cargo fetch --locked
+          rm -f "$GIT_CONFIG_GLOBAL"
+          rustup target add wasm32-wasip2
+
       - uses: Swatinem/rust-cache@v2
 
       - name: cargo fmt --check
@@ -52,6 +70,14 @@ jobs:
 
       - name: cargo check --release
         run: cargo check --release
+
+      - name: cargo clippy (wasm feature)
+        run: cargo clippy --all-targets --features wasm -- -D warnings
+
+      - name: No wasmtime without the wasm feature
+        run: |
+          tree="$(cargo tree --locked -e normal,build)"
+          ! grep -q wasmtime <<<"$tree"
 
       # 러너 형태가 두 가지다: (1) 러너 자체가 도커 컨테이너 → 호스트 게시 포트에 닿지 못하므로
       # 실행별 네트워크에 러너를 붙여 컨테이너 이름으로 접속, (2) 호스트에서 직접 실행(예: runner-03,
@@ -115,7 +141,7 @@ jobs:
           echo "TEST_REDIS_URL=redis://${RHOSTPORT}" >> "$GITHUB_ENV"
 
       - name: cargo test
-        run: cargo test --all-targets
+        run: cargo test --all-targets --features wasm
 
       - name: Cleanup MySQL
         if: always()
