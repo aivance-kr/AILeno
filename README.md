@@ -49,6 +49,8 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 
 - Rust (stable, edition 2021) — [rustup](https://rustup.rs)
 - MySQL 8.x (로컬 또는 Docker)
+- 비공개 저장소 `aivance-kr/aivance` 읽기 권한 — `ainex-core` git 의존성 (`gh auth setup-git`)
+- (선택) `wasm` feature: Rust 1.97 이상. 테스트에는 `rustup target add wasm32-wasip2` ([Wasm 필터](docs/book/src/reference/filter.md#wasm-필터))
 - (선택) `cargo install cargo-watch` — `serve --watch`용
 
 ## 빠른 시작

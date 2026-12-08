@@ -17,6 +17,45 @@ async fn home(ctx: Ctx) -> AppResult {
     ctx.view("home.html", context! { title => "AILeno" })
 }
 
+/// `wasm` feature 예제. `WASM_FILTER_DIR` 을 지정하면 `/api/wasm/me` 를 Wasm 필터 뒤에 둔다.
+/// 플러그인은 ai-Nex 의 bearer-auth 예제를 `10_auth.wasm` 이름으로 넣는다.
+#[cfg(feature = "wasm")]
+fn wasm_example(app: App, config: &AppConfig) -> App {
+    use ainex_core::{MemoryStore, Values};
+    use framework::wasm_filter::WasmFilter;
+    use std::{collections::HashMap, sync::Arc};
+
+    const PLUGIN: &str = "10_auth.wasm";
+
+    async fn me(ctx: Ctx) -> AppResult {
+        let user = ctx.header("x-user-id").unwrap_or_default().to_string();
+        ctx.api_ok(serde_json::json!({ "user_id": user }), "ok")
+    }
+
+    let dir = framework::config::env("WASM_FILTER_DIR", "");
+    if dir.is_empty() {
+        return app;
+    }
+    let mut options = WasmFilter::options(dir);
+    // 파일이 사라지면 인증 없이 통과하지 않고 이전 플러그인을 유지한다
+    options.required = vec![PLUGIN.to_string()];
+    let token = framework::config::env("WASM_DEMO_TOKEN", "");
+    if !token.is_empty() {
+        let values = HashMap::from([(format!("token:{token}"), "demo".to_string())]);
+        options.store = Arc::new(MemoryStore::new(Values::from([(
+            PLUGIN.to_string(),
+            values,
+        )])));
+    }
+    match WasmFilter::new(options, config.trust_proxy, &["x-user-id"]) {
+        Ok(filter) => app.group("/api/wasm", &[Arc::new(filter)], |g| g.get("/me", me)),
+        Err(e) => {
+            tracing::error!(error = %format_args!("{e:#}"), "Wasm 필터 초기화 실패");
+            std::process::exit(1);
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     cli::handle_cli(|| async {
@@ -38,10 +77,13 @@ async fn main() {
         }
         // 가장 먼저 실행: 폭주 요청을 세션/CSRF 처리 전에 저비용으로 차단
         let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
-        app.global_filter(rate_limit)
+        let app = app
+            .global_filter(rate_limit)
             .global_filter(CsrfFilter::boxed())
-            .get("/", home)
-            .run(&config.bind_addr())
+            .get("/", home);
+        #[cfg(feature = "wasm")]
+        let app = wasm_example(app, config);
+        app.run(&config.bind_addr())
             .await;
     })
     .await;

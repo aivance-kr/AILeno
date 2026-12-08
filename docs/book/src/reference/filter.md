@@ -69,3 +69,36 @@ throttle.clear(&email, &ctx.ip).await;
 
 계정+IP 기준이라 타인이 남의 계정을 잠글 수 없으며 한도 초과·캐시 오류는 fail-closed입니다. `make:auth` 스캐폴딩에 포함됩니다.
 `ctx.ip`는 `TRUST_PROXY=true`일 때만 `X-Forwarded-For`의 가장 오른쪽 값을 신뢰합니다.
+
+## Wasm 필터
+
+인증·접근 정책을 [ai-Nex](https://github.com/aivance-kr/aivance/tree/dev/ainex) `http-filter` 플러그인(`.wasm`)으로 실행합니다. 파일을 바꾸면 재시작 없이 반영됩니다. `wasm` feature 로만 컴파일됩니다(Rust 1.97 이상).
+
+```rust
+use crate::framework::wasm_filter::WasmFilter;
+use std::sync::Arc;
+
+let mut options = WasmFilter::options("plugins");
+options.required = vec!["10_auth.wasm".into()];
+let auth = WasmFilter::new(options, config.trust_proxy, &["x-user-id"])?;
+app.group("/api/me", &[Arc::new(auth)], |g| g.get("/", me)); // me: ctx.header("x-user-id")
+```
+
+- 플러그인은 `*.wasm` 파일명 순으로 실행됩니다. `next` 는 요청 헤더를 덮어쓰고, `respond` 는 그 응답으로 즉시 끝냅니다. 잘못된 상태 코드·헤더는 500 입니다.
+- 실행 실패(트랩, 시간·연산량·메모리 상한 초과)는 기본이 **차단(503)** 입니다. `options.on_error` 로 바꿉니다.
+- `trusted_headers` 의 헤더는 클라이언트가 보낸 값을 먼저 제거합니다. 핸들러가 믿는 헤더는 모두 여기에 적으세요.
+- **디렉터리가 비어 있으면 모두 통과합니다.** 꼭 있어야 하는 파일은 `options.required` 에 적으세요. 교체 실패 시에는 이전 플러그인을 유지합니다.
+- 디렉터리 쓰기 권한은 인증 우회 권한입니다. 배포 계정만 쓰게 하고, 같은 파일시스템의 임시 파일을 `mv` 해 교체하세요.
+- 요청 본문과 세션은 플러그인에 넘기지 않습니다. 경로는 퍼센트 디코딩하지 않은 원본입니다. `Authorization`·`Cookie` 를 포함한 모든 헤더는 넘어가므로 믿을 수 있는 플러그인만 넣으세요.
+
+예제 실행: ai-Nex 저장소의 `ainex/` 에서 `cargo build --release --target wasm32-wasip2 -p bearer-auth` 한 뒤 `bearer_auth.wasm` 을 `plugins/10_auth.wasm` 으로 복사합니다.
+
+```bash
+WASM_FILTER_DIR=plugins WASM_DEMO_TOKEN=demo-token cargo run --features wasm
+```
+
+```bash
+curl -H "Authorization: Bearer demo-token" http://127.0.0.1:3000/api/wasm/me
+```
+
+> `ainex-core` 는 비공개 git 의존성입니다. cargo 는 feature 를 꺼도 소스를 해석하므로 빌드하는 모든 환경에 `aivance-kr/aivance` 읽기 권한이 필요합니다(`gh auth setup-git`). CI 는 `AINEX_READ_TOKEN` secret 을 씁니다.

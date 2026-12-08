@@ -32,11 +32,19 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 redis = { version = "1.8.3", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 tower-http = { version = "0.5", features = ["cors"] }
 regex = "1"
+# ai-Nex Wasm 필터 (`wasm` feature). 비공개 저장소라 꺼도 소스 해석에 읽기 권한이 필요하다
+ainex-core = { git = "https://github.com/aivance-kr/aivance", rev = "6016f3d422412c733a8aa37d332684420cbedbb8", optional = true }
+anyhow = { version = "1", optional = true }
+
+[features]
+# Wasm 플러그인 필터. 켜면 Rust 1.97 이상이 필요하다 (wasmtime)
+wasm = ["dep:ainex-core", "dep:anyhow"]
 
 [dev-dependencies]
 base64 = "0.22"
 tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.24"
+tempfile = "3"
 
 [profile.release]
 lto = "thin"

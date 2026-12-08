@@ -1,0 +1,15 @@
+# wasm_filter 테스트용 http-filter 플러그인. 테스트가 직접 빌드한다.
+[package]
+name = "ainex-filter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 바깥 크레이트와 분리
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.64.0"
