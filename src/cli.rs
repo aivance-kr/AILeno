@@ -552,7 +552,7 @@ fn generate_resource(name: &str) {
     println!("   2. src/main.rs 의 routes() 에 라우트 등록:\n");
     println!("{}", resource_routes(&snake, &format!("{snake}s")));
     println!("   🔒 쓰기 라우트(create·store·edit·update·delete)는 로그인이 필요합니다.");
-    println!("      소유자 검사는 없습니다: 로그인한 사용자는 누구나 수정·삭제할 수 있습니다.");
+    println!("      수정·삭제는 작성자(user_id)만 가능합니다.");
     if !Path::new("src/app/filters/auth.rs").exists() {
         println!("   ⚠️ AuthFilter 가 없습니다. `cargo spark make:auth` 를 먼저 실행하고");
         println!("      로그인 라우트까지 등록해야 위 코드가 컴파일·동작합니다.");
@@ -761,6 +761,31 @@ mod tests {
             );
         }
         assert!(read(root, expected[0]).contains("CREATE TABLE IF NOT EXISTS blog_posts"));
+    }
+
+    #[test]
+    fn resource_scaffold_restricts_writes_to_the_owner() {
+        let dir = fake_project();
+        let root = dir.path();
+        scaffold_resource(root, "Post", TS).unwrap();
+
+        let up = read(root, "migrations/20260101000000_create_posts.up.sql");
+        assert!(up.contains("user_id BIGINT NOT NULL"), "{up}");
+        assert!(read(root, "src/app/models/post.rs").contains("pub user_id: i64"));
+
+        let controller = read(root, "src/app/controllers/post.rs");
+        let body = |action: &str| {
+            let start = controller
+                .find(&format!("pub async fn {action}(ctx: Ctx)"))
+                .unwrap_or_else(|| panic!("{action}"));
+            let rest = &controller[start..];
+            &rest[..rest.find("\n}\n").unwrap()]
+        };
+        for action in ["edit", "update", "delete"] {
+            assert!(body(action).contains("owned_item(&ctx)"), "{action}");
+        }
+        assert!(body("store").contains(r#"("user_id", &user_id)"#));
+        assert!(read(root, "views/post/show.html").contains("{% if is_owner %}"));
     }
 
     #[test]
