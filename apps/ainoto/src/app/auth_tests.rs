@@ -214,6 +214,13 @@ async fn request_reset_only_issues_for_active_and_hides_others() {
             .unwrap()
             .unwrap();
         assert_eq!(req.nickname, "tester");
+        // 메일 수신 주소는 입력값이 아니라 DB 저장값 (콜레이션 유사 주소 탈취 방지)
+        assert_eq!(req.email, "a@test.com");
+        let fold = pr::request_reset(&pool, "A@test.com")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fold.email, "a@test.com");
         // 해시만 저장
         let stored: String =
             sqlx::query_scalar("SELECT token_hash FROM email_tokens WHERE kind = 'reset'")

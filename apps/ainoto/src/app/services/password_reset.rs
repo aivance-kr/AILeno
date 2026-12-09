@@ -13,6 +13,8 @@ const TOKEN_LEN: usize = 43;
 /// 재설정 메일 수신 대상
 #[derive(Debug, PartialEq, Eq)]
 pub struct ResetRequest {
+    /// DB 에 저장된 이메일 — 메일은 반드시 이 주소로만 보낸다(입력값은 콜레이션 때문에 다를 수 있음)
+    pub email: String,
     pub nickname: String,
     pub raw_token: String,
 }
@@ -55,13 +57,15 @@ pub async fn request_reset(
     pool: &MySqlPool,
     email: &str,
 ) -> Result<Option<ResetRequest>, sqlx::Error> {
-    let row: Option<(i64, String)> =
-        sqlx::query_as("SELECT id, nickname FROM users WHERE email = ? AND status = 'active'")
-            .bind(email)
-            .fetch_optional(pool)
-            .await?;
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, nickname, email FROM users WHERE email = ? AND status = 'active'",
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await?;
     match row {
-        Some((id, nickname)) => Ok(Some(ResetRequest {
+        Some((id, nickname, email)) => Ok(Some(ResetRequest {
+            email,
             nickname,
             raw_token: issue_reset_token(pool, id).await?,
         })),

@@ -306,7 +306,7 @@ pub async fn forgot(ctx: Ctx) -> AppResult {
     if let Some(req) = pr::request_reset(&ctx.db, &email).await? {
         let (subject, body) = pr::reset_mail(&base_url(), &req.nickname, &req.raw_token);
         ctx.dispatch(SendMailJob {
-            to: email,
+            to: req.email,
             subject,
             body,
         })
