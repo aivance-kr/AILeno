@@ -216,12 +216,19 @@ use app::filters::auth::AuthFilter;
 
 ## 7. 확인
 
+먼저 검사합니다.
+
 ```bash
-cargo spark serve --watch
 cargo check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-`/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
+통과하면 서버를 띄웁니다. 서버는 `Ctrl+C`로 끝낼 때까지 실행됩니다.
+
+```bash
+cargo spark serve
+```
+
+`http://127.0.0.1:3000`의 `/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
 
 ## 다음 단계
 

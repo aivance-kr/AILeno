@@ -21,8 +21,17 @@ docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATAB
 
 ```bash
 cargo spark migrate             # 마이그레이션 적용
-cargo spark serve               # http://127.0.0.1:3000
-cargo spark serve --watch       # .rs 변경 시 자동 재시작 (cargo-watch 필요)
+cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
+```
+
+`.rs`를 고칠 때마다 자동으로 재시작하려면(선택) `cargo-watch`를 설치하고 `--watch`를 붙입니다.
+
+```bash
+cargo install cargo-watch --locked
+```
+
+```bash
+cargo spark serve --watch
 ```
 
 개발 모드(`debug_assertions`)에서는 `views/`와 `public/`을 디스크에서 실시간으로 읽어 새로고침만으로 반영됩니다.
