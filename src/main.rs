@@ -56,6 +56,11 @@ fn wasm_example(app: App, config: &AppConfig) -> App {
     }
 }
 
+/// 문서 사이트. 배포 빌드가 `public/docs/`에 만든 mdBook 결과물로 보낸다.
+async fn docs(ctx: Ctx) -> AppResult {
+    ctx.redirect("/public/docs/index.html")
+}
+
 /// 라우트·전역 필터·Job 등록. 서버와 `cargo spark routes`가 함께 사용하므로
 /// 크론 가동처럼 부수효과가 있는 코드는 여기에 두지 않는다(`main`에 둔다).
 #[cfg_attr(not(feature = "wasm"), allow(unused_variables))]
@@ -65,7 +70,8 @@ fn routes(app: App, config: &AppConfig) -> App {
     let app = app
         .global_filter(rate_limit)
         .global_filter(CsrfFilter::boxed())
-        .get("/", home);
+        .get("/", home)
+        .get("/docs", docs);
     #[cfg(feature = "wasm")]
     let app = wasm_example(app, config);
     app

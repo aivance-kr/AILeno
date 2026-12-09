@@ -91,6 +91,14 @@ cd ~/AILeno && cargo spark migrate:rollback
 cd ~/AILeno && git stash push -u -m dev-work
 ```
 
+## 문서 사이트 (`/docs`)
+
+배포 빌드는 이 문서를 `public/docs/`에 만들어 바이너리에 내장합니다. `사이트주소/docs`로 접속하며 로그인 없이 누구나 볼 수 있습니다. 비밀번호·서버 주소 같은 값은 문서에 쓰지 마세요. 로컬에서 `/docs`를 확인하려면 먼저 빌드합니다.
+
+```bash
+mdbook build docs/book -d "$PWD/public/docs"
+```
+
 ## 헬스체크
 
 | 경로 | 용도 |
