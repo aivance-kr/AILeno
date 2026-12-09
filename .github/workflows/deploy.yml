@@ -1,13 +1,15 @@
 name: Deploy
 
-# main push(= dev → main 배포 PR 머지) 시 운영 서버에 SSH 배포한다. 검증은 배포 PR 의 CI 가 담당한다.
+# main push(= dev → main 배포 PR 머지) 시 러너에서 빌드해 바이너리를 운영 서버로 보낸다(운영 서버는 컴파일하지 않는다).
+# 검증은 배포 PR 의 CI 가 담당한다.
 # 실패 후 재시도는 Actions 탭의 수동 실행. 최초 1회 서버 준비: docs/book/src/deploy/deployment.md
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 # 배포는 동시에 하나만. 진행 중 배포는 취소하지 않는다(중간 중단 방지).
 concurrency:
@@ -23,6 +25,41 @@ jobs:
     runs-on: [self-hosted, Linux, X64, docker]
     timeout-minutes: 40
     steps:
+      - uses: actions/checkout@v4
+
+      # 러너가 컨테이너인 경우에도 동작하도록 볼륨 마운트 대신 docker cp 를 쓴다.
+      # bookworm(glibc 2.36)에서 빌드한 바이너리는 서버(glibc 2.39)에서 실행된다.
+      - name: 릴리즈 빌드
+        env:
+          AINEX_READ_TOKEN: ${{ secrets.AINEX_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$AINEX_READ_TOKEN" ] || { echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1; }
+          name="aileno-build-${{ github.run_id }}-${{ github.run_attempt }}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker create --name "$name" -w /src \
+            -v aileno-deploy-target:/src/target \
+            -v aileno-deploy-registry:/usr/local/cargo/registry \
+            -v aileno-deploy-git:/usr/local/cargo/git \
+            rust:1-bookworm sleep 3600 >/dev/null
+          docker start "$name" >/dev/null
+          git archive HEAD | docker cp - "$name:/src"
+          docker exec -e AINEX_READ_TOKEN -e CARGO_NET_GIT_FETCH_WITH_CLI=true "$name" bash -c '
+            set -euo pipefail
+            git config --global "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" "https://github.com/aivance-kr/aivance"
+            cargo build --release --locked'
+          docker cp "$name:/src/target/release/aileno" ./aileno
+
+      - name: 바이너리 전송
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.SSH_PORT }}
+          source: aileno
+          target: AILeno/incoming
+
       - name: SSH 접속 후 배포 실행
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         with:
@@ -30,10 +67,11 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ secrets.SSH_PORT }}
-          command_timeout: 30m
+          command_timeout: 5m
           script: |
             set -euo pipefail
             cd "$HOME/AILeno"
             git fetch --prune origin
-            git reset --hard origin/main
+            # 빌드한 바이너리와 같은 커밋
+            git reset --hard ${{ github.sha }}
             bash deploy/deploy.sh
