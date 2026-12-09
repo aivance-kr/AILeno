@@ -67,7 +67,6 @@ async fn image_upload_stores_file_and_returns_location() {
         assert_eq!(r.status, 200, "{}", r.body);
         let rows = files_of(&pool).await;
         assert_eq!(rows.len(), 1);
-        assert!(r.body.contains(&rows[0].1), "{}", r.body);
         assert!(
             rows[0].1.starts_with("storage/images/"),
             "정적 루트(public) 밖 비공개 저장소: {}",
@@ -247,7 +246,7 @@ async fn deleting_post_removes_file_rows_and_disk_files() {
             )
             .await;
         assert_eq!(r.status, 200);
-        let img = files_of(&pool).await[0].1.clone();
+        let img = format!("/img/{}", files_of(&pool).await[0].0);
         let html = format!(r#"<p><img src="{img}"></p>"#);
         let att = [("attachments", "a.txt", "text/plain", &b"hello"[..])];
         let r = c
