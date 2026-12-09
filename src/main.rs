@@ -72,6 +72,8 @@ fn routes(app: App, config: &AppConfig) -> App {
         .global_filter(CsrfFilter::boxed())
         .get("/", home)
         .get("/docs", docs)
+        // 끝 슬래시 주소(/docs/)도 같은 곳으로 보낸다(없으면 404)
+        .get("/docs/", docs)
         // ci4-board 핵심 읽기 API (이슈 #62)
         .group("/api/v1", &[], |g| {
             use app::controllers::board_api as b;
