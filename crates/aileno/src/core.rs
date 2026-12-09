@@ -743,6 +743,11 @@ impl App {
         self.state.cache.clone()
     }
 
+    /// 현재 DB 풀 핸들(DB 조회가 필요한 필터 생성용. `Filter::before` 는 풀을 받지 못한다).
+    pub fn db_handle(&self) -> MySqlPool {
+        self.state.db.clone()
+    }
+
     /// 캐시 저장소를 교체한다(기본: 메모리).
     pub fn cache(mut self, cache: Cache) -> Self {
         self.state.cache = cache;
