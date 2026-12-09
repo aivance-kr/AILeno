@@ -11,6 +11,8 @@ use crate::framework::{
     rate_limit::client_ip,
     realtime::RealtimeHub,
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
+    session_file::FileSessionStore,
+    session_redis::RedisSessionStore,
     session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
@@ -143,6 +145,11 @@ pub type AppResult = Result<Response, AppError>;
 
 // ───────────────────────────── 세션 ─────────────────────────────
 
+/// 마지막 만료 갱신 시각(유닉스 초)을 담는 세션 키
+const SESSION_TOUCHED_KEY: &str = "_touched_at";
+/// 읽기만 하는 세션의 만료를 갱신(재저장)하는 최소 간격(초)
+const SESSION_TOUCH_SECS: i64 = 60;
+
 #[derive(Clone)]
 pub struct AppSession {
     inner: Session,
@@ -170,6 +177,16 @@ impl AppSession {
         Ok(())
     }
 
+    /// 비활동 만료(`OnInactivity`)는 저장할 때만 연장되므로, 읽기만 하는 요청도
+    /// `SESSION_TOUCH_SECS`마다 한 번은 저장되게 한다.
+    async fn touch(&self, now: i64) -> Result<(), AppError> {
+        let last = self.get::<i64>(SESSION_TOUCHED_KEY).await;
+        if last.is_none_or(|t| now - t >= SESSION_TOUCH_SECS) {
+            self.set(SESSION_TOUCHED_KEY, now).await?;
+        }
+        Ok(())
+    }
+
     /// 세션 ID 재발급 (로그인 직후 호출 — 세션 고정 공격 방어). 데이터는 유지된다.
     pub async fn regenerate(&self) -> Result<(), AppError> {
         Ok(self.inner.cycle_id().await?)
@@ -186,11 +203,31 @@ impl AppSession {
     }
 
     pub async fn get_flashdata<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        self.inner
-            .remove::<T>(&format!("_flash_{key}"))
-            .await
-            .unwrap_or(None)
+        let key = format!("_flash_{key}");
+        // remove 는 키가 없어도 세션을 "변경됨"으로 표시해 매 요청 저장이 일어난다. 있을 때만 지운다.
+        self.inner.get_value(&key).await.unwrap_or(None)?;
+        self.inner.remove::<T>(&key).await.unwrap_or(None)
     }
+}
+
+/// 만료 세션 정리: 10분마다 (`load`는 만료 세션을 이미 무시하므로 용량 관리 목적)
+fn spawn_session_cleanup<F, Fut, E>(purge: F)
+where
+    F: Fn() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<u64, E>> + Send,
+    E: fmt::Display + Send,
+{
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+        loop {
+            tick.tick().await;
+            match purge().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
+                Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
+            }
+        }
+    });
 }
 
 // ───────────────────────────── 상태 ─────────────────────────────
@@ -575,6 +612,9 @@ impl FromRequest<AppState> for Ctx {
         let mut shared = ViewShared::default();
         if path != "/api" && !path.starts_with("/api/") {
             shared.csrf = get_or_create_csrf_token(&session).await;
+            if let Err(e) = session.touch(chrono::Utc::now().timestamp()).await {
+                tracing::warn!(error = %e, "세션 만료 갱신 실패");
+            }
             if method == Method::GET {
                 shared.errors = session.get_flashdata("_errors").await.unwrap_or_default();
                 shared.old = session
@@ -956,17 +996,38 @@ impl App {
                 }
                 tracing::info!("세션 저장소: mysql (sessions 테이블)");
                 let cleanup = store.clone();
-                tokio::spawn(async move {
-                    // 만료 세션 정리: 10분마다 (load는 만료 행을 이미 무시하므로 용량 관리 목적)
-                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
-                    loop {
-                        tick.tick().await;
-                        match cleanup.delete_expired().await {
-                            Ok(0) => {}
-                            Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
-                            Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
+                spawn_session_cleanup(move || {
+                    let store = cleanup.clone();
+                    async move { store.delete_expired().await }
+                });
+                self.into_router_with_store(store)
+            }
+            SessionDriver::Redis => {
+                let store =
+                    match RedisSessionStore::connect(&config.redis_url, &config.cache_prefix).await
+                    {
+                        Ok(store) => store,
+                        Err(e) => {
+                            tracing::error!(error = %e, "Redis 세션 저장소 연결 실패");
+                            std::process::exit(1);
                         }
+                    };
+                tracing::info!("세션 저장소: redis");
+                self.into_router_with_store(store)
+            }
+            SessionDriver::File => {
+                let store = match FileSessionStore::open(&config.session_file_path) {
+                    Ok(store) => store,
+                    Err(e) => {
+                        tracing::error!(error = %e, "세션 디렉터리 준비 실패");
+                        std::process::exit(1);
                     }
+                };
+                tracing::info!("세션 저장소: file (단일 서버 전용)");
+                let cleanup = store.clone();
+                spawn_session_cleanup(move || {
+                    let store = cleanup.clone();
+                    async move { store.delete_expired().await }
                 });
                 self.into_router_with_store(store)
             }
@@ -1040,5 +1101,64 @@ mod route_list_tests {
             ("GET", "/readyz".into(), vec![]),
         ];
         assert_eq!(routes, expected);
+    }
+}
+
+#[cfg(test)]
+mod session_write_tests {
+    use super::*;
+
+    /// 저장소에 이미 있는 세션을 새 요청이 읽는 상황을 만든다.
+    async fn returning_session(key: &str, value: &str) -> AppSession {
+        let store = Arc::new(MemoryStore::default());
+        let first = Session::new(None, store.clone(), None);
+        first.insert(key, value).await.unwrap();
+        first.save().await.unwrap();
+        AppSession {
+            inner: Session::new(first.id(), store, None),
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_flashdata_does_not_modify_session() {
+        let session = returning_session("user_id", "1").await;
+        assert_eq!(session.get_flashdata::<String>("success").await, None);
+        assert!(!session.inner.is_modified());
+    }
+
+    #[tokio::test]
+    async fn present_flashdata_is_consumed_and_saved() {
+        let session = returning_session("_flash_success", "저장").await;
+        assert_eq!(
+            session.get_flashdata::<String>("success").await.as_deref(),
+            Some("저장")
+        );
+        assert!(session.inner.is_modified());
+        assert_eq!(session.get_flashdata::<String>("success").await, None);
+    }
+
+    #[tokio::test]
+    async fn touch_saves_only_when_interval_passed() {
+        let session = returning_session("user_id", "1").await;
+        // 기록이 없으면 저장
+        session.touch(1_000).await.unwrap();
+        assert!(session.inner.is_modified());
+
+        let session = returning_session_touched(1_000).await;
+        session.touch(1_000 + SESSION_TOUCH_SECS - 1).await.unwrap();
+        assert!(!session.inner.is_modified());
+
+        session.touch(1_000 + SESSION_TOUCH_SECS).await.unwrap();
+        assert!(session.inner.is_modified());
+    }
+
+    async fn returning_session_touched(at: i64) -> AppSession {
+        let store = Arc::new(MemoryStore::default());
+        let first = Session::new(None, store.clone(), None);
+        first.insert(SESSION_TOUCHED_KEY, at).await.unwrap();
+        first.save().await.unwrap();
+        AppSession {
+            inner: Session::new(first.id(), store, None),
+        }
     }
 }

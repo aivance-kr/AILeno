@@ -28,7 +28,8 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `SESSION_DRIVER` | mysql | `mysql` \| `memory` |
+| `SESSION_DRIVER` | mysql | `mysql` \| `redis` \| `file` \| `memory` |
+| `SESSION_FILE_PATH` | storage/sessions | `file` 드라이버의 세션 디렉터리 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `SESSION_SECURE` | production만 true | 쿠키 Secure |
 | `SESSION_SAME_SITE` | strict | `strict` \| `lax` |

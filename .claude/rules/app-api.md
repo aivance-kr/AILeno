@@ -42,7 +42,8 @@ paths:
   - `ctx.session.remove("user_id").await?;`
   - `ctx.session.regenerate().await?;` (new session ID — **must be called right after successful login, before storing `user_id`**, to prevent session fixation; included in `make:auth`)
   - `ctx.session.destroy().await;` (destroy the session on logout)
-  - Store: `SESSION_DRIVER=mysql` (default; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes) or `memory` (no DB, reset on restart, single instance only)
+  - Idle expiry: a session is saved only when it changes; read-only web requests refresh the expiry at most once every 60 seconds.
+  - Store: `SESSION_DRIVER=mysql` (default; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes), `redis` (uses `REDIS_URL`, shared across instances), `file` (`SESSION_FILE_PATH`, default `storage/sessions`; single server only) or `memory` (no DB, reset on restart, single instance only)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (disappears after the next request)
 - **Responses (`AppResult`):**
   - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
@@ -131,7 +132,7 @@ paths:
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 
 ### ⑨ Configuration (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year when production + SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
+`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year when production + SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
 
 ---
 
