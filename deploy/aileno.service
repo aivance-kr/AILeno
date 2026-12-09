@@ -1,0 +1,15 @@
+# AILeno systemd 사용자 서비스 원본. 서버에 복사하지 않고 링크한다(deployment.md 참고).
+[Unit]
+Description=AILeno web server
+
+[Service]
+Type=simple
+# .env 와 public/uploads 는 작업 디렉터리 기준이다
+WorkingDirectory=%h/AILeno
+ExecStart=%h/AILeno/target/release/aileno serve
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

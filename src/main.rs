@@ -56,9 +56,24 @@ fn wasm_example(app: App, config: &AppConfig) -> App {
     }
 }
 
+/// 라우트·전역 필터·Job 등록. 서버와 `cargo spark routes`가 함께 사용하므로
+/// 크론 가동처럼 부수효과가 있는 코드는 여기에 두지 않는다(`main`에 둔다).
+#[cfg_attr(not(feature = "wasm"), allow(unused_variables))]
+fn routes(app: App, config: &AppConfig) -> App {
+    // 가장 먼저 실행: 폭주 요청을 세션/CSRF 처리 전에 저비용으로 차단
+    let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
+    let app = app
+        .global_filter(rate_limit)
+        .global_filter(CsrfFilter::boxed())
+        .get("/", home);
+    #[cfg(feature = "wasm")]
+    let app = wasm_example(app, config);
+    app
+}
+
 #[tokio::main]
 async fn main() {
-    cli::handle_cli(|| async {
+    cli::handle_cli(routes, || async {
         let config = AppConfig::init();
         observability::init_logging(config);
         let app = match App::from_config(config).await {
@@ -75,16 +90,7 @@ async fn main() {
                 "CACHE_DRIVER=memory: rate limit·로그인 잠금이 프로세스 단위이며 대량 요청 시 퇴출될 수 있습니다. 운영에서는 redis를 권장합니다."
             );
         }
-        // 가장 먼저 실행: 폭주 요청을 세션/CSRF 처리 전에 저비용으로 차단
-        let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
-        let app = app
-            .global_filter(rate_limit)
-            .global_filter(CsrfFilter::boxed())
-            .get("/", home);
-        #[cfg(feature = "wasm")]
-        let app = wasm_example(app, config);
-        app.run(&config.bind_addr())
-            .await;
+        routes(app, config).run(&config.bind_addr()).await;
     })
     .await;
 }

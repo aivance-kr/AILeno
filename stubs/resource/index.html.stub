@@ -1,0 +1,14 @@
+{% extends "layouts/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h2>{{ title }}</h2>
+<p><a href="/__TABLE__/create">새로 작성</a></p>
+<ul>
+  {% for item in items %}
+    <li><a href="/__TABLE__/{{ item.id }}">{{ item.title }}</a></li>
+  {% else %}
+    <li>등록된 항목이 없습니다.</li>
+  {% endfor %}
+</ul>
+{{ pager.links() | safe }}
+{% endblock %}

@@ -1,0 +1,54 @@
+---
+paths:
+  - "views/**"
+---
+
+# View Template Rules
+
+> Every `<form method="POST">` must contain `{{ csrf_field() | safe }}`. Keep user-facing text in Korean.
+
+### ③ Built-in MiniJinja template globals (`views/*.html`)
+Besides variables passed by the controller, templates can use these helpers.
+- `{{ csrf_field() | safe }}` : outputs `<input type="hidden" name="_csrf_token" value="...">`
+- `{{ old('field_name', '기본값') }}` : restores the previous input after a validation-failure redirect
+- `{{ errors.field_name }}` : validation error message for that field
+- `{{ flash.success }}` / `{{ flash.error }}` : one-time flash messages
+- `{{ pager.links() | safe }}` : renders previous/next and page-number HTML navigation
+
+---
+
+### Example 3: view template (`views/posts/create.html`)
+```html
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<h2>새 글 작성</h2>
+
+{% if flash.error %}
+  <div class="alert alert-danger">{{ flash.error }}</div>
+{% endif %}
+
+<form action="/posts/store" method="POST" enctype="multipart/form-data">
+  {{ csrf_field() | safe }}
+
+  <div>
+    <label>제목</label>
+    <input type="text" name="title" value="{{ old('title') }}">
+    {% if errors.title %}<small class="error">{{ errors.title }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>내용</label>
+    <textarea name="content">{{ old('content') }}</textarea>
+    {% if errors.content %}<small class="error">{{ errors.content }}</small>{% endif %}
+  </div>
+
+  <div>
+    <label>썸네일 이미지</label>
+    <input type="file" name="thumbnail" accept="image/*">
+  </div>
+
+  <button type="submit">등록하기</button>
+</form>
+{% endblock %}
+```

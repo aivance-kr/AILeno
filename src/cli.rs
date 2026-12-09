@@ -3,6 +3,7 @@
 
 use crate::framework::{
     config::AppConfig,
+    core::{App, RouteInfo},
     db::{rollback_latest, MIGRATOR},
 };
 use chrono::Local;
@@ -30,6 +31,83 @@ const STUB_AUTH_FILTER: &str = include_str!("../stubs/auth/auth_filter.rs.stub")
 const STUB_AUTH_CONTROLLER: &str = include_str!("../stubs/auth/auth_controller.rs.stub");
 const STUB_LOGIN_VIEW: &str = include_str!("../stubs/auth/login.html.stub");
 const STUB_REGISTER_VIEW: &str = include_str!("../stubs/auth/register.html.stub");
+
+const STUB_RESOURCE_UP: &str = include_str!("../stubs/resource/up.sql.stub");
+const STUB_RESOURCE_MODEL: &str = include_str!("../stubs/resource/model.rs.stub");
+const STUB_RESOURCE_CONTROLLER: &str = include_str!("../stubs/resource/controller.rs.stub");
+const STUB_RESOURCE_INDEX: &str = include_str!("../stubs/resource/index.html.stub");
+const STUB_RESOURCE_SHOW: &str = include_str!("../stubs/resource/show.html.stub");
+const STUB_RESOURCE_CREATE: &str = include_str!("../stubs/resource/create.html.stub");
+const STUB_RESOURCE_EDIT: &str = include_str!("../stubs/resource/edit.html.stub");
+
+/// 모듈·타입 이름으로 쓰면 생성 코드가 컴파일되지 않는 이름
+const RESERVED_NAMES: &[&str] = &[
+    "abstract",
+    "as",
+    "async",
+    "await",
+    "become",
+    "box",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "do",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "final",
+    "fn",
+    "for",
+    "gen",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "macro",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "override",
+    "priv",
+    "pub",
+    "ref",
+    "return",
+    "self",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "try",
+    "type",
+    "typeof",
+    "unsafe",
+    "unsized",
+    "use",
+    "virtual",
+    "where",
+    "while",
+    "yield",
+    // 생성 코드가 가져오는 타입 이름
+    "AppError",
+    "AppResult",
+    "Ctx",
+    "DateTime",
+    "FromRow",
+    "Model",
+    "Option",
+    "Result",
+    "Self",
+    "Serialize",
+    "StatusCode",
+    "String",
+    "Utc",
+];
 
 #[derive(Parser)]
 #[command(
@@ -71,6 +149,11 @@ pub enum Commands {
     /// 새 시더 생성 (예: make:seeder PostSeeder)
     #[command(name = "make:seeder")]
     MakeSeeder { name: String },
+    /// CRUD 일괄 스캐폴딩: 모델·컨트롤러·뷰·마이그레이션 (예: make:resource Post)
+    #[command(name = "make:resource")]
+    MakeResource { name: String },
+    /// 등록된 라우트와 필터 목록 출력
+    Routes,
     /// 로그인/회원가입/인증필터/뷰/마이그레이션 일괄 스캐폴딩
     #[command(name = "make:auth")]
     MakeAuth,
@@ -84,7 +167,7 @@ pub enum Commands {
     DbSeed { name: String },
 }
 
-pub async fn handle_cli<F, Fut>(start_server: F)
+pub async fn handle_cli<F, Fut>(build_routes: fn(App, &AppConfig) -> App, start_server: F)
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -100,6 +183,8 @@ where
             generate_migration(&name);
         }
         Some(Commands::MakeSeeder { name }) => generate_seeder(&name),
+        Some(Commands::MakeResource { name }) => generate_resource(&name),
+        Some(Commands::Routes) => print_routes(build_routes),
         Some(Commands::MakeAuth) => generate_auth_scaffold(),
         Some(Commands::Migrate) => run_migrate().await,
         Some(Commands::MigrateRollback) => run_migrate_rollback().await,
@@ -188,7 +273,8 @@ fn write_new(path: &str, content: &str) -> bool {
 }
 
 /// `mod.rs`에 `pub mod xxx;` 자동 등록
-fn register_mod(dir: &str, mod_name: &str) {
+fn register_mod(dir: impl AsRef<Path>, mod_name: &str) {
+    let dir = dir.as_ref().display();
     let mod_file = format!("{dir}/mod.rs");
     let decl = format!("pub mod {mod_name};\n");
     let existing = fs::read_to_string(&mod_file).unwrap_or_default();
@@ -357,6 +443,110 @@ fn generate_seeder(name: &str) {
     println!("✅ 시더 생성: {path}  (실행: cargo spark db:seed {pascal})");
 }
 
+/// `root` 아래에 CRUD 파일 일괄 생성. 성공 시 만든 파일의 상대 경로 목록.
+/// 하나라도 이미 있으면 아무것도 만들지 않는다(덮어쓰기·부분 생성 방지).
+fn scaffold_resource(root: &Path, name: &str, ts: &str) -> Result<Vec<String>, String> {
+    let (pascal, snake) = (to_pascal_case(name), to_snake_case(name));
+    if !validate_name(name)
+        || !pascal.starts_with(|c: char| c.is_ascii_alphabetic())
+        || RESERVED_NAMES.contains(&snake.as_str())
+        || RESERVED_NAMES.contains(&pascal.as_str())
+    {
+        return Err(format!("리소스 이름으로 쓸 수 없습니다: {name:?}"));
+    }
+    let table = format!("{snake}s");
+
+    // 같은 테이블을 만드는 마이그레이션이 이미 있으면(타임스탬프 무관) 중단
+    let suffix = format!("_create_{table}.up.sql");
+    if let Ok(entries) = fs::read_dir(root.join("migrations")) {
+        for entry in entries.flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if file.ends_with(&suffix) {
+                return Err(format!("이미 존재합니다: migrations/{file}"));
+            }
+        }
+    }
+
+    let migration = format!("migrations/{ts}_create_{table}");
+    let files = [
+        (format!("{migration}.up.sql"), STUB_RESOURCE_UP),
+        (format!("{migration}.down.sql"), STUB_MIGRATION_DOWN),
+        (format!("src/app/models/{snake}.rs"), STUB_RESOURCE_MODEL),
+        (
+            format!("src/app/controllers/{snake}.rs"),
+            STUB_RESOURCE_CONTROLLER,
+        ),
+        (format!("views/{snake}/index.html"), STUB_RESOURCE_INDEX),
+        (format!("views/{snake}/show.html"), STUB_RESOURCE_SHOW),
+        (format!("views/{snake}/create.html"), STUB_RESOURCE_CREATE),
+        (format!("views/{snake}/edit.html"), STUB_RESOURCE_EDIT),
+    ];
+    if let Some((existing, _)) = files.iter().find(|(p, _)| root.join(p).exists()) {
+        return Err(format!("이미 존재합니다: {existing}"));
+    }
+
+    let mut created = Vec::new();
+    for (path, stub) in files {
+        // down 스텁은 __SNAKE__ 자리에 테이블명을 쓴다
+        let sql_name = if path.ends_with(".sql") {
+            &table
+        } else {
+            &snake
+        };
+        let content = render(stub, &pascal, sql_name, &table);
+        if !write_new(&root.join(&path).to_string_lossy(), &content) {
+            return Err(format!("파일 생성 실패: {path}"));
+        }
+        created.push(path);
+    }
+    register_mod(root.join("src/app/models"), &snake);
+    register_mod(root.join("src/app/controllers"), &snake);
+    Ok(created)
+}
+
+/// `src/main.rs`의 `routes()`에 붙여 넣을 라우트 코드
+fn resource_routes(snake: &str, table: &str) -> String {
+    [
+        ("get", "", "index"),
+        ("get", "/create", "create"),
+        ("post", "/store", "store"),
+        ("get", "/:id", "show"),
+        ("get", "/:id/edit", "edit"),
+        ("post", "/:id/update", "update"),
+        ("post", "/:id/delete", "delete"),
+    ]
+    .iter()
+    .map(|(method, path, action)| {
+        format!("            .{method}(\"/{table}{path}\", app::controllers::{snake}::{action})\n")
+    })
+    .collect()
+}
+
+fn generate_resource(name: &str) {
+    if !ensure_project_root() {
+        return;
+    }
+    let ts = Local::now().format("%Y%m%d%H%M%S").to_string();
+    let created = match scaffold_resource(Path::new("."), name, &ts) {
+        Ok(created) => created,
+        Err(e) => {
+            eprintln!("❌ {e}");
+            return;
+        }
+    };
+    let snake = to_snake_case(name);
+    println!("✅ 리소스 생성:");
+    for path in created {
+        println!("   📄 {path}");
+    }
+    println!("\n👉 다음 단계:");
+    println!("   1. cargo spark migrate");
+    println!("   2. src/main.rs 의 routes() 에 라우트 등록:\n");
+    println!("{}", resource_routes(&snake, &format!("{snake}s")));
+    println!("   ⚠️ 쓰기 라우트(create·store·edit·update·delete)는 인증이 없습니다.");
+    println!("      공개하면 안 되는 리소스라면 인증 필터 그룹으로 감싸세요 (make:auth).");
+}
+
 fn generate_auth_scaffold() {
     if !ensure_project_root() {
         return;
@@ -399,6 +589,41 @@ fn generate_auth_scaffold() {
     println!("      .post(\"/register\", app::controllers::auth::register_process)");
     println!("      .get(\"/logout\", app::controllers::auth::logout)");
     println!("   3. 보호할 라우트: .group(\"/admin\", &[AuthFilter::boxed()], |g| ...)");
+}
+
+// ───────────────────────────── 라우트 목록 ─────────────────────────────
+
+fn format_routes(routes: &[RouteInfo]) -> String {
+    let width = |header: &str, len: fn(&RouteInfo) -> usize| {
+        routes.iter().map(len).fold(header.len(), usize::max)
+    };
+    let method = width("METHOD", |r| r.method.len());
+    let path = width("PATH", |r| r.path.len());
+    let mut out = format!("{:method$}  {:path$}  FILTERS\n", "METHOD", "PATH");
+    for r in routes {
+        let filters = if r.filters.is_empty() {
+            "-".to_string()
+        } else {
+            r.filters.join(", ")
+        };
+        out.push_str(&format!(
+            "{:method$}  {:path$}  {filters}\n",
+            r.method, r.path
+        ));
+    }
+    out
+}
+
+/// 서버와 같은 `routes()`로 앱을 구성해 목록만 출력한다. DB에는 접속하지 않는다.
+fn print_routes(build_routes: fn(App, &AppConfig) -> App) {
+    let config = AppConfig::init();
+    match MySqlPool::connect_lazy("mysql://localhost/routes_listing_only") {
+        Ok(db) => {
+            let app = build_routes(App::with_pool(config, db), config);
+            print!("{}", format_routes(&app.route_list()));
+        }
+        Err(e) => eprintln!("❌ 라우트 목록 구성 실패: {e}"),
+    }
 }
 
 // ───────────────────────────── DB 명령 ─────────────────────────────
@@ -459,5 +684,148 @@ mod tests {
         assert!(validate_name("Post"));
         assert!(!validate_name("../etc"));
         assert!(!validate_name("1abc"));
+    }
+
+    /// 생성기가 요구하는 최소 프로젝트 뼈대
+    fn fake_project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["src/app/models", "src/app/controllers", "migrations"] {
+            fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        dir
+    }
+
+    fn read(root: &Path, path: &str) -> String {
+        fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    const TS: &str = "20260101000000";
+
+    #[test]
+    fn resource_scaffold_creates_every_file() {
+        let dir = fake_project();
+        let root = dir.path();
+        let created = scaffold_resource(root, "BlogPost", TS).unwrap();
+        let expected = [
+            "migrations/20260101000000_create_blog_posts.up.sql",
+            "migrations/20260101000000_create_blog_posts.down.sql",
+            "src/app/models/blog_post.rs",
+            "src/app/controllers/blog_post.rs",
+            "views/blog_post/index.html",
+            "views/blog_post/show.html",
+            "views/blog_post/create.html",
+            "views/blog_post/edit.html",
+        ];
+        assert_eq!(created, expected);
+        for path in expected {
+            let body = read(root, path);
+            for marker in ["__NAME__", "__SNAKE__", "__TABLE__"] {
+                assert!(!body.contains(marker), "{path}: 치환 안 된 {marker}");
+            }
+        }
+        assert_eq!(read(root, "src/app/models/mod.rs"), "pub mod blog_post;\n");
+        assert_eq!(
+            read(root, "src/app/controllers/mod.rs"),
+            "pub mod blog_post;\n"
+        );
+
+        let controller = read(root, "src/app/controllers/blog_post.rs");
+        for action in [
+            "index", "show", "create", "store", "edit", "update", "delete",
+        ] {
+            assert!(
+                controller.contains(&format!("pub async fn {action}(ctx: Ctx)")),
+                "{action}"
+            );
+        }
+        for form in [
+            "views/blog_post/create.html",
+            "views/blog_post/edit.html",
+            "views/blog_post/show.html",
+        ] {
+            assert!(
+                read(root, form).contains("{{ csrf_field() | safe }}"),
+                "{form}"
+            );
+        }
+        assert!(read(root, expected[0]).contains("CREATE TABLE IF NOT EXISTS blog_posts"));
+    }
+
+    #[test]
+    fn resource_scaffold_never_overwrites() {
+        for existing in [
+            "src/app/models/post.rs",
+            "src/app/controllers/post.rs",
+            "views/post/edit.html",
+            "migrations/20250101000000_create_posts.up.sql",
+        ] {
+            let dir = fake_project();
+            let path = dir.path().join(existing);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "keep").unwrap();
+
+            let err = scaffold_resource(dir.path(), "Post", TS).unwrap_err();
+            assert!(err.contains(existing), "{err}");
+            assert_eq!(read(dir.path(), existing), "keep");
+            // 부분 생성도 없어야 한다
+            assert!(
+                !dir.path().join("src/app/models/mod.rs").exists(),
+                "{existing}"
+            );
+            assert!(
+                !dir.path().join("views/post/index.html").exists(),
+                "{existing}"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_scaffold_rejects_names_that_would_not_compile() {
+        let dir = fake_project();
+        for bad in [
+            "", "../x", "1a", "_", "_1", "type", "Self", "match", "mod", "Ctx", "Model",
+        ] {
+            assert!(scaffold_resource(dir.path(), bad, TS).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            fs::read_dir(dir.path().join("migrations")).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn route_snippet_lists_all_actions() {
+        let snippet = resource_routes("post", "posts");
+        for line in [
+            r#".get("/posts", app::controllers::post::index)"#,
+            r#".get("/posts/create", app::controllers::post::create)"#,
+            r#".post("/posts/store", app::controllers::post::store)"#,
+            r#".get("/posts/:id", app::controllers::post::show)"#,
+            r#".get("/posts/:id/edit", app::controllers::post::edit)"#,
+            r#".post("/posts/:id/update", app::controllers::post::update)"#,
+            r#".post("/posts/:id/delete", app::controllers::post::delete)"#,
+        ] {
+            assert!(snippet.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn route_table_is_aligned() {
+        let routes = [
+            RouteInfo {
+                method: "GET",
+                path: "/".into(),
+                filters: vec![],
+            },
+            RouteInfo {
+                method: "DELETE",
+                path: "/posts/:id".into(),
+                filters: vec!["A", "B"],
+            },
+        ];
+        assert_eq!(
+            format_routes(&routes),
+            "METHOD  PATH        FILTERS\nGET     /           -\nDELETE  /posts/:id  A, B\n"
+        );
     }
 }

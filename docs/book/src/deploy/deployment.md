@@ -32,6 +32,42 @@ FORCE_HTTPS_HOSTS=example.com
 
 `TRUST_PROXY`는 프록시 뒤에서만 켜세요. 직접 노출된 서버에서 켜면 IP 위조로 rate limit을 우회할 수 있습니다.
 
+## 자동 배포 (GitHub Actions)
+
+`main` 에 push 되면 `.github/workflows/deploy.yml` 이 서버에 SSH 로 접속해 `~/AILeno` 를 `origin/main` 으로 맞추고 `deploy/deploy.sh`(릴리즈 빌드 → 재시작 → `/readyz` 확인)를 실행합니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
+
+저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`.
+
+### 서버 최초 1회 준비 (배포 계정으로)
+
+Rust(rustup)가 설치돼 있고, 이 저장소와 `aivance-kr/aivance` 를 비대화형으로 읽을 수 있는 git 자격 증명이 있어야 합니다.
+
+```bash
+git clone https://github.com/aivance-kr/AILeno.git ~/AILeno
+```
+
+`~/AILeno/.env` 를 `.env.example` 을 바탕으로 작성합니다. `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET`(32바이트 이상)은 필수이고, `APP_PORT` 는 서버에서 비어 있는 포트를 씁니다(주석 없이 `APP_PORT=숫자`). 그 뒤 (`deploy/` 가 `main` 에 반영된 상태에서):
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+```bash
+systemctl --user link ~/AILeno/deploy/aileno.service
+```
+
+```bash
+systemctl --user enable aileno
+```
+
+```bash
+bash ~/AILeno/deploy/deploy.sh
+```
+
+로그는 `journalctl --user -u aileno` 로 봅니다. 외부 공개(리버스 프록시·TLS)는 아래 "리버스 프록시"를 참고해 따로 설정합니다.
+
+> 마이그레이션은 기동 시 자동 적용됩니다. 되돌릴 때는 `main` 에 revert 커밋을 올리되, 이미 적용된 마이그레이션 파일은 지우지 마세요.
+
 ## 헬스체크
 
 | 경로 | 용도 |
