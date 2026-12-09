@@ -7,20 +7,26 @@ mod resources;
 // 생성기(`cargo spark make:*`)가 만드는 코드는 `crate::framework::..` 경로를 쓴다
 pub use aileno as framework;
 
+use app::filters::{admin_filter::AdminFilter, auth_filter::AuthFilter};
 use framework::{
     config::AppConfig,
     core::{App, Filter},
     csrf::CsrfFilter,
     observability,
     rate_limit::RateLimitFilter,
+    worker::Scheduler,
 };
 
 /// 라우트·전역 필터 등록. 서버와 `cargo spark routes`가 함께 사용하므로 부수효과를 두지 않는다.
 fn routes(app: App, _config: &AppConfig) -> App {
+    let auth = AuthFilter::with_db(app.db_handle());
+    let admin = AdminFilter::with_db(app.db_handle());
     let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
     app.register_job::<app::jobs::send_mail::SendMailJob>()
         .global_filter(rate_limit)
         .global_filter(CsrfFilter::boxed())
+        // 홈
+        .get("/", app::controllers::home::index)
         // 회원가입 + 이메일 인증 (이슈 #70)
         .get("/register", app::controllers::auth::register_form)
         .post("/register", app::controllers::auth::register)
@@ -36,6 +42,62 @@ fn routes(app: App, _config: &AppConfig) -> App {
         .post("/password/forgot", app::controllers::auth::forgot)
         .get("/password/reset", app::controllers::auth::reset_form)
         .post("/password/reset", app::controllers::auth::reset)
+        // 회원정보 수정 · 탈퇴 (이슈 #73)
+        .group("/me", &[auth], |g| {
+            use app::controllers::me as m;
+            g.get("/", m::index)
+                .post("/nickname", m::update_nickname)
+                .post("/password", m::change_password)
+                .get("/withdraw", m::withdraw_form)
+                .post("/withdraw", m::withdraw)
+        })
+        // 운영자 로그인·대시보드 (이슈 #79). `/admin/login` 은 AdminFilter 가 통과시킨다
+        .group("/admin", &[admin], |g| {
+            use app::controllers::{
+                admin as a, admin_auth as aa, admin_board as ab, admin_member as am,
+            };
+            g.get("/", a::index)
+                .get("/login", aa::login_form)
+                .post("/login", aa::login)
+                .post("/logout", aa::logout)
+                // 게시판 관리 (이슈 #80). 정적 경로(/boards/new)가 `:id` 보다 우선한다
+                .get("/boards", ab::index)
+                .get("/boards/new", ab::create_form)
+                .post("/boards", ab::store)
+                .get("/boards/:id/edit", ab::edit_form)
+                .post("/boards/:id", ab::update)
+                .get("/boards/:id/delete", ab::delete_form)
+                .post("/boards/:id/delete", ab::delete)
+                // 회원 관리 (이슈 #81)
+                .get("/members", am::index)
+                .get("/members/:id", am::show)
+                .get("/members/:id/edit", am::edit_form)
+                .post("/members/:id", am::update)
+                .get("/members/:id/withdraw", am::withdraw_form)
+                .post("/members/:id/withdraw", am::withdraw)
+        })
+        // 게시판 목록·상세 (이슈 #75). 정적 경로(/b/:slug/write 등)가 `:id` 보다 우선한다
+        .get("/b/:slug", app::controllers::board::index)
+        // 글쓰기·수정·삭제 (이슈 #76). 권한(로그인 포함)은 컨트롤러가 policy 로 판정한다
+        .get("/b/:slug/write", app::controllers::board_write::write_form)
+        .post("/b/:slug/write", app::controllers::board_write::store)
+        .get(
+            "/b/:slug/:id/edit",
+            app::controllers::board_write::edit_form,
+        )
+        .post("/b/:slug/:id/edit", app::controllers::board_write::update)
+        // 댓글 (이슈 #78). 권한은 컨트롤러가 policy 로 판정한다
+        .post("/b/:slug/:id/comments", app::controllers::comment::store)
+        .post(
+            "/b/:slug/:id/comments/:cid/delete",
+            app::controllers::comment::delete,
+        )
+        .post("/b/:slug/:id/delete", app::controllers::board_write::delete)
+        .get("/b/:slug/:id", app::controllers::board::show)
+        // 이미지·첨부 업로드/다운로드 (이슈 #77). 권한은 컨트롤러가 판정한다(fetch 용 JSON 응답)
+        .post("/upload/image", app::controllers::upload::image)
+        .get("/files/:id", app::controllers::upload::download)
+        .get("/img/:id", app::controllers::upload::image_show)
         // ci4-board 핵심 읽기 API (이슈 #62)
         .group("/api/v1", &[], |g| {
             use app::controllers::board_api as b;
@@ -58,6 +120,14 @@ async fn main() {
             tracing::error!(error = %e, "메일러 초기화 실패");
             std::process::exit(1);
         }
+        // 조회수 해시 salt: production 에서 기본값이면 부팅 거부
+        let is_prod = std::env::var("APP_ENV").is_ok_and(|v| v.eq_ignore_ascii_case("production"));
+        if let Err(e) =
+            app::services::view_count::check_salt(is_prod, &app::services::view_count::salt())
+        {
+            tracing::error!(error = %e, "조회수 salt 설정 오류");
+            std::process::exit(1);
+        }
         let app = match App::from_config(config).await {
             Ok(app) => app,
             Err(e) => {
@@ -65,7 +135,25 @@ async fn main() {
                 std::process::exit(1);
             }
         };
-        routes(app, config).run(&config.bind_addr()).await;
+        // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
+        let scheduler = Scheduler::new()
+            .cron("purge_post_views", "0 30 4 * * *", |state| async move {
+                let today = app::services::view_count::seoul_today(chrono::Utc::now());
+                match app::services::view_count::purge_old(&state.db, today).await {
+                    Ok(n) => tracing::info!(deleted = n, "post_views 정리 완료"),
+                    Err(e) => tracing::warn!(error = %e, "post_views 정리 실패"),
+                }
+            })
+            .cron("purge_orphan_files", "0 45 4 * * *", |state| async move {
+                match app::services::upload::purge_orphan_files(&state.db).await {
+                    Ok(n) => tracing::info!(deleted = n, "미연결 파일 정리 완료"),
+                    Err(e) => tracing::warn!(error = %e, "미연결 파일 정리 실패"),
+                }
+            });
+        routes(app, config)
+            .with_scheduler(scheduler)
+            .run(&config.bind_addr())
+            .await;
     })
     .await;
 }

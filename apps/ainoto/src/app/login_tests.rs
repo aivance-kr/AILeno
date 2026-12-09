@@ -21,30 +21,61 @@ async fn protected(ctx: Ctx) -> AppResult {
     ctx.redirect("/")
 }
 
-struct Res {
-    status: StatusCode,
+pub(super) struct Res {
+    pub(super) status: StatusCode,
     location: Option<String>,
-    body: String,
+    pub(super) body: String,
+    pub(super) content_disposition: Option<String>,
+    pub(super) x_robots: Option<String>,
+    pub(super) content_type: Option<String>,
+    pub(super) cache_control: Option<String>,
 }
 
 impl Res {
-    fn location(&self) -> Option<&str> {
+    pub(super) fn location(&self) -> Option<&str> {
         self.location.as_deref()
     }
 }
 
-struct Client {
+pub(super) struct Client {
     router: Router,
     cookies: BTreeMap<String, String>,
 }
 
 impl Client {
+    /// 같은 앱·DB 에 쿠키가 비어 있는 새 클라이언트(다른 사용자 시뮬레이션용).
+    pub(super) fn fresh(&self) -> Client {
+        Client {
+            router: self.router.clone(),
+            cookies: BTreeMap::new(),
+        }
+    }
+
     async fn send(
         &mut self,
         method: Method,
         path: &str,
         form: Option<String>,
         referer: Option<&str>,
+    ) -> Res {
+        let (ct, body) = match form {
+            Some(f) => (
+                Some("application/x-www-form-urlencoded".to_string()),
+                f.into_bytes(),
+            ),
+            None => (None, Vec::new()),
+        };
+        self.send_raw(method, path, ct, body, referer, &[]).await
+    }
+
+    async fn send_raw(
+        &mut self,
+        method: Method,
+        path: &str,
+        content_type: Option<String>,
+        raw: Vec<u8>,
+        referer: Option<&str>,
+        extra: &[(&str, String)],
     ) -> Res {
         let mut b = Request::builder()
             .method(method)
@@ -61,13 +92,13 @@ impl Client {
         if let Some(r) = referer {
             b = b.header(header::REFERER, r);
         }
-        let body = match form {
-            Some(f) => {
-                b = b.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-                Body::from(f)
-            }
-            None => Body::empty(),
-        };
+        for (k, v) in extra {
+            b = b.header(*k, v);
+        }
+        if let Some(ct) = content_type {
+            b = b.header(header::CONTENT_TYPE, ct);
+        }
+        let body = Body::from(raw);
         let res = self
             .router
             .clone()
@@ -94,17 +125,37 @@ impl Client {
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok())
                 .map(String::from),
+            x_robots: parts
+                .headers
+                .get("x-robots-tag")
+                .and_then(|v| v.to_str().ok())
+                .map(String::from),
+            content_disposition: parts
+                .headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from),
+            content_type: parts
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from),
+            cache_control: parts
+                .headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from),
             // minijinja 는 `/` 를 `&#x2f;` 로 이스케이프한다(브라우저는 원래 값으로 해석). 단언을 쉽게 하려고 되돌린다
             body: String::from_utf8_lossy(&to_bytes(body, usize::MAX).await.unwrap())
                 .replace("&#x2f;", "/"),
         }
     }
 
-    async fn get(&mut self, path: &str) -> Res {
+    pub(super) async fn get(&mut self, path: &str) -> Res {
         self.send(Method::GET, path, None, None).await
     }
 
-    async fn csrf(&mut self) -> String {
+    pub(super) async fn csrf(&mut self) -> String {
         let html = self.get("/register").await.body;
         let marker = "name=\"_csrf_token\" value=\"";
         let s = html.find(marker).expect("CSRF 토큰 없음") + marker.len();
@@ -119,7 +170,7 @@ impl Client {
             .join("&")
     }
 
-    async fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Res {
+    pub(super) async fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Res {
         let token = self.csrf().await;
         let mut all = fields.to_vec();
         all.push(("_csrf_token", &token));
@@ -127,18 +178,100 @@ impl Client {
             .await
     }
 
-    async fn post_no_csrf(&mut self, path: &str) -> Res {
+    /// multipart POST. `token` 이 Some 이면 `X-CSRF-TOKEN` 헤더로, None 이면 `_csrf_token` 필드로 보낸다.
+    /// `files` 는 (필드명, 파일명, content-type, 바이트).
+    pub(super) async fn post_multipart(
+        &mut self,
+        path: &str,
+        fields: &[(&str, &str)],
+        files: &[(&str, &str, &str, &[u8])],
+        header_token: bool,
+    ) -> Res {
+        let token = self.csrf().await;
+        let boundary = "----ainotoTestBoundary";
+        let mut body: Vec<u8> = Vec::new();
+        let mut texts: Vec<(&str, &str)> = fields.to_vec();
+        if !header_token {
+            texts.push(("_csrf_token", &token));
+        }
+        for (k, v) in texts {
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        for (field, name, mime, bytes) in files {
+            body.extend_from_slice(
+                format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n")
+                    .as_bytes(),
+            );
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let extra: Vec<(&str, String)> = if header_token {
+            vec![("x-csrf-token", token)]
+        } else {
+            vec![]
+        };
+        self.send_raw(
+            Method::POST,
+            path,
+            Some(format!("multipart/form-data; boundary={boundary}")),
+            body,
+            None,
+            &extra,
+        )
+        .await
+    }
+
+    /// CSRF 없이 multipart POST (거부 확인용)
+    pub(super) async fn post_multipart_no_csrf(&mut self, path: &str) -> Res {
+        let boundary = "----ainotoTestBoundary";
+        let body = format!("--{boundary}--\r\n").into_bytes();
+        self.send_raw(
+            Method::POST,
+            path,
+            Some(format!("multipart/form-data; boundary={boundary}")),
+            body,
+            None,
+            &[],
+        )
+        .await
+    }
+
+    pub(super) async fn post_no_csrf(&mut self, path: &str) -> Res {
         self.send(Method::POST, path, Some(String::new()), None)
             .await
     }
 
-    fn sid(&self) -> Option<String> {
+    /// 지정한 토큰으로 POST (다른 세션 토큰 재사용 공격 시뮬레이션용)
+    pub(super) async fn post_with_token(
+        &mut self,
+        path: &str,
+        fields: &[(&str, &str)],
+        token: &str,
+    ) -> Res {
+        let mut all = fields.to_vec();
+        all.push(("_csrf_token", token));
+        self.send(Method::POST, path, Some(Self::encode(&all)), None)
+            .await
+    }
+
+    pub(super) fn sid(&self) -> Option<String> {
         self.cookies.get("id").cloned()
+    }
+
+    /// 세션 쿠키를 지정한 값으로 덮어쓴다(유출된 이전 세션 ID 재사용 시뮬레이션용).
+    pub(super) fn set_sid(&mut self, sid: &str) {
+        self.cookies.insert("id".into(), sid.into());
     }
 }
 
 /// 임시 스키마 + 앱 라우터를 만들어 `body` 를 실행한다.
-async fn with_app<F, Fut>(body: F)
+pub(super) async fn with_app<F, Fut>(body: F)
 where
     F: FnOnce(Client, MySqlPool) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -158,7 +291,7 @@ where
     .await;
 }
 
-async fn add_user(pool: &MySqlPool, email: &str, status: &str) {
+pub(super) async fn add_user(pool: &MySqlPool, email: &str, status: &str) -> i64 {
     let h = ev::hash_password("password123").unwrap();
     let id = ev::register_user(pool, email, &h, "tester").await.unwrap();
     if status != "pending" {
@@ -169,6 +302,7 @@ async fn add_user(pool: &MySqlPool, email: &str, status: &str) {
             .await
             .unwrap();
     }
+    id
 }
 
 const FAIL: &str = "이메일 또는 비밀번호가 일치하지 않습니다.";

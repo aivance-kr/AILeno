@@ -1,12 +1,32 @@
 #[cfg(test)]
+mod admin_board_tests;
+#[cfg(test)]
+mod admin_member_tests;
+#[cfg(test)]
+mod admin_tests;
+#[cfg(test)]
 mod auth_tests;
+#[cfg(test)]
+mod board_tests;
+#[cfg(test)]
+mod comment_tests;
 pub mod controllers;
 pub mod database;
+#[cfg(test)]
+mod e2e_security_tests;
 pub mod filters;
 pub mod jobs;
 #[cfg(test)]
+mod legacy_image_migration_tests;
+#[cfg(test)]
 mod login_tests;
+#[cfg(test)]
+mod me_tests;
 pub mod models;
+#[cfg(test)]
+mod post_write_tests;
 #[cfg(test)]
 mod schema_tests;
 pub mod services;
+#[cfg(test)]
+mod upload_tests;
