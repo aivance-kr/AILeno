@@ -27,3 +27,4 @@
 # 운영
 
 - [배포 가이드](deploy/deployment.md)
+- [성능 테스트](deploy/benchmark.md)

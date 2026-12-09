@@ -73,7 +73,13 @@ bash ~/AILeno/deploy/deploy.sh
 `~/AILeno`에서는 `cargo spark serve`·`migrate`·`make:*`를 실행하지 않습니다. 배포 바이너리에 없는 마이그레이션이 DB에 기록되면 다음 재시작 때 기동이 실패합니다. 서비스를 재시작하거나 배포하기 **전에** 되돌립니다.
 
 1. 개발 서버가 떠 있으면 `Ctrl+C`로 끕니다.
-2. 추가한 마이그레이션 개수만큼 아래를 반복합니다. `.down.sql`이 테이블을 삭제하므로, 원래 있던 테이블이 아닌지 먼저 확인합니다.
+2. DB에 무엇이 적용됐는지 먼저 확인합니다.
+
+```bash
+DB=$(sed -n 's#^DATABASE_URL=.*/\([^/?"]*\).*#\1#p' ~/AILeno/.env) && sudo mysql "$DB" -e "SELECT version, description FROM _sqlx_migrations ORDER BY version"
+```
+
+직접 추가한 마이그레이션이 목록 **맨 아래**에 있을 때만, 그 개수만큼 아래를 반복합니다. 목록에 없으면 실행하지 마세요. 저장소의 원래 마이그레이션이 되돌려집니다. `.down.sql`이 테이블을 삭제하므로, 원래 있던 테이블이 아닌지도 확인합니다.
 
 ```bash
 cd ~/AILeno && cargo spark migrate:rollback
