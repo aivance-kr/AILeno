@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           [ -n "$AINEX_READ_TOKEN" ] || { echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1; }
           name="aileno-build-${{ github.run_id }}-${{ github.run_attempt }}"
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f "$name" "$name-docs" >/dev/null 2>&1 || true; rm -rf docs-out' EXIT
           # 다른 잡이 오염시킬 수 있는 캐시 볼륨은 쓰지 않는다(매번 전체 빌드)
           docker create --name "$name" -w /src rust:1-bookworm sleep 3600 >/dev/null
           docker start "$name" >/dev/null
@@ -48,6 +48,19 @@ jobs:
             git config --global "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" "https://github.com/aivance-kr/aivance"
             cargo fetch --locked
             rm -f "$GIT_CONFIG_GLOBAL"'
+          # 문서 사이트(/docs)는 별도 컨테이너에서 만든다. mdbook 의존성의 빌드 스크립트가
+          # 토큰을 받는 컨테이너에 흔적을 남기지 못하게 하고, 결과물만 옮긴다.
+          docker create --name "$name-docs" -w /src rust:1-bookworm sleep 3600 >/dev/null
+          docker start "$name-docs" >/dev/null
+          git archive HEAD docs | docker cp - "$name-docs:/src"
+          docker exec "$name-docs" bash -c '
+            set -euo pipefail
+            cargo install mdbook --locked --version 0.5.4
+            mdbook build docs/book -d /out
+            test -f /out/index.html'
+          rm -rf docs-out
+          docker cp "$name-docs:/out" docs-out
+          docker cp docs-out "$name:/src/public/docs"
           docker exec "$name" cargo build --release --locked --offline
           docker cp "$name:/src/target/release/aileno" ./aileno
 
