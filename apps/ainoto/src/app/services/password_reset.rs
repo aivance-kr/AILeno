@@ -18,15 +18,6 @@ pub struct ResetTarget {
     pub email: String,
 }
 
-/// 재설정 메일 수신 대상
-#[derive(Debug, PartialEq, Eq)]
-pub struct ResetRequest {
-    /// DB 에 저장된 이메일 — 메일은 반드시 이 주소로만 보낸다(입력값은 콜레이션 때문에 다를 수 있음)
-    pub email: String,
-    pub nickname: String,
-    pub raw_token: String,
-}
-
 /// 이전 미사용 재설정 토큰을 무효화하고 새 토큰을 발급한다. 원문을 돌려준다(메일용).
 pub async fn issue_reset_token(pool: &MySqlPool, user_id: i64) -> Result<String, sqlx::Error> {
     let raw = generate_token();
@@ -76,22 +67,6 @@ pub async fn find_active(
         nickname,
         email,
     }))
-}
-
-/// 비밀번호 찾기 요청: `active` 사용자가 있으면 토큰을 발급해 돌려주고, 없으면 `None`.
-/// 호출자는 결과와 무관하게 같은 응답을 내야 한다(계정 존재 비노출).
-pub async fn request_reset(
-    pool: &MySqlPool,
-    email: &str,
-) -> Result<Option<ResetRequest>, sqlx::Error> {
-    match find_active(pool, email).await? {
-        Some(t) => Ok(Some(ResetRequest {
-            raw_token: issue_reset_token(pool, t.id).await?,
-            email: t.email,
-            nickname: t.nickname,
-        })),
-        None => Ok(None),
-    }
 }
 
 /// 토큰이 지금 쓸 수 있는 상태인지 본다(소비하지 않음 — 메일 링크 스캐너가 토큰을 태우지 않도록 GET 에서 사용).

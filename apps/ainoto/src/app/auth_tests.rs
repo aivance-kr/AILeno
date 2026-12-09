@@ -206,28 +206,23 @@ async fn request_reset_only_issues_for_active_and_hides_others() {
 
         // 없는 이메일·미인증·탈퇴는 None (컨트롤러가 존재 여부와 무관하게 같은 응답)
         for e in ["nobody@test.com", "p@test.com", "w@test.com"] {
-            assert!(pr::request_reset(&pool, e).await.unwrap().is_none());
+            assert!(pr::find_active(&pool, e).await.unwrap().is_none());
         }
         let _ = pending;
-        let req = pr::request_reset(&pool, "a@test.com")
-            .await
-            .unwrap()
-            .unwrap();
+        let req = pr::find_active(&pool, "a@test.com").await.unwrap().unwrap();
         assert_eq!(req.nickname, "tester");
         // 메일 수신 주소는 입력값이 아니라 DB 저장값 (콜레이션 유사 주소 탈취 방지)
         assert_eq!(req.email, "a@test.com");
-        let fold = pr::request_reset(&pool, "A@test.com")
-            .await
-            .unwrap()
-            .unwrap();
+        let fold = pr::find_active(&pool, "A@test.com").await.unwrap().unwrap();
         assert_eq!(fold.email, "a@test.com");
+        let raw = pr::issue_reset_token(&pool, req.id).await.unwrap();
         // 해시만 저장
         let stored: String =
             sqlx::query_scalar("SELECT token_hash FROM email_tokens WHERE kind = 'reset'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(stored, ev::hash_token(&req.raw_token));
+        assert_eq!(stored, ev::hash_token(&raw));
     })
     .await;
 }
