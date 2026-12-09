@@ -71,7 +71,16 @@ fn routes(app: App, config: &AppConfig) -> App {
         .global_filter(rate_limit)
         .global_filter(CsrfFilter::boxed())
         .get("/", home)
-        .get("/docs", docs);
+        .get("/docs", docs)
+        // ci4-board 핵심 읽기 API (이슈 #62)
+        .group("/api/v1", &[], |g| {
+            use app::controllers::board_api as b;
+            g.get("/boards", b::boards)
+                .get("/boards/:slug", b::board_show)
+                .get("/boards/:slug/articles", b::articles)
+                .get("/boards/:slug/articles/:id", b::article_show)
+                .get("/boards/:slug/articles/:id/comments", b::comments)
+        });
     #[cfg(feature = "wasm")]
     let app = wasm_example(app, config);
     app
