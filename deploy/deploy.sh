@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 운영 서버에서 현재 체크아웃을 릴리즈 빌드하고 서비스를 재시작한다.
+# 러너가 보낸 바이너리를 교체하고 서비스를 재시작한다. 컴파일하지 않는다.
 # 배포 계정으로 실행한다: bash deploy/deploy.sh
 set -euo pipefail
 
@@ -7,15 +7,15 @@ cd "$(dirname "$0")/.."
 
 [ -f .env ] || { echo "ERROR: $PWD/.env 가 없습니다" >&2; exit 1; }
 
-# 비대화형 SSH 에는 cargo PATH 와 사용자 systemd 버스 경로가 없다
-export PATH="$HOME/.cargo/bin:$PATH"
+# 비대화형 SSH 에는 사용자 systemd 버스 경로가 없다
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-# 비공개 의존성(ainex-core)은 서버 git 의 자격 증명으로 받는다
-export CARGO_NET_GIT_FETCH_WITH_CLI=true
-export GIT_TERMINAL_PROMPT=0
 
-echo "▶ 릴리즈 빌드"
-cargo build --release --locked
+if [ -f incoming/aileno ]; then
+  mkdir -p bin
+  chmod 755 incoming/aileno
+  mv -f incoming/aileno bin/aileno
+fi
+[ -x bin/aileno ] || { echo "ERROR: bin/aileno 가 없습니다. Deploy 워크플로를 먼저 실행하세요" >&2; exit 1; }
 
 echo "▶ 서비스 재시작"
 systemctl --user daemon-reload

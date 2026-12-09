@@ -100,7 +100,7 @@ app.global_filter(CsrfFilter::boxed())
 |------|------|
 | `serve [--watch]` | 서버 실행 / 자동 재시작 |
 | `make:controller <Name>` | 컨트롤러 + 뷰 생성, `mod.rs` 자동 등록 |
-| `make:resource <Name>` | 모델·컨트롤러(CRUD)·뷰·마이그레이션 일괄 생성 + 라우트 코드 출력 |
+| `make:resource <Name>` | 모델·컨트롤러(CRUD)·뷰·마이그레이션 일괄 생성 + 라우트 코드 출력(쓰기 라우트는 `AuthFilter` 그룹, `make:auth` 필요, 수정·삭제는 작성자만) |
 | `routes` | 등록된 라우트·필터 목록 |
 | `make:model <Name> [--table t]` | 모델 생성 |
 | `make:filter <Name>` | 필터(미들웨어) 생성 → `<Name>Filter::boxed()` |

@@ -23,6 +23,10 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+# 배포 서버의 바이너리
+/bin/
+/incoming/
+
 # 환경 변수 (비밀 정보) — .env.example만 커밋
 .env
 

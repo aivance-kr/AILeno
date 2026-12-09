@@ -15,6 +15,21 @@ fn id_param(ctx: &Ctx) -> Result<i64, AppError> {
     Ok(ctx.param("id").and_then(|v| v.parse().ok()).ok_or(NOT_FOUND)?)
 }
 
+async fn login_id(ctx: &Ctx) -> Result<i64, AppError> {
+    let id = ctx.session.get::<i64>("user_id").await;
+    Ok(id.ok_or((StatusCode::UNAUTHORIZED, "로그인이 필요합니다."))?)
+}
+
+/// 로그인한 사용자가 작성한 항목만 반환 (없으면 404, 남의 항목이면 403)
+async fn owned_item(ctx: &Ctx) -> Result<__NAME__, AppError> {
+    let user_id = login_id(ctx).await?;
+    let item = __NAME__::find(&ctx.db, id_param(ctx)?).await?.ok_or(NOT_FOUND)?;
+    if item.user_id != user_id {
+        return Err((StatusCode::FORBIDDEN, "작성자만 수정·삭제할 수 있습니다.").into());
+    }
+    Ok(item)
+}
+
 /// 목록 (GET /__TABLE__)
 pub async fn index(ctx: Ctx) -> AppResult {
     let (items, pager) = __NAME__::query()
@@ -28,7 +43,8 @@ pub async fn index(ctx: Ctx) -> AppResult {
 pub async fn show(ctx: Ctx) -> AppResult {
     let id = id_param(&ctx)?;
     let item = __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
-    ctx.view("__SNAKE__/show.html", context! { item })
+    let is_owner = ctx.session.get::<i64>("user_id").await == Some(item.user_id);
+    ctx.view("__SNAKE__/show.html", context! { item, is_owner })
 }
 
 /// 작성 폼 (GET /__TABLE__/create)
@@ -38,11 +54,16 @@ pub async fn create(ctx: Ctx) -> AppResult {
 
 /// 저장 (POST /__TABLE__/store)
 pub async fn store(ctx: Ctx) -> AppResult {
+    let user_id = login_id(&ctx).await?.to_string();
     ctx.validate_or_back(&RULES).await?;
     let title = ctx.post("title").cloned().unwrap_or_default();
     let content = ctx.post("content").cloned().unwrap_or_default();
 
-    __NAME__::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;
+    __NAME__::insert(
+        &ctx.db,
+        &[("title", &title), ("content", &content), ("user_id", &user_id)],
+    )
+    .await?;
 
     ctx.session.set_flashdata("success", "저장되었습니다.").await?;
     ctx.redirect("/__TABLE__")
@@ -50,16 +71,14 @@ pub async fn store(ctx: Ctx) -> AppResult {
 
 /// 수정 폼 (GET /__TABLE__/:id/edit)
 pub async fn edit(ctx: Ctx) -> AppResult {
-    let id = id_param(&ctx)?;
-    let item = __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
+    let item = owned_item(&ctx).await?;
     ctx.view("__SNAKE__/edit.html", context! { title => "__NAME__ 수정", item })
 }
 
 /// 수정 저장 (POST /__TABLE__/:id/update)
 pub async fn update(ctx: Ctx) -> AppResult {
-    let id = id_param(&ctx)?;
-    // 값이 그대로면 변경 행이 0이므로, 존재 여부는 조회로 확인한다
-    __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
+    // 값이 그대로면 변경 행이 0이므로, 존재·소유 여부는 조회로 확인한다
+    let id = owned_item(&ctx).await?.id;
 
     ctx.validate_or_back(&RULES).await?;
     let title = ctx.post("title").cloned().unwrap_or_default();
@@ -73,7 +92,7 @@ pub async fn update(ctx: Ctx) -> AppResult {
 
 /// 삭제 (POST /__TABLE__/:id/delete)
 pub async fn delete(ctx: Ctx) -> AppResult {
-    let id = id_param(&ctx)?;
+    let id = owned_item(&ctx).await?.id;
     if !__NAME__::delete(&ctx.db, id).await? {
         return Err(NOT_FOUND.into());
     }

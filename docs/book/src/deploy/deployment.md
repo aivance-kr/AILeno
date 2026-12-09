@@ -34,19 +34,19 @@ FORCE_HTTPS_HOSTS=example.com
 
 ## 자동 배포 (GitHub Actions)
 
-`main` 에 push 되면 `.github/workflows/deploy.yml` 이 서버에 SSH 로 접속해 `~/AILeno` 를 `origin/main` 으로 맞추고 `deploy/deploy.sh`(릴리즈 빌드 → 재시작 → `/readyz` 확인)를 실행합니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
+`main` 에 push 되면 `.github/workflows/deploy.yml` 이 러너의 `rust:1-bookworm` 컨테이너에서 릴리즈 빌드해 바이너리를 서버의 `~/AILeno/incoming/` 으로 보냅니다. 이어서 `~/AILeno` 를 같은 커밋으로 맞추고 `deploy/deploy.sh`(바이너리 교체 → 재시작 → `/readyz` 확인)를 실행합니다. 서버에서는 컴파일하지 않습니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
 
-저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`.
+저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`, `AINEX_READ_TOKEN`.
 
 ### 서버 최초 1회 준비 (배포 계정으로)
 
-Rust(rustup)가 설치돼 있고, 이 저장소와 `aivance-kr/aivance` 를 비대화형으로 읽을 수 있는 git 자격 증명이 있어야 합니다.
+이 저장소를 비대화형으로 읽을 수 있는 git 자격 증명이 있어야 합니다. Rust 는 필요 없습니다.
 
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git ~/AILeno
 ```
 
-`~/AILeno/.env` 를 `.env.example` 을 바탕으로 작성합니다. `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET`(32바이트 이상)은 필수이고, `APP_PORT` 는 서버에서 비어 있는 포트를 씁니다(주석 없이 `APP_PORT=숫자`). 그 뒤 (`deploy/` 가 `main` 에 반영된 상태에서):
+`~/AILeno/.env` 를 `.env.example` 을 바탕으로 작성합니다. `APP_ENV=production`, `DATABASE_URL`, `JWT_SECRET`(32바이트 이상)은 필수이고, `APP_PORT` 는 서버에서 비어 있는 포트를 씁니다(주석 없이 `APP_PORT=숫자`). 그 뒤 Deploy 워크플로를 한 번 실행합니다(서비스 등록 전이라 재시작 단계에서 실패하지만 바이너리는 `bin/` 에 놓입니다). 이어서:
 
 ```bash
 sudo loginctl enable-linger "$USER"

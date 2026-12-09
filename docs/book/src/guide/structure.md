@@ -22,7 +22,7 @@
 |------|------|
 | `cargo spark serve [--watch]` | 개발 서버 |
 | `cargo spark make:controller <이름>` | 컨트롤러 + `views/<이름>/index.html`, `mod.rs` 자동 등록 |
-| `cargo spark make:resource <이름>` | CRUD 일괄: 모델·컨트롤러(7개 액션)·뷰 4개·마이그레이션, 라우트 코드 출력. 기존 파일은 덮어쓰지 않음 |
+| `cargo spark make:resource <이름>` | CRUD 일괄: 모델·컨트롤러(7개 액션)·뷰 4개·마이그레이션, 라우트 코드 출력(index·show 공개, 쓰기는 `AuthFilter` 그룹. `make:auth` 필요, 수정·삭제는 작성자만). 기존 파일은 덮어쓰지 않음 |
 | `cargo spark routes` | 등록된 라우트와 필터(실행 순서) 목록. DB 접속 불필요 |
 | `cargo spark make:model <이름> [--table <테이블>]` | 모델 (테이블 기본값: 스네이크케이스 + `s`) |
 | `cargo spark make:filter <이름>` | `<이름>Filter` 생성 |

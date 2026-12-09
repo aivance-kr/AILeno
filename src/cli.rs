@@ -504,22 +504,30 @@ fn scaffold_resource(root: &Path, name: &str, ts: &str) -> Result<Vec<String>, S
     Ok(created)
 }
 
-/// `src/main.rs`의 `routes()`에 붙여 넣을 라우트 코드
+/// `src/main.rs`의 `routes()`에 붙여 넣을 라우트 코드.
+/// 읽기(index·show)는 공개, 쓰기는 `AuthFilter` 그룹. `AuthFilter`가 없으면
+/// 컴파일이 실패하므로 쓰기 라우트가 모르는 사이에 공개되지 않는다.
 fn resource_routes(snake: &str, table: &str) -> String {
-    [
-        ("get", "", "index"),
+    let action = |name: &str| format!("app::controllers::{snake}::{name}");
+    let mut out = format!(
+        "            .get(\"/{table}\", {})\n            .get(\"/{table}/:id\", {})\n",
+        action("index"),
+        action("show"),
+    );
+    out.push_str(&format!(
+        "            .group(\"/{table}\", &[app::filters::auth::AuthFilter::boxed()], |g| {{\n                g"
+    ));
+    let writes = [
         ("get", "/create", "create"),
         ("post", "/store", "store"),
-        ("get", "/:id", "show"),
         ("get", "/:id/edit", "edit"),
         ("post", "/:id/update", "update"),
         ("post", "/:id/delete", "delete"),
     ]
-    .iter()
-    .map(|(method, path, action)| {
-        format!("            .{method}(\"/{table}{path}\", app::controllers::{snake}::{action})\n")
-    })
-    .collect()
+    .map(|(method, path, name)| format!(".{method}(\"{path}\", {})", action(name)));
+    out.push_str(&writes.join("\n                    "));
+    out.push_str("\n            })\n");
+    out
 }
 
 fn generate_resource(name: &str) {
@@ -543,8 +551,12 @@ fn generate_resource(name: &str) {
     println!("   1. cargo spark migrate");
     println!("   2. src/main.rs 의 routes() 에 라우트 등록:\n");
     println!("{}", resource_routes(&snake, &format!("{snake}s")));
-    println!("   ⚠️ 쓰기 라우트(create·store·edit·update·delete)는 인증이 없습니다.");
-    println!("      공개하면 안 되는 리소스라면 인증 필터 그룹으로 감싸세요 (make:auth).");
+    println!("   🔒 쓰기 라우트(create·store·edit·update·delete)는 로그인이 필요합니다.");
+    println!("      수정·삭제는 작성자(user_id)만 가능합니다.");
+    if !Path::new("src/app/filters/auth.rs").exists() {
+        println!("   ⚠️ AuthFilter 가 없습니다. `cargo spark make:auth` 를 먼저 실행하고");
+        println!("      로그인 라우트까지 등록해야 위 코드가 컴파일·동작합니다.");
+    }
 }
 
 fn generate_auth_scaffold() {
@@ -752,6 +764,31 @@ mod tests {
     }
 
     #[test]
+    fn resource_scaffold_restricts_writes_to_the_owner() {
+        let dir = fake_project();
+        let root = dir.path();
+        scaffold_resource(root, "Post", TS).unwrap();
+
+        let up = read(root, "migrations/20260101000000_create_posts.up.sql");
+        assert!(up.contains("user_id BIGINT NOT NULL"), "{up}");
+        assert!(read(root, "src/app/models/post.rs").contains("pub user_id: i64"));
+
+        let controller = read(root, "src/app/controllers/post.rs");
+        let body = |action: &str| {
+            let start = controller
+                .find(&format!("pub async fn {action}(ctx: Ctx)"))
+                .unwrap_or_else(|| panic!("{action}"));
+            let rest = &controller[start..];
+            &rest[..rest.find("\n}\n").unwrap()]
+        };
+        for action in ["edit", "update", "delete"] {
+            assert!(body(action).contains("owned_item(&ctx)"), "{action}");
+        }
+        assert!(body("store").contains(r#"("user_id", &user_id)"#));
+        assert!(read(root, "views/post/show.html").contains("{% if is_owner %}"));
+    }
+
+    #[test]
     fn resource_scaffold_never_overwrites() {
         for existing in [
             "src/app/models/post.rs",
@@ -794,18 +831,26 @@ mod tests {
     }
 
     #[test]
-    fn route_snippet_lists_all_actions() {
+    fn route_snippet_protects_write_actions() {
         let snippet = resource_routes("post", "posts");
+        let (public, protected) = snippet
+            .split_once(r#".group("/posts", &[app::filters::auth::AuthFilter::boxed()], |g| {"#)
+            .expect("AuthFilter 그룹");
         for line in [
             r#".get("/posts", app::controllers::post::index)"#,
-            r#".get("/posts/create", app::controllers::post::create)"#,
-            r#".post("/posts/store", app::controllers::post::store)"#,
             r#".get("/posts/:id", app::controllers::post::show)"#,
-            r#".get("/posts/:id/edit", app::controllers::post::edit)"#,
-            r#".post("/posts/:id/update", app::controllers::post::update)"#,
-            r#".post("/posts/:id/delete", app::controllers::post::delete)"#,
         ] {
-            assert!(snippet.contains(line), "{line}");
+            assert!(public.contains(line), "{line}");
+        }
+        for line in [
+            r#".get("/create", app::controllers::post::create)"#,
+            r#".post("/store", app::controllers::post::store)"#,
+            r#".get("/:id/edit", app::controllers::post::edit)"#,
+            r#".post("/:id/update", app::controllers::post::update)"#,
+            r#".post("/:id/delete", app::controllers::post::delete)"#,
+        ] {
+            assert!(protected.contains(line), "{line}");
+            assert!(!public.contains(line), "{line}");
         }
     }
 

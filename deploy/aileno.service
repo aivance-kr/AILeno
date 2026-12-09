@@ -6,7 +6,7 @@ Description=AILeno web server
 Type=simple
 # .env 와 public/uploads 는 작업 디렉터리 기준이다
 WorkingDirectory=%h/AILeno
-ExecStart=%h/AILeno/target/release/aileno serve
+ExecStart=%h/AILeno/bin/aileno serve
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
