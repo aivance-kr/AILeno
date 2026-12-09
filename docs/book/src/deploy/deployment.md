@@ -68,6 +68,23 @@ bash ~/AILeno/deploy/deploy.sh
 
 > 마이그레이션은 기동 시 자동 적용됩니다. 되돌릴 때는 `main` 에 revert 커밋을 올리되, 이미 적용된 마이그레이션 파일은 지우지 마세요.
 
+### 배포 디렉터리에서 개발 명령을 실행했다면
+
+`~/AILeno`에서는 `cargo spark serve`·`migrate`·`make:*`를 실행하지 않습니다. 배포 바이너리에 없는 마이그레이션이 DB에 기록되면 다음 재시작 때 기동이 실패합니다. 서비스를 재시작하거나 배포하기 **전에** 되돌립니다.
+
+1. 개발 서버가 떠 있으면 `Ctrl+C`로 끕니다.
+2. 추가한 마이그레이션 개수만큼 아래를 반복합니다. `.down.sql`이 테이블을 삭제하므로, 원래 있던 테이블이 아닌지 먼저 확인합니다.
+
+```bash
+cd ~/AILeno && cargo spark migrate:rollback
+```
+
+3. 파일 변경을 치워 둡니다(`git stash pop`으로 다른 곳에서 되살릴 수 있습니다).
+
+```bash
+cd ~/AILeno && git stash push -u -m dev-work
+```
+
 ## 헬스체크
 
 | 경로 | 용도 |
