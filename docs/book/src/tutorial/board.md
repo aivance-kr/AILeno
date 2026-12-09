@@ -72,12 +72,12 @@ use axum::http::StatusCode;
 /// 목록 (페이지네이션)
 pub async fn index(ctx: Ctx) -> AppResult {
     let (posts, pager) = Post::query().order_by("id", "DESC").paginate(&ctx, 10).await?;
-    ctx.view("posts/index.html", minijinja::context! { posts, pager })
+    ctx.view("post/index.html", minijinja::context! { posts, pager })
 }
 
 /// 작성 폼
 pub async fn create(ctx: Ctx) -> AppResult {
-    ctx.view("posts/create.html", minijinja::context! {})
+    ctx.view("post/create.html", minijinja::context! {})
 }
 
 /// 저장 (검증 + 업로드 + INSERT + 플래시)
@@ -117,7 +117,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
     let post = Post::find(&ctx.db, id)
         .await?
         .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
-    ctx.view("posts/show.html", minijinja::context! { post })
+    ctx.view("post/show.html", minijinja::context! { post })
 }
 ```
 
@@ -125,7 +125,9 @@ pub async fn show(ctx: Ctx) -> AppResult {
 
 ## 5. 뷰
 
-`views/posts/create.html` — 모든 POST 폼에 `csrf_field()`가 필수입니다.
+뷰는 `make:controller Post`가 만든 `views/post/` 폴더에 둡니다(`index.html`은 이미 있으니 내용을 바꿉니다). 폴더 이름은 컨트롤러 이름(`post`)을 따르고, URL(`/posts`)과 테이블(`posts`)만 복수형입니다.
+
+`views/post/create.html` — 모든 POST 폼에 `csrf_field()`가 필수입니다.
 
 ```html
 {% extends "layouts/base.html" %}
@@ -160,7 +162,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 {% endblock %}
 ```
 
-`views/posts/index.html` — 목록과 페이지 링크입니다.
+`views/post/index.html` — 목록과 페이지 링크입니다.
 
 ```html
 {% extends "layouts/base.html" %}
@@ -177,7 +179,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 {% endblock %}
 ```
 
-`views/posts/show.html` — 상세 화면입니다.
+`views/post/show.html` — 상세 화면입니다.
 
 ```html
 {% extends "layouts/base.html" %}
