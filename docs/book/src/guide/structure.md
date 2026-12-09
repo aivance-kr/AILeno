@@ -22,6 +22,8 @@
 |------|------|
 | `cargo spark serve [--watch]` | 개발 서버 |
 | `cargo spark make:controller <이름>` | 컨트롤러 + `views/<이름>/index.html`, `mod.rs` 자동 등록 |
+| `cargo spark make:resource <이름>` | CRUD 일괄: 모델·컨트롤러(7개 액션)·뷰 4개·마이그레이션, 라우트 코드 출력. 기존 파일은 덮어쓰지 않음 |
+| `cargo spark routes` | 등록된 라우트와 필터(실행 순서) 목록. DB 접속 불필요 |
 | `cargo spark make:model <이름> [--table <테이블>]` | 모델 (테이블 기본값: 스네이크케이스 + `s`) |
 | `cargo spark make:filter <이름>` | `<이름>Filter` 생성 |
 | `cargo spark make:job <이름>` | `<이름>Job` 생성 |
@@ -30,4 +32,4 @@
 | `cargo spark migrate` / `migrate:rollback` | 적용 / 최근 1건 롤백(.down.sql 필수) |
 | `cargo spark make:auth` | 세션 로그인·회원가입·`AuthFilter`·users 마이그레이션 |
 
-> 생성기는 `mod.rs`만 자동 등록합니다. **라우트는 `src/main.rs`에 직접 등록**하세요.
+> 생성기는 `mod.rs`만 자동 등록합니다. **라우트는 `src/main.rs`의 `routes()`에 직접 등록**하세요(`cargo spark routes`도 이 함수를 읽습니다).

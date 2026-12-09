@@ -1,0 +1,20 @@
+{% extends "layouts/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h2>{{ title }}</h2>
+<form action="/__TABLE__/{{ item.id }}/update" method="POST">
+  {{ csrf_field() | safe }}
+  <div>
+    <label>제목</label>
+    <input type="text" name="title" value="{{ old('title', item.title) }}">
+    {% if errors.title %}<small class="error">{{ errors.title }}</small>{% endif %}
+  </div>
+  <div>
+    <label>내용</label>
+    <textarea name="content">{{ old('content', item.content) }}</textarea>
+    {% if errors.content %}<small class="error">{{ errors.content }}</small>{% endif %}
+  </div>
+  <button type="submit">저장</button>
+  <a href="/__TABLE__/{{ item.id }}">취소</a>
+</form>
+{% endblock %}

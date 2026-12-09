@@ -622,6 +622,13 @@ pub trait Filter: Send + Sync + 'static {
     /// 핸들러 실행 후
     async fn after(&self, _res: &mut Response) {}
 
+    /// 라우트 목록(`cargo spark routes`)에 표시할 이름. 기본값은 타입 이름.
+    fn name(&self) -> &'static str {
+        let full = std::any::type_name::<Self>();
+        let base = full.split('<').next().unwrap_or(full);
+        base.rsplit("::").next().unwrap_or(base)
+    }
+
     fn boxed() -> BoxedFilter
     where
         Self: Sized + Default,
@@ -653,7 +660,20 @@ fn apply_filters(router: Router<AppState>, filters: &[BoxedFilter]) -> Router<Ap
 
 // ───────────────────────────── App ─────────────────────────────
 
+/// 등록된 라우트 한 건. `filters`는 실행 순서(전역 → 바깥 그룹 → 안쪽 그룹).
+#[derive(Debug, Clone)]
+pub struct RouteInfo {
+    pub method: &'static str,
+    pub path: String,
+    pub filters: Vec<&'static str>,
+}
+
+fn filter_names(filters: &[BoxedFilter]) -> Vec<&'static str> {
+    filters.iter().map(|f| f.name()).collect()
+}
+
 pub struct App {
+    routes: Vec<RouteInfo>,
     router: Router<AppState>,
     state: AppState,
     global_filters: Vec<BoxedFilter>,
@@ -704,10 +724,38 @@ impl App {
         let router = Router::new().route("/public/*path", get(serve_public));
 
         Self {
+            routes: Vec::new(),
             router,
             state,
             global_filters: Vec::new(),
         }
+        .record("GET", "/public/*path")
+    }
+
+    fn record(mut self, method: &'static str, path: &str) -> Self {
+        self.routes.push(RouteInfo {
+            method,
+            path: path.to_string(),
+            filters: Vec::new(),
+        });
+        self
+    }
+
+    /// 등록 순서대로의 라우트 목록. 전역 필터를 반영하고, 필터 밖의 헬스체크를 덧붙인다.
+    pub fn route_list(&self) -> Vec<RouteInfo> {
+        let global = filter_names(&self.global_filters);
+        let mut routes = self.routes.clone();
+        for route in &mut routes {
+            route.filters.splice(0..0, global.iter().copied());
+        }
+        for path in ["/healthz", "/readyz"] {
+            routes.push(RouteInfo {
+                method: "GET",
+                path: path.to_string(),
+                filters: Vec::new(),
+            });
+        }
+        routes
     }
 
     /// 영속 큐 핸들(테스트·부팅 코드에서 직접 투입할 때).
@@ -733,7 +781,7 @@ impl App {
         Fut: Future<Output = AppResult> + Send + 'static,
     {
         self.router = self.router.route(path, get(handler));
-        self
+        self.record("GET", path)
     }
 
     pub fn post<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -742,7 +790,7 @@ impl App {
         Fut: Future<Output = AppResult> + Send + 'static,
     {
         self.router = self.router.route(path, post(handler));
-        self
+        self.record("POST", path)
     }
 
     pub fn put<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -751,7 +799,7 @@ impl App {
         Fut: Future<Output = AppResult> + Send + 'static,
     {
         self.router = self.router.route(path, put(handler));
-        self
+        self.record("PUT", path)
     }
 
     pub fn delete<F, Fut>(mut self, path: &str, handler: F) -> Self
@@ -760,7 +808,7 @@ impl App {
         Fut: Future<Output = AppResult> + Send + 'static,
     {
         self.router = self.router.route(path, delete(handler));
-        self
+        self.record("DELETE", path)
     }
 
     /// WebSocket 라우트 (양방향 실시간)
@@ -777,7 +825,7 @@ impl App {
                 },
             ),
         );
-        self
+        self.record("WS", path)
     }
 
     /// 모든 라우트에 적용되는 필터. 등록 순서와 무관하게 전체 라우트를 감싼다.
@@ -792,11 +840,22 @@ impl App {
         F: FnOnce(App) -> App,
     {
         let sub = routes(App {
+            routes: Vec::new(),
             router: Router::new(),
             state: self.state.clone(),
             global_filters: Vec::new(),
         });
         self.router = self.router.nest(prefix, apply_filters(sub.router, filters));
+        let names = filter_names(filters);
+        for mut route in sub.routes {
+            // axum nest 규칙: 그룹 안의 "/"는 접두사 자체와 매칭된다
+            route.path = match route.path.as_str() {
+                "/" => prefix.to_string(),
+                path => format!("{}{path}", prefix.trim_end_matches('/')),
+            };
+            route.filters.splice(0..0, names.iter().copied());
+            self.routes.push(route);
+        }
         self
     }
 
@@ -930,5 +989,56 @@ impl App {
         if let Err(e) = axum::serve(listener, service).await {
             tracing::error!(error = %e, "서버 오류");
         }
+    }
+}
+
+#[cfg(test)]
+mod route_list_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Outer;
+    impl Filter for Outer {}
+    #[derive(Default)]
+    struct Inner;
+    impl Filter for Inner {}
+    #[derive(Default)]
+    struct Global;
+    impl Filter for Global {}
+
+    async fn page(ctx: Ctx) -> AppResult {
+        ctx.redirect("/")
+    }
+
+    #[tokio::test]
+    async fn lists_routes_with_prefixes_and_filters_in_run_order() {
+        let db = MySqlPool::connect_lazy("mysql://localhost/unused").unwrap();
+        let app = App::with_pool(AppConfig::init(), db)
+            .get("/", page)
+            .group("/admin", &[Outer::boxed()], |g| {
+                g.get("/", page)
+                    .group("/users", &[Inner::boxed()], |g| g.delete("/:id", page))
+            })
+            // 라우트 뒤에 등록해도 전역 필터는 전체에 적용된다
+            .global_filter(Global::boxed());
+
+        let routes: Vec<(&str, String, Vec<&str>)> = app
+            .route_list()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.filters))
+            .collect();
+        let expected: Vec<(&str, String, Vec<&str>)> = vec![
+            ("GET", "/public/*path".into(), vec!["Global"]),
+            ("GET", "/".into(), vec!["Global"]),
+            ("GET", "/admin".into(), vec!["Global", "Outer"]),
+            (
+                "DELETE",
+                "/admin/users/:id".into(),
+                vec!["Global", "Outer", "Inner"],
+            ),
+            ("GET", "/healthz".into(), vec![]),
+            ("GET", "/readyz".into(), vec![]),
+        ];
+        assert_eq!(routes, expected);
     }
 }

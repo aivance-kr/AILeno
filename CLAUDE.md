@@ -44,6 +44,8 @@ When implementing new features, **use only the framework APIs and architecture p
 ### Common CLI commands (run from the project root)
 - `cargo spark serve [--watch]` : dev server (`--watch` needs cargo-watch)
 - `cargo spark make:controller <name>` : controller + `views/<name>/index.html`, auto-registered in `mod.rs`
+- `cargo spark make:resource <name>` : full CRUD (model with `title`/`content`, controller index/show/create/store/edit/update/delete, 4 views, `create_<name>s` migration). Paste the printed routes into `routes()`. Write routes have no auth, so wrap them in a filter group when needed
+- `cargo spark routes` : lists registered routes and filters (no DB connection)
 - `cargo spark make:model <name> [--table <table>]` : model (default table: snake_case + `s`)
 - `cargo spark make:filter <name>` : creates `<name>Filter` → bind with `<name>Filter::boxed()`
 - `cargo spark make:job <name>` : creates `<name>Job` → `ctx.dispatch(<name>Job { .. }).await`
@@ -52,7 +54,7 @@ When implementing new features, **use only the framework APIs and architecture p
 - `cargo spark migrate` / `cargo spark migrate:rollback` : apply / roll back the latest one (`.down.sql` required)
 - `cargo spark make:auth` : session login/registration/`AuthFilter`/users migration in one go
 
-> Generators only register in `mod.rs`. **Register routes yourself in `src/main.rs`.**
+> Generators only register in `mod.rs`. **Register routes, global filters and jobs yourself inside `fn routes()` in `src/main.rs`** (`cargo spark routes` runs the same function, so keep side effects such as starting cron in `main`).
 
 ---
 

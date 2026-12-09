@@ -100,6 +100,7 @@ paths:
 ### ④ Routing and filters (`src/framework/core.rs`)
 - `App` is a **builder (takes ownership)**: chain it as `app.get(..).post(..).group(..)...run(addr).await`. Writing `app.get(..);` and discarding the result loses the route.
 - Methods: `get` `post` `put` `delete` `ws`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/:id`.
+- Register routes, global filters and jobs in `fn routes(app, config) -> App` in `src/main.rs`; `cargo spark routes` runs it too, so keep side effects (such as `with_scheduler`) in `main`. The list shows `Filter::name()` (defaults to the type name).
 - A filter is `#[derive(Default)]` + `impl Filter` (`before`/`after`), bound with `XxxFilter::boxed()`. The **first filter in the array runs first**. Use `make:filter`.
 - `CsrfFilter` is registered globally (`/api/*` is excluded). Forms send the `_csrf_token` field; HTMX/fetch send the `X-CSRF-TOKEN` header (already set in the layout's `hx-headers`).
 - **Rate limit**: bind `RateLimitFilter::from_config(app.cache_handle(), "global")` (or `build(cache, scope, max, window_secs, trust_proxy, fail_open)`) with `global_filter`/`group`. Over the limit: 429 + `Retry-After` (`/api` uses the `api_fail` JSON format). Register it first so floods are blocked early. `/public/*` is excluded. On cache errors, `RATE_LIMIT_FAIL_OPEN` decides pass/block (default: true=pass only for development/dev/local/test; any other `APP_ENV` is false=block). Different `scope` values use separate counters.
@@ -201,6 +202,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 use framework::{core::Filter, csrf::CsrfFilter, jwt::JwtAuthFilter};
 use app::filters::auth::AuthFilter;
 
+// body of `fn routes(app: App, config: &AppConfig) -> App`; `main` calls `.run(..)` on the result
 app.global_filter(CsrfFilter::boxed())
     // 공개 라우트
     .get("/posts", controllers::post_controller::index)
@@ -215,8 +217,6 @@ app.global_filter(CsrfFilter::boxed())
     .group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
         g.get("/posts", controllers::api::post_api::index)
     })
-    .run(&config.bind_addr())
-    .await;
 ```
 
 > Note: when `/posts/:id` (public) overlaps a static path such as `/create` in the `/posts` group, the static path wins.
