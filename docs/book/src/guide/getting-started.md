@@ -8,8 +8,11 @@
 
 ## 실행
 
+> **⚠️ 배포 디렉터리(`~/AILeno`)에서는 실행하지 마세요.** 이 안내와 튜토리얼은 개발용입니다. 배포 디렉터리의 `.env`는 운영 설정이라 포트가 충돌하고(`Address already in use`), `cargo spark migrate`나 `serve`가 운영 DB를 바꾸며, 개발 서버의 큐 워커가 운영 작업을 처리합니다.
+> 개발 PC에서 진행하세요. 배포 서버에서 해야 한다면 아래처럼 `~/AILeno-dev`에 따로 받고, `.env`의 `DATABASE_URL`은 **운영과 다른 DB**, `APP_PORT`는 비어 있는 포트로 씁니다.
+
 ```bash
-git clone https://github.com/aivance-kr/AILeno.git && cd AILeno
+git clone https://github.com/aivance-kr/AILeno.git AILeno-dev && cd AILeno-dev
 cp .env.example .env            # DATABASE_URL 등 수정
 ```
 
@@ -21,8 +24,17 @@ docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATAB
 
 ```bash
 cargo spark migrate             # 마이그레이션 적용
-cargo spark serve               # http://127.0.0.1:3000
-cargo spark serve --watch       # .rs 변경 시 자동 재시작 (cargo-watch 필요)
+cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
+```
+
+`.rs`를 고칠 때마다 자동으로 재시작하려면(선택) `cargo-watch`를 설치하고 `--watch`를 붙입니다.
+
+```bash
+cargo install cargo-watch --locked
+```
+
+```bash
+cargo spark serve --watch
 ```
 
 개발 모드(`debug_assertions`)에서는 `views/`와 `public/`을 디스크에서 실시간으로 읽어 새로고침만으로 반영됩니다.

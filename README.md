@@ -68,31 +68,14 @@ docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATAB
 
 ```bash
 cargo spark migrate             # 마이그레이션 적용
-cargo spark serve               # http://127.0.0.1:3000
-cargo spark serve --watch       # .rs 변경 시 자동 재시작
+cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 ```
 
-## 첫 기능 만들기 (5분 예제)
+자동 재시작(`serve --watch`)은 [설치와 첫 실행](docs/book/src/guide/getting-started.md)을 보세요.
 
-```bash
-cargo spark make:auth                      # 로그인/회원가입 + users 마이그레이션
-cargo spark make:migration create_posts    # posts 테이블 스텁 → .up.sql 에 컬럼 추가
-cargo spark make:model Post --table posts
-cargo spark make:controller Post
-cargo spark migrate
-```
+## 첫 기능 만들기
 
-`src/main.rs`의 `routes()`에 라우트를 등록합니다(생성기는 `mod.rs`만 자동 등록).
-
-```rust
-app.global_filter(CsrfFilter::boxed())
-    .get("/posts", app::controllers::post::index)
-    .group("/posts", &[AuthFilter::boxed()], |g| {
-        g.post("/store", app::controllers::post::store)
-    })
-    .run(&config.bind_addr())
-    .await;
-```
+[게시판 튜토리얼](docs/book/src/tutorial/board.md)을 따라 하면 로그인·글쓰기·목록·상세까지 만듭니다.
 
 ## spark CLI
 

@@ -115,14 +115,43 @@ impl Drop for TestDb {
             };
             rt.block_on(async move {
                 if let Ok(admin) = MySqlPool::connect_with(options).await {
-                    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{schema}`"))
-                        .execute(&admin)
-                        .await;
+                    drop_schema(&admin, &schema).await;
                     admin.close().await;
                 }
             });
         })
         .join();
+    }
+}
+
+/// 임시 스키마를 삭제한다.
+///
+/// 호출 시점에 테스트 런타임은 `join`에 막혀 있어 테스트 풀이 연결을 닫지 못한다. 남은 연결이
+/// 메타데이터 락을 쥐면 `DROP DATABASE`가 끝없이 기다리므로 먼저 서버에서 끊고, 그래도 막히면
+/// 스키마를 남기고 포기한다.
+async fn drop_schema(admin: &MySqlPool, schema: &str) {
+    // 세션 변수와 DROP이 같은 연결에서 실행되어야 한다.
+    let Ok(mut conn) = admin.acquire().await else {
+        return;
+    };
+    let ids: Vec<u64> =
+        sqlx::query_scalar("SELECT id FROM information_schema.processlist WHERE db = ?")
+            .bind(schema)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap_or_default();
+    for id in ids {
+        // 그 사이에 이미 끝난 연결이면 실패해도 된다.
+        let _ = sqlx::query(&format!("KILL {id}")).execute(&mut *conn).await;
+    }
+    let _ = sqlx::query("SET SESSION lock_wait_timeout = 5")
+        .execute(&mut *conn)
+        .await;
+    if let Err(e) = sqlx::query(&format!("DROP DATABASE IF EXISTS `{schema}`"))
+        .execute(&mut *conn)
+        .await
+    {
+        eprintln!("⚠️  테스트 스키마 '{schema}' 삭제 실패: {e}");
     }
 }
 
@@ -533,5 +562,22 @@ mod tests {
     #[test]
     fn accepts_test_database_name() {
         assert_test_database_name("aileno_test");
+    }
+
+    #[tokio::test]
+    async fn drop_does_not_hang_while_a_connection_holds_a_lock() {
+        let Some(db) = test_db().await else { return };
+        db.exec_script("CREATE TABLE held (id INT)").await;
+        // 열린 트랜잭션이 메타데이터 락을 쥔 상태를 만든다
+        let mut tx = db.pool.begin().await.unwrap();
+        sqlx::query("SELECT * FROM held")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+
+        let dropped = tokio::task::spawn_blocking(move || drop(db));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), dropped).await;
+        drop(tx); // 실패해도 락을 풀어 테스트 프로세스가 끝나게 한다
+        assert!(result.is_ok(), "TestDb 삭제가 메타데이터 락에 막혔습니다");
     }
 }

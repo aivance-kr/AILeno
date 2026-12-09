@@ -3,6 +3,8 @@
 로그인한 사용자가 글을 쓰고, 누구나 목록·상세를 보는 게시판을 만듭니다. 목표는 **첫 CRUD를 1시간 안에** 완성하는 것입니다.
 [설치와 첫 실행](../guide/getting-started.md)을 마친 상태에서 시작합니다.
 
+> **⚠️ 배포 디렉터리(`~/AILeno`)에서 따라 하지 마세요.** 마이그레이션이 운영 DB에 적용되어 다음 배포·재시작 때 운영 서버가 뜨지 않습니다. [설치와 첫 실행](../guide/getting-started.md)처럼 별도 디렉터리와 별도 DB를 씁니다.
+
 ## 1. 스캐폴딩
 
 생성기를 먼저 씁니다. 파일을 손으로 만들지 마세요.
@@ -36,13 +38,14 @@ cargo spark migrate
 
 ## 3. 모델
 
-`src/app/models/post.rs`의 필드를 테이블에 맞춥니다. `TIMESTAMP`는 `DateTime<Utc>`입니다.
+`src/app/models/post.rs`의 내용을 아래 코드로 모두 바꿉니다. `TIMESTAMP`는 `DateTime<Utc>`입니다.
 
 ```rust
 use crate::framework::db::Model;
 use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Post {
     pub id: i64,
     pub title: String,
@@ -157,38 +160,77 @@ pub async fn show(ctx: Ctx) -> AppResult {
 {% endblock %}
 ```
 
-`views/posts/index.html`에는 `{% for post in posts %}`로 목록을 그리고 마지막에 `{{ pager.links() | safe }}`를 둡니다.
+`views/posts/index.html` — 목록과 페이지 링크입니다.
+
+```html
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<h2>게시글 목록</h2>
+<a href="/posts/create">새 글 작성</a>
+<ul>
+  {% for post in posts %}
+  <li><a href="/posts/{{ post.id }}">{{ post.title }}</a></li>
+  {% endfor %}
+</ul>
+{{ pager.links() | safe }}
+{% endblock %}
+```
+
+`views/posts/show.html` — 상세 화면입니다.
+
+```html
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<h2>{{ post.title }}</h2>
+{% if post.image_path %}<img src="{{ post.image_path }}" alt="">{% endif %}
+<p>{{ post.content }}</p>
+<a href="/posts">목록</a>
+{% endblock %}
+```
 
 ## 6. 라우트 등록
 
-생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`의 `routes()`에 직접 추가합니다. 공개 라우트와 로그인이 필요한 그룹을 나눕니다.
+생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`에 직접 추가합니다. 먼저 파일 위쪽에 필터를 가져옵니다.
 
 ```rust
-use crate::app::filters::auth::AuthFilter;
+use app::filters::auth::AuthFilter;
+```
 
-app.global_filter(rate_limit)
-    .global_filter(CsrfFilter::boxed())
-    .get("/", home)
-    .get("/posts", app::controllers::post::index)
-    .get("/posts/:id", app::controllers::post::show)
-    .group("/posts", &[AuthFilter::boxed()], |g| {
-        g.get("/create", app::controllers::post::create)
-            .post("/store", app::controllers::post::store)
-    })
-    .run(&config.bind_addr())
-    .await;
+그다음 `routes()`의 `.get("/", home)` 뒤(`;` 앞)에 아래를 이어 붙입니다. `make:auth`가 만든 로그인 라우트, 공개 라우트, 로그인이 필요한 그룹 순서입니다.
+
+```rust
+        .get("/login", app::controllers::auth::login_form)
+        .post("/login", app::controllers::auth::login_process)
+        .get("/register", app::controllers::auth::register_form)
+        .post("/register", app::controllers::auth::register_process)
+        .get("/logout", app::controllers::auth::logout)
+        .get("/posts", app::controllers::post::index)
+        .get("/posts/:id", app::controllers::post::show)
+        .group("/posts", &[AuthFilter::boxed()], |g| {
+            g.get("/create", app::controllers::post::create)
+                .post("/store", app::controllers::post::store)
+        })
 ```
 
 `/posts/:id`와 `/posts/create`가 겹치면 정적 경로가 우선합니다.
 
 ## 7. 확인
 
+먼저 검사합니다.
+
 ```bash
-cargo spark serve --watch
 cargo check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-`/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
+통과하면 서버를 띄웁니다. 서버는 `Ctrl+C`로 끝낼 때까지 실행됩니다.
+
+```bash
+cargo spark serve
+```
+
+`http://127.0.0.1:3000`의 `/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
 
 ## 다음 단계
 
