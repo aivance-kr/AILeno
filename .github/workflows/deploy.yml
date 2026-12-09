@@ -41,6 +41,12 @@ jobs:
           docker create --name "$name" -w /src rust:1-bookworm sleep 3600 >/dev/null
           docker start "$name" >/dev/null
           git archive HEAD | docker cp - "$name:/src"
+          # 문서 사이트를 public/docs 에 만들어 바이너리에 내장한다(/docs). 토큰을 넘기기 전에 실행한다.
+          docker exec "$name" bash -c '
+            set -euo pipefail
+            cargo install mdbook --locked --version 0.5.4
+            mdbook build docs/book -d /src/public/docs
+            test -f /src/public/docs/index.html'
           # 토큰은 소스를 받는 동안만 쓰고, 의존성의 빌드 스크립트가 도는 컴파일에는 넘기지 않는다
           docker exec -e AINEX_READ_TOKEN -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
             -e GIT_CONFIG_GLOBAL=/tmp/gitconfig "$name" bash -c '

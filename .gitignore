@@ -30,6 +30,9 @@ rustc-ice-*.txt
 # 환경 변수 (비밀 정보) — .env.example만 커밋
 .env
 
+# 문서 사이트 빌드 결과 (배포 빌드가 생성)
+/public/docs/
+
 # 사용자 업로드 파일 (폴더 유지용 .gitkeep만 커밋)
 public/uploads/*
 !public/uploads/.gitkeep
