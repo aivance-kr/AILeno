@@ -1,6 +1,7 @@
 ---
 paths:
-  - "src/**"
+  - "apps/*/src/**"
+  - "crates/*/src/**"
 ---
 
 # Core API Reference and Implementation Examples
@@ -58,7 +59,7 @@ paths:
   - Direct: `ctx.cache.get::<T>(k)` / `set(k, &v, ttl)` / `forget(k)` (invalidate related keys on writes)
   - Atomic counter: `ctx.cache.incr(k, 1, ttl).await?` (TTL applies only when the key is first created)
 
-### ② `Model` and chaining query builder (`src/framework/db.rs`)
+### ② `Model` and chaining query builder (`crates/aileno/src/db.rs`)
 - **Model definition:**
   ```rust
   #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -98,17 +99,18 @@ paths:
         .await?;
     ```
 
-### ④ Routing and filters (`src/framework/core.rs`)
+### ④ Routing and filters (`crates/aileno/src/core.rs`)
 - `App` is a **builder (takes ownership)**: chain it as `app.get(..).post(..).group(..)...run(addr).await`. Writing `app.get(..);` and discarding the result loses the route.
 - Methods: `get` `post` `put` `delete` `ws`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/:id`.
-- Register routes, global filters and jobs in `fn routes(app, config) -> App` in `src/main.rs`; `cargo spark routes` runs it too, so keep side effects (such as `with_scheduler`) in `main`. The list shows `Filter::name()` (defaults to the type name).
+- Register routes, global filters and jobs in `fn routes(app, config) -> App` in the app's `src/main.rs`; `cargo spark routes` runs it too, so keep side effects (such as `with_scheduler`) in `main`. The list shows `Filter::name()` (defaults to the type name).
+- A filter that needs the DB cannot be `Default`: build it from `app.db_handle()` (a `MySqlPool` clone, like `cache_handle()`) and bind the `Arc` it returns.
 - A filter is `#[derive(Default)]` + `impl Filter` (`before`/`after`), bound with `XxxFilter::boxed()`. The **first filter in the array runs first**. Use `make:filter`.
 - `CsrfFilter` is registered globally (`/api/*` is excluded). Forms send the `_csrf_token` field; HTMX/fetch send the `X-CSRF-TOKEN` header (already set in the layout's `hx-headers`).
 - **Rate limit**: bind `RateLimitFilter::from_config(app.cache_handle(), "global")` (or `build(cache, scope, max, window_secs, trust_proxy, fail_open)`) with `global_filter`/`group`. Over the limit: 429 + `Retry-After` (`/api` uses the `api_fail` JSON format). Register it first so floods are blocked early. `/public/*` is excluded. On cache errors, `RATE_LIMIT_FAIL_OPEN` decides pass/block (default: true=pass only for development/dev/local/test; any other `APP_ENV` is false=block). Different `scope` values use separate counters.
 - **Login throttling**: in the controller, `LoginThrottle::from_config(&ctx.cache)` → before authenticating call `attempt(email, &ctx.ip)` (limit exceeded or cache error returns `Err(wait_secs)` = fail-closed) → `clear` on success. Keyed by account + IP (others cannot lock your account). Included in `make:auth`. `ctx.ip` trusts the rightmost `X-Forwarded-For` value (appended by one trusted proxy hop) only when `TRUST_PROXY=true` (enable only behind a proxy).
 - Protected group example: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
 
-- **Wasm filter** (`wasm` feature, `src/framework/wasm_filter.rs`): bind `Arc::new(WasmFilter::new(WasmFilter::options(dir), config.trust_proxy, &["x-user-id"])?)`. Failures return 503 (fail-closed); an empty directory passes requests, so set `options.required`. Details: `docs/book/src/reference/filter.md`.
+- **Wasm filter** (`wasm` feature, `crates/aileno/src/wasm_filter.rs`): bind `Arc::new(WasmFilter::new(WasmFilter::options(dir), config.trust_proxy, &["x-user-id"])?)`. Failures return 503 (fail-closed); an empty directory passes requests, so set `options.required`. Details: `docs/book/src/reference/filter.md`.
 
 ### ⑤ Error handling (`AppError`)
 - With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
@@ -221,3 +223,7 @@ app.global_filter(CsrfFilter::boxed())
 ```
 
 > Note: when `/posts/:id` (public) overlaps a static path such as `/create` in the `/posts` group, the static path wins.
+
+### ⑩ App resources (`crates/aileno/src/resources.rs`)
+
+The framework crate does not embed `views/`, `public/` or `migrations/`; each app does it in `src/resources.rs` and calls `resources::register(Resources { view, public, migrator, seeder })` first thing in `main` (see `apps/aileno/src/resources.rs`). Without registration the framework runs with no embedded views/static files and an empty migrator.

@@ -1,6 +1,6 @@
 # Ctx (요청/응답 컨텍스트)
 
-모든 컨트롤러 액션은 `ctx: Ctx` 하나만 받고 `AppResult`를 반환합니다. (`src/framework/core.rs`)
+모든 컨트롤러 액션은 `ctx: Ctx` 하나만 받고 `AppResult`를 반환합니다. (`crates/aileno/src/core.rs`)
 
 ## 입력
 

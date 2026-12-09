@@ -39,7 +39,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 |------|------|
 | **학습 데이터 없음** — 자체 프레임워크라 AI가 사전 지식 없이 지침 문서에만 의존 | `.claude/rules/`를 API의 단일 기준으로 유지하고, 코어 API 변경 시 같은 PR에서 갱신합니다. 표준 구현 예제를 두고 `cargo spark` 스캐폴딩으로 AI가 임의 구조를 만들지 못하게 합니다. |
 | **유지보수 부담** — 보안 패치·세션·CSRF·업로드를 직접 책임짐 | 직접 구현을 최소화하고 검증된 크레이트(axum, tower, argon2, jsonwebtoken 등)를 조합합니다. `cargo audit`를 pre-push에 포함하고 보안 동작은 통합 테스트로 고정합니다. |
-| **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `src/framework/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
+| **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `crates/aileno/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
 | **이득이 증명되지 않음** | 기능 완성 후 같은 CRUD 기능을 생 Axum과 AILeno로 각각 구현해 개발 시간·버그 수·토큰 사용량을 비교합니다. 결과가 불리하면 범위를 축소하거나 "스캐폴드·규약"으로 재정의합니다. |
 | **단일 프로세스 한계** — 큐·크론·SSE가 프로세스 내장, 다중 인스턴스 시 제약 | 세션은 MySQL, 작업 큐는 MySQL 테이블, 크론은 실행 시각별 분산 락으로 다중 인스턴스에서도 동작하도록 보강했습니다. SSE/WebSocket 브로드캐스트처럼 남은 한계는 [TRD](docs/TRD.md)에 명시하고 필요 시 Redis 등 외부 브로커로 확장합니다. |
 | **MySQL 전용** — 다른 DB 사용 불가 | 현재 대상(CI4/PHP에서 이전하는 프로젝트)이 MySQL 기반이므로 의도된 제약입니다. 다른 DB 수요가 생기면 `Model` 계층을 추상화하는 작업을 별도로 설계합니다. |
@@ -57,6 +57,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git && cd AILeno
+cd apps/aileno                  # 앱 명령은 앱 폴더에서 실행합니다
 cp .env.example .env            # DATABASE_URL 등 수정
 ```
 
@@ -93,20 +94,19 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 | `make:auth` | 로그인·회원가입·AuthFilter·users 마이그레이션 일괄 생성 |
 | `migrate` / `migrate:rollback` | 적용 / 최근 1건 롤백 |
 
-생성기는 프로젝트 루트에서 실행합니다.
+생성기는 앱 폴더(`apps/aileno`)에서 실행합니다.
 
 ## 프로젝트 구조
 
 ```text
-├── src/main.rs        라우트·필터·스케줄러 등록
-├── src/cli.rs         spark CLI
-├── src/framework/     코어 엔진 (수정 지양)
-├── src/app/           controllers · models · filters · jobs · database/seeds
-├── stubs/             생성기 템플릿
-├── views/             MiniJinja 템플릿 (layouts/base.html)
-├── public/            정적 파일, uploads/
-├── migrations/        SQL 마이그레이션 (바이너리에 내장)
-└── docs/              PRD.md · TRD.md
+├── crates/aileno/            프레임워크 crate: 코어 엔진 · spark CLI(cli.rs) · stubs/ (수정 지양)
+├── apps/aileno/              기준 앱 (라우트·필터·스케줄러는 src/main.rs)
+│   ├── src/app/              controllers · models · filters · jobs · database/seeds
+│   ├── views/                MiniJinja 템플릿 (layouts/base.html)
+│   ├── public/               정적 파일, uploads/
+│   └── migrations/           SQL 마이그레이션 (바이너리에 내장)
+├── apps/ainoto/              AINoto 게시판 엔진 (공개 시점에 aivance-kr/AINoto 로 분리)
+└── docs/                     PRD.md · TRD.md
 ```
 
 ## 설정 (`.env`)
@@ -144,14 +144,15 @@ TEST_DATABASE_URL=mysql://root:password@127.0.0.1:3307/aileno_test cargo test
 - DB 이름이 `_test`로 끝나지 않으면 즉시 중단합니다(운영 DB 보호). `DATABASE_URL`로는 절대 대체하지 않습니다.
 - 각 테스트는 `aileno_test_<난수>` 스키마를 새로 만들어 마이그레이션을 적용하고, 끝나면 삭제합니다(테스트 간 격리·병렬 실행 가능).
 - `TEST_DATABASE_URL`이 없으면 DB 테스트를 건너뜁니다. CI(`CI` 환경변수 설정 시)에서는 실패로 처리합니다.
-- 헬퍼는 `src/framework/testing.rs`의 `TestClient`(쿠키 유지, CSRF 자동 추출, 폼/multipart/JSON, 리다이렉트 추적)와 `TestDb`입니다. 시나리오 예시는 `src/framework/integration_tests.rs`를 참고하세요.
+- 헬퍼는 `crates/aileno/src/testing.rs`의 `TestClient`(쿠키 유지, CSRF 자동 추출, 폼/multipart/JSON, 리다이렉트 추적)와 `TestDb`입니다. 시나리오 예시는 `crates/aileno/src/integration_tests.rs`를 참고하세요.
 - 통합 테스트는 디버그 프로파일 전용입니다(템플릿 디스크 로더 사용).
 
 ## 배포
 
 ```bash
-cargo build --release   # views/ public/ migrations/ 가 바이너리에 내장됨
-DATABASE_URL=... APP_ENV=production JWT_SECRET=... ./target/release/aileno serve
+cargo build --release -p aileno-app   # views/ public/ migrations/ 가 바이너리에 내장됨
+cd apps/aileno
+DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno serve
 ```
 
 - 운영 환경은 `AUTO_MIGRATE`가 기본 true이며 `JWT_SECRET`이 없으면 기동을 거부합니다.
