@@ -1,6 +1,6 @@
 # Model과 쿼리 빌더
 
-(`src/framework/db.rs`) 모델은 `Serialize` + `sqlx::FromRow`를 derive하고 `Model`을 구현합니다.
+(`crates/aileno/src/db.rs`) 모델은 `Serialize` + `sqlx::FromRow`를 derive하고 `Model`을 구현합니다.
 
 ```rust
 use crate::framework::db::Model; // find/insert/query 등을 쓰는 파일에 필수

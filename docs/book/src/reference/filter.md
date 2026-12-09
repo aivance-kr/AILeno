@@ -1,6 +1,6 @@
 # 라우팅과 필터
 
-(`src/framework/core.rs`) `App`은 **빌더(소유권 이동)**입니다. `app.get(..);`만 쓰고 버리면 라우트가 사라지니 체이닝하세요.
+(`crates/aileno/src/core.rs`) `App`은 **빌더(소유권 이동)**입니다. `app.get(..);`만 쓰고 버리면 라우트가 사라지니 체이닝하세요.
 
 ```rust
 app.global_filter(CsrfFilter::boxed())

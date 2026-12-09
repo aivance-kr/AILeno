@@ -1,6 +1,6 @@
 # 큐 · 크론
 
-(`src/framework/worker.rs`)
+(`crates/aileno/src/worker.rs`)
 
 ## Job
 

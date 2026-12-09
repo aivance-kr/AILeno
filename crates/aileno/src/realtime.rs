@@ -1,0 +1,306 @@
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::stream::Stream;
+use serde::Serialize;
+use std::{convert::Infallible, time::Duration};
+use tokio::sync::broadcast;
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+
+/// 실시간으로 전달되는 이벤트
+#[derive(Clone, Debug)]
+pub struct RealtimeMessage {
+    pub event: String,
+    pub data: String,
+}
+
+/// 전역 실시간 허브 (SSE / WebSocket 공용 broadcast 채널)
+#[derive(Clone)]
+pub struct RealtimeHub {
+    sender: broadcast::Sender<RealtimeMessage>,
+}
+
+impl RealtimeHub {
+    pub fn new(capacity: usize) -> Self {
+        let (sender, _) = broadcast::channel(capacity);
+        Self { sender }
+    }
+
+    /// 텍스트/HTML 조각 발행 (수신자 0명이어도 무시)
+    pub fn publish_raw(&self, event: &str, data: impl Into<String>) {
+        let _ = self.sender.send(RealtimeMessage {
+            event: event.to_string(),
+            data: data.into(),
+        });
+    }
+
+    pub fn publish_json<S: Serialize>(&self, event: &str, payload: &S) {
+        if let Ok(json) = serde_json::to_string(payload) {
+            self.publish_raw(event, json);
+        }
+    }
+
+    /// SSE 스트림. `filter_event`가 있으면 해당 이벤트만 전달한다.
+    pub fn sse_stream(
+        &self,
+        filter_event: Option<String>,
+    ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+        let stream = BroadcastStream::new(self.sender.subscribe()).filter_map(move |res| {
+            let msg = res.ok()?; // Lagged 수신자는 건너뜀
+            if filter_event.as_deref().is_some_and(|t| t != msg.event) {
+                return None;
+            }
+            Some(Ok(Event::default().event(msg.event).data(msg.data)))
+        });
+        Sse::new(stream).keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("ping"),
+        )
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<RealtimeMessage> {
+        self.sender.subscribe()
+    }
+
+    /// 현재 구독 중인 수신자 수 (연결 정리 검증용)
+    #[cfg(test)]
+    pub fn receiver_count(&self) -> usize {
+        self.sender.receiver_count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::core::{App, AppResult, Ctx};
+    use axum::{
+        body::{Body, BodyDataStream},
+        extract::ws::Message,
+        http::{header, Request, StatusCode},
+        response::IntoResponse,
+        Router,
+    };
+    use futures_util::StreamExt as FuturesStreamExt;
+    use sqlx::mysql::MySqlPoolOptions;
+    use tokio::time::{sleep, timeout};
+    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    use tower::ServiceExt;
+
+    const WAIT: Duration = Duration::from_secs(3);
+
+    async fn push(ctx: Ctx) -> AppResult {
+        let event = ctx.get("event").cloned().unwrap_or_default();
+        let data = ctx.get("data").cloned().unwrap_or_default();
+        ctx.broadcast(&event, data);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    async fn sse_all(ctx: Ctx) -> AppResult {
+        ctx.sse(None)
+    }
+
+    async fn sse_chat(ctx: Ctx) -> AppResult {
+        ctx.sse(Some("chat"))
+    }
+
+    async fn count(ctx: Ctx) -> AppResult {
+        Ok(ctx
+            .state
+            .realtime
+            .receiver_count()
+            .to_string()
+            .into_response())
+    }
+
+    // DB를 쓰지 않으므로 연결하지 않는 lazy 풀로 충분하다
+    fn test_router() -> Router {
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:1/none")
+            .unwrap();
+        App::with_pool(AppConfig::get(), pool)
+            .get("/push", push)
+            .get("/sse", sse_all)
+            .get("/sse/chat", sse_chat)
+            .get("/count", count)
+            .ws("/ws", |mut socket, state| async move {
+                let mut rx = state.realtime.subscribe();
+                loop {
+                    tokio::select! {
+                        msg = rx.recv() => match msg {
+                            Ok(m) => {
+                                let text = format!("{}:{}", m.event, m.data);
+                                if socket.send(Message::Text(text)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        },
+                        incoming = socket.recv() => {
+                            // 클라이언트 종료/오류 시 핸들러를 끝낸다
+                            if !matches!(incoming, Some(Ok(_))) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .into_router()
+    }
+
+    async fn send(router: &Router, uri: &str) -> axum::response::Response {
+        router
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn receiver_count(router: &Router) -> usize {
+        let res = send(router, "/count").await;
+        let bytes = axum::body::to_bytes(res.into_body(), 64).await.unwrap();
+        String::from_utf8_lossy(&bytes).parse().unwrap()
+    }
+
+    /// SSE 본문에서 다음 청크를 읽는다 (스트림이 끝나지 않으므로 타임아웃 필수)
+    async fn next_chunk(body: &mut BodyDataStream) -> String {
+        let chunk = timeout(WAIT, FuturesStreamExt::next(body))
+            .await
+            .expect("SSE 청크 수신 타임아웃")
+            .expect("SSE 스트림이 종료됨")
+            .expect("SSE 본문 오류");
+        String::from_utf8_lossy(&chunk).into_owned()
+    }
+
+    /// `cond`가 참이 될 때까지 폴링한다 (비동기 정리 대기)
+    async fn eventually<F, Fut>(mut cond: F) -> bool
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        for _ in 0..60 {
+            if cond().await {
+                return true;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn broadcast_reaches_sse_client() {
+        let router = test_router();
+        let res = send(&router, "/sse").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
+        let mut body = res.into_body().into_data_stream();
+
+        let pushed = send(&router, "/push?event=notice&data=hello").await;
+        assert_eq!(pushed.status(), StatusCode::NO_CONTENT);
+
+        assert_eq!(
+            next_chunk(&mut body).await,
+            "event: notice\ndata: hello\n\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn broadcast_reaches_every_sse_client() {
+        let router = test_router();
+        let mut a = send(&router, "/sse").await.into_body().into_data_stream();
+        let mut b = send(&router, "/sse").await.into_body().into_data_stream();
+
+        send(&router, "/push?event=notice&data=all").await;
+
+        let expected = "event: notice\ndata: all\n\n";
+        assert_eq!(next_chunk(&mut a).await, expected);
+        assert_eq!(next_chunk(&mut b).await, expected);
+    }
+
+    #[tokio::test]
+    async fn sse_filter_skips_other_events() {
+        let router = test_router();
+        let mut body = send(&router, "/sse/chat")
+            .await
+            .into_body()
+            .into_data_stream();
+
+        send(&router, "/push?event=notice&data=skip").await;
+        send(&router, "/push?event=chat&data=keep").await;
+
+        assert_eq!(next_chunk(&mut body).await, "event: chat\ndata: keep\n\n");
+    }
+
+    #[tokio::test]
+    async fn broadcast_without_receivers_is_noop() {
+        let router = test_router();
+        let res = send(&router, "/push?event=notice&data=nobody").await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn sse_disconnect_releases_receiver() {
+        let router = test_router();
+        assert_eq!(receiver_count(&router).await, 0);
+
+        let res = send(&router, "/sse").await;
+        assert_eq!(receiver_count(&router).await, 1);
+
+        drop(res);
+        assert!(
+            eventually(|| async { receiver_count(&router).await == 0 }).await,
+            "SSE 연결 종료 후 수신자가 정리되지 않음"
+        );
+    }
+
+    /// 실제 TCP 서버를 띄운다 (WebSocket 업그레이드는 oneshot으로 검증할 수 없다)
+    async fn spawn_server(router: Router) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, service).await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn broadcast_reaches_websocket_client() {
+        let router = test_router();
+        let addr = spawn_server(router.clone()).await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("WS 연결 실패");
+        // 핸들러가 구독을 마칠 때까지 대기 (구독 전 발행은 유실된다)
+        assert!(eventually(|| async { receiver_count(&router).await == 1 }).await);
+
+        send(&router, "/push?event=notice&data=hi").await;
+
+        let msg = timeout(WAIT, FuturesStreamExt::next(&mut ws))
+            .await
+            .expect("WS 메시지 수신 타임아웃")
+            .expect("WS 스트림 종료")
+            .expect("WS 오류");
+        assert_eq!(msg, ClientMessage::Text("notice:hi".into()));
+    }
+
+    #[tokio::test]
+    async fn websocket_close_releases_receiver() {
+        let router = test_router();
+        let addr = spawn_server(router.clone()).await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("WS 연결 실패");
+        assert!(eventually(|| async { receiver_count(&router).await == 1 }).await);
+
+        ws.close(None).await.unwrap();
+        drop(ws);
+
+        assert!(
+            eventually(|| async { receiver_count(&router).await == 0 }).await,
+            "WS 연결 종료 후 수신자가 정리되지 않음"
+        );
+    }
+}

@@ -194,7 +194,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 
 ## 6. 라우트 등록
 
-생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`에 직접 추가합니다. 먼저 파일 위쪽에 필터를 가져옵니다.
+생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`(앱 폴더 기준)에 직접 추가합니다. 먼저 파일 위쪽에 필터를 가져옵니다.
 
 ```rust
 use app::filters::auth::AuthFilter;

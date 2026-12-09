@@ -1,6 +1,6 @@
 ---
 paths:
-  - "views/**"
+  - "apps/*/views/**"
 ---
 
 # View Template Rules

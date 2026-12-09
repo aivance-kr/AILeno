@@ -40,7 +40,6 @@ dependencies = [
  "minijinja",
  "redis",
  "regex",
- "rust-embed",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -59,6 +58,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "aileno-app"
+version = "0.1.0"
+dependencies = [
+ "aileno",
+ "ainex-core",
+ "chrono",
+ "minijinja",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ainex-core"
 version = "0.1.0"
 source = "git+https://github.com/aivance-kr/aivance?rev=6016f3d422412c733a8aa37d332684420cbedbb8#6016f3d422412c733a8aa37d332684420cbedbb8"
@@ -71,6 +86,22 @@ dependencies = [
  "tracing",
  "wasmtime",
  "wasmtime-wasi",
+]
+
+[[package]]
+name = "ainoto"
+version = "0.1.0"
+dependencies = [
+ "aileno",
+ "axum",
+ "chrono",
+ "minijinja",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ When implementing new features, **use only the framework APIs and architecture p
 2. **Unified context (`Ctx`):** every controller action takes only `ctx: Ctx` and returns `AppResult`.
 3. **CSRF is mandatory:** every HTML `<form method="POST">` must contain `{{ csrf_field() | safe }}`.
 4. **Compile integrity:** after writing code, run `cargo check` (and `cargo check --release` when needed) and finish only with all errors and warnings resolved. Tests: `cargo test`.
-5. **Do not modify the framework core:** `src/framework/` is not user code. If a feature is missing, tell the user before changing it.
+5. **Do not modify the framework core:** `crates/aileno/` is not user code. If a feature is missing, tell the user before changing it.
 6. **SQL safety:** pass values only through the `Model`/builder binding APIs. The builder validates identifiers for column names and sort direction, but never pass user input as an identifier.
 7. **Upload safety:** save files only with `file.store("uploads/<folder>")` (extension blocklist and serving hardening apply). Check allowed extension/MIME (`is_valid_ext`, `is_valid_mime`) in the controller first.
 8. **Secrets:** never commit `.env`; commit only `.env.example`. `JWT_SECRET` is required in production.
@@ -22,26 +22,31 @@ When implementing new features, **use only the framework APIs and architecture p
 ## 2. Directory Layout and `cargo spark` CLI
 
 ```text
-├── .env / .env.example      # environment variables (.env is gitignored)
-├── build.rs                 # watches migrations/ (rebuilds sqlx::migrate!)
-├── stubs/                   # spark generator templates (*.stub, embedded in the binary)
+├── Cargo.toml               # workspace: crates/aileno (framework lib), apps/aileno (reference app), apps/ainoto (board engine)
 ├── docs/                    # PRD.md, TRD.md
-├── migrations/              # SQLx migrations (embedded in release builds)
-├── public/                  # static files (CSS, JS, images) and uploads/
-├── views/                   # MiniJinja HTML templates (extend layouts/base.html)
-└── src/
-    ├── main.rs              # route registration, filter binding, cron scheduler
-    ├── cli.rs               # spark CLI implementation
-    ├── framework/           # framework core engine (avoid modifying)
-    └── app/                 # business logic goes here
-        ├── controllers/     # request handling and responses
-        ├── models/          # DB table mapping and queries
-        ├── filters/         # middleware (auth, permissions, CSRF, JWT, ...)
-        ├── jobs/            # async background jobs (Job implementations)
-        └── database/seeds/  # seeders (the CLI uses the [MODULES]/[MATCHES] markers in mod.rs; do not remove them)
+├── crates/aileno/           # framework crate (avoid modifying)
+│   ├── src/                 # core engine + spark CLI (cli.rs) + resources.rs (app-injected embeds)
+│   └── stubs/               # spark generator templates (*.stub, embedded in the binary)
+└── apps/<app>/              # run app commands (cargo spark, cargo run) from this folder
+    ├── .env / .env.example  # environment variables (.env is gitignored)
+    ├── build.rs             # watches migrations/ (rebuilds sqlx::migrate!)
+    ├── migrations/          # SQLx migrations (embedded in release builds)
+    ├── public/              # static files (CSS, JS, images) and uploads/
+    ├── views/               # MiniJinja HTML templates (extend layouts/base.html)
+    └── src/
+        ├── main.rs          # route registration, filter binding, cron scheduler
+        ├── resources.rs     # embeds views/public/migrations → aileno::resources::register()
+        └── app/             # business logic goes here
+            ├── controllers/     # request handling and responses
+            ├── models/          # DB table mapping and queries
+            ├── filters/         # middleware (auth, permissions, CSRF, JWT, ...)
+            ├── jobs/            # async background jobs (Job implementations)
+            └── database/seeds/  # seeders (the CLI uses the [MODULES]/[MATCHES] markers in mod.rs; do not remove them)
 ```
 
-### Common CLI commands (run from the project root)
+AINoto (`apps/ainoto`) is managed in this workspace until both it and AILeno are complete; then it is split out to `aivance-kr/AINoto`.
+
+### Common CLI commands (run from the app folder, e.g. `apps/aileno`)
 - `cargo spark serve [--watch]` : dev server (`--watch` needs cargo-watch)
 - `cargo spark make:controller <name>` : controller + `views/<name>/index.html`, auto-registered in `mod.rs`
 - `cargo spark make:resource <name>` : full CRUD (model with `title`/`content`, controller index/show/create/store/edit/update/delete, 4 views, `create_<name>s` migration). Paste the printed routes into `routes()`. The printed snippet keeps index/show public and puts write routes in an `AuthFilter` group (needs `make:auth`, otherwise it does not compile). The table has `user_id`; edit/update/delete are limited to the author (403 otherwise)
@@ -54,7 +59,7 @@ When implementing new features, **use only the framework APIs and architecture p
 - `cargo spark migrate` / `cargo spark migrate:rollback` : apply / roll back the latest one (`.down.sql` required)
 - `cargo spark make:auth` : session login/registration/`AuthFilter`/users migration in one go
 
-> Generators only register in `mod.rs`. **Register routes, global filters and jobs yourself inside `fn routes()` in `src/main.rs`** (`cargo spark routes` runs the same function, so keep side effects such as starting cron in `main`).
+> Generators only register in `mod.rs`. **Register routes, global filters and jobs yourself inside `fn routes()` in the app's `src/main.rs`** (`cargo spark routes` runs the same function, so keep side effects such as starting cron in `main`).
 
 ---
 
@@ -65,7 +70,7 @@ You cannot know this framework from prior knowledge. **Read the matching documen
 | Work | Read first |
 |------|------------|
 | `src/` code (controllers, models, routes, filters, validation, session, cache, JWT, queue, cron, config) | [`.claude/rules/app-api.md`](.claude/rules/app-api.md) |
-| `views/` templates | [`.claude/rules/views.md`](.claude/rules/views.md) |
+| `apps/*/views/` templates | [`.claude/rules/views.md`](.claude/rules/views.md) |
 
 Core shapes (details in the documents above):
 - Controller: `pub async fn x(ctx: Ctx) -> AppResult`
@@ -85,7 +90,7 @@ Core shapes (details in the documents above):
 - The default session store is MySQL (`SESSION_DRIVER=mysql`), so sessions survive restarts and multiple instances. `redis` also works across instances (uses `REDIS_URL`); `file` survives restarts but is single-server only; `memory` is for single-instance development only.
 - SSE/WebSocket broadcast is an in-process channel and does not propagate across instances. (Future work: see PRD/TRD.)
 - Jobs are at-least-once (may re-run after restart or lease expiry). Cron runs once per occurrence via a DB lock, but if the running instance dies that occurrence is not re-run.
-- Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `tests/guests/ainex-filter/wit/` too.
+- Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `crates/aileno/tests/guests/ainex-filter/wit/` too.
 - MySQL only (SQLx `mysql`). Do not use other DB syntax.
 - Uploads matching the extension blocklist (html, svg, xml, js, php, ...) return 422. SVG upload is unsupported.
 - Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), original concept `Rust와 PHP 프레임워크 방향성.txt`.
@@ -98,9 +103,9 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
 
 | Risk | What the AI must do |
 |------|---------------------|
-| **No training data** — AI has no prior knowledge of this framework | Use only the APIs in this document and `.claude/rules/`; do not guess Axum/SQLx/other framework syntax from memory. For an unknown API, read `src/framework/` or ask the user. When a core API changes, update the `.claude/rules/` documents in the same PR. |
+| **No training data** — AI has no prior knowledge of this framework | Use only the APIs in this document and `.claude/rules/`; do not guess Axum/SQLx/other framework syntax from memory. For an unknown API, read `crates/aileno/src/` or ask the user. When a core API changes, update the `.claude/rules/` documents in the same PR. |
 | **Maintenance burden** — security, sessions, CSRF and uploads are our responsibility | Do not hand-roll new security features; use existing filters and proven crates. Pin security behavior changes with integration tests. Check `cargo audit` before pushing. |
-| **Core bloat** — more features erase the "narrow surface" advantage | Do not add features to `src/framework/` on your own. Only when a real service has shown the need, and after telling the user and getting approval before editing. If it can be solved in user code (`src/app/`), solve it there. |
+| **Core bloat** — more features erase the "narrow surface" advantage | Do not add features to `crates/aileno/` on your own. Only when a real service has shown the need, and after telling the user and getting approval before editing. If it can be solved in user code (`src/app/`), solve it there. |
 | **Benefit not yet proven** | Performance and effort comparison with raw Axum will be done separately after features are complete. Until then, do not claim "faster" or "safer" without evidence. |
 | **Single-process limits** — SSE/WS broadcast etc. | For features assuming multiple instances, check the section 6 constraints first and tell the user if they apply. Write queue jobs to be idempotent, and cron jobs to tolerate a missed occurrence. |
 | **MySQL only** | Do not use non-MySQL syntax. If another DB is requested, do not implement it; discuss with the user first. |
