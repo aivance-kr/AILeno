@@ -34,6 +34,6 @@ for _ in $(seq 1 30); do
   fi
 done
 
-echo "ERROR: 헬스체크 실패" >&2
-journalctl --user -u aileno -n 50 --no-pager >&2 || true
+# 운영 로그는 CI 로그로 내보내지 않는다
+echo "ERROR: 헬스체크 실패. 서버에서 journalctl --user -u aileno 를 확인하세요" >&2
 exit 1
