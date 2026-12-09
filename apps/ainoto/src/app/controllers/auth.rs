@@ -268,6 +268,7 @@ pub async fn login(ctx: Ctx) -> AppResult {
 pub async fn logout(ctx: Ctx) -> AppResult {
     ctx.session.destroy().await;
     ctx.redirect("/")
+}
 
 // ---- 비밀번호 찾기 · 재설정 (PRD M-04, TRD §5.3) ----
 
@@ -303,14 +304,26 @@ pub async fn forgot(ctx: Ctx) -> AppResult {
         return ctx.redirect_back();
     }
 
-    if let Some(req) = pr::request_reset(&ctx.db, &email).await? {
-        let (subject, body) = pr::reset_mail(&base_url(), &req.nickname, &req.raw_token);
-        ctx.dispatch(SendMailJob {
-            to: req.email,
-            subject,
-            body,
-        })
-        .await;
+    if let Some(target) = pr::find_active(&ctx.db, &email).await? {
+        // 콜레이션 변형 주소로 입력별 제한을 우회하지 못하도록 계정 단위로도 센다.
+        // 초과해도 응답은 동일하게 두고(계정 존재 비노출) 토큰 발급·발송만 건너뛴다.
+        if within_limit(
+            &ctx,
+            &format!("forgot-user:{}", target.id),
+            RESEND_MAX,
+            RESEND_WINDOW_SECS,
+        )
+        .await
+        {
+            let raw = pr::issue_reset_token(&ctx.db, target.id).await?;
+            let (subject, body) = pr::reset_mail(&base_url(), &target.nickname, &raw);
+            ctx.dispatch(SendMailJob {
+                to: target.email,
+                subject,
+                body,
+            })
+            .await;
+        }
     }
     ctx.session
         .set_flashdata(

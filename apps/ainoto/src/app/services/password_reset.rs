@@ -10,6 +10,14 @@ pub const RESET_TTL_HOURS: u32 = 1;
 /// 토큰 원문 길이 (32바이트 → base64url 43자)
 const TOKEN_LEN: usize = 43;
 
+/// 재설정 대상 사용자 (DB 저장값)
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResetTarget {
+    pub id: i64,
+    pub nickname: String,
+    pub email: String,
+}
+
 /// 재설정 메일 수신 대상
 #[derive(Debug, PartialEq, Eq)]
 pub struct ResetRequest {
@@ -51,23 +59,36 @@ async fn invalidate_reset_tokens(
     Ok(())
 }
 
-/// 비밀번호 찾기 요청: `active` 사용자가 있으면 토큰을 발급해 돌려주고, 없으면 `None`.
-/// 호출자는 결과와 무관하게 같은 응답을 내야 한다(계정 존재 비노출).
-pub async fn request_reset(
+/// `active` 사용자를 이메일로 찾는다(토큰은 발급하지 않음).
+/// 콜레이션상 같은 주소로 취급되는 변형도 같은 행에 매칭되므로, 제한 키는 이 결과의 `id` 로 잡는다.
+pub async fn find_active(
     pool: &MySqlPool,
     email: &str,
-) -> Result<Option<ResetRequest>, sqlx::Error> {
+) -> Result<Option<ResetTarget>, sqlx::Error> {
     let row: Option<(i64, String, String)> = sqlx::query_as(
         "SELECT id, nickname, email FROM users WHERE email = ? AND status = 'active'",
     )
     .bind(email)
     .fetch_optional(pool)
     .await?;
-    match row {
-        Some((id, nickname, email)) => Ok(Some(ResetRequest {
-            email,
-            nickname,
-            raw_token: issue_reset_token(pool, id).await?,
+    Ok(row.map(|(id, nickname, email)| ResetTarget {
+        id,
+        nickname,
+        email,
+    }))
+}
+
+/// 비밀번호 찾기 요청: `active` 사용자가 있으면 토큰을 발급해 돌려주고, 없으면 `None`.
+/// 호출자는 결과와 무관하게 같은 응답을 내야 한다(계정 존재 비노출).
+pub async fn request_reset(
+    pool: &MySqlPool,
+    email: &str,
+) -> Result<Option<ResetRequest>, sqlx::Error> {
+    match find_active(pool, email).await? {
+        Some(t) => Ok(Some(ResetRequest {
+            raw_token: issue_reset_token(pool, t.id).await?,
+            email: t.email,
+            nickname: t.nickname,
         })),
         None => Ok(None),
     }

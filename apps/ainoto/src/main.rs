@@ -31,7 +31,6 @@ fn routes(app: App, _config: &AppConfig) -> App {
         .get("/login", app::controllers::auth::login_form)
         .post("/login", app::controllers::auth::login)
         .post("/logout", app::controllers::auth::logout)
-
         // 비밀번호 찾기 · 재설정 (이슈 #72)
         .get("/password/forgot", app::controllers::auth::forgot_form)
         .post("/password/forgot", app::controllers::auth::forgot)
