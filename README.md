@@ -11,7 +11,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | 영역 | 내용 |
 |------|------|
 | 관측성 | `tracing` 로그(`RUST_LOG`/`LOG_LEVEL`, `LOG_FORMAT=pretty\|json`), 요청당 1줄 로그 + `X-Request-Id`, `GET /healthz`(생존)·`/readyz`(DB 핑) |
-| 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(MySQL 영속, `SESSION_DRIVER=mysql\|memory`)·응답 처리 |
+| 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 MySQL, `SESSION_DRIVER=mysql\|redis\|file\|memory`)·응답 처리 |
 | DB | SQLx(MySQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
 | 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝 |
@@ -156,7 +156,7 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ./target/release/aileno serve
 
 - 운영 환경은 `AUTO_MIGRATE`가 기본 true이며 `JWT_SECRET`이 없으면 기동을 거부합니다.
 - 런타임 업로드는 바이너리 옆 `public/uploads/`에 저장되므로 쓰기 권한이 필요합니다.
-- 세션 저장소는 기본이 MySQL(`SESSION_DRIVER=mysql`)이라 재시작 후에도 로그인이 유지됩니다. `memory`는 단일 인스턴스 개발용입니다. 자세한 한계는 [TRD](docs/TRD.md) 참고.
+- 세션 저장소는 기본이 MySQL(`SESSION_DRIVER=mysql`)이라 재시작 후에도 로그인이 유지됩니다. `redis`는 다중 인스턴스 공유, `file`은 단일 서버 전용, `memory`는 단일 인스턴스 개발용입니다. 자세한 한계는 [TRD](docs/TRD.md) 참고.
 
 ## 문서
 

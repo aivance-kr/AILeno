@@ -82,7 +82,7 @@ Core shapes (details in the documents above):
 - Dev mode (`debug_assertions`) loads `views/` and `public/` from disk (F5 reflects changes); release embeds them. A new `views/` file needs a new release build.
 
 ## 6. Known Constraints (do not assume otherwise)
-- The default session store is MySQL (`SESSION_DRIVER=mysql`), so sessions survive restarts and multiple instances. `memory` is for single-instance development only.
+- The default session store is MySQL (`SESSION_DRIVER=mysql`), so sessions survive restarts and multiple instances. `redis` also works across instances (uses `REDIS_URL`); `file` survives restarts but is single-server only; `memory` is for single-instance development only.
 - SSE/WebSocket broadcast is an in-process channel and does not propagate across instances. (Future work: see PRD/TRD.)
 - Jobs are at-least-once (may re-run after restart or lease expiry). Cron runs once per occurrence via a DB lock, but if the running instance dies that occurrence is not re-run.
 - Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `tests/guests/ainex-filter/wit/` too.
