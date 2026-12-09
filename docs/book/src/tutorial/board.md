@@ -161,7 +161,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 
 ## 6. 라우트 등록
 
-생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`에 직접 추가합니다. 공개 라우트와 로그인이 필요한 그룹을 나눕니다.
+생성기는 `mod.rs`만 등록하므로 라우트는 `src/main.rs`의 `routes()`에 직접 추가합니다. 공개 라우트와 로그인이 필요한 그룹을 나눕니다.
 
 ```rust
 use crate::app::filters::auth::AuthFilter;

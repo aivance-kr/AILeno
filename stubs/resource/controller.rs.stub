@@ -1,0 +1,82 @@
+use crate::app::models::__SNAKE__::__NAME__;
+use crate::framework::core::{AppError, AppResult, Ctx};
+use crate::framework::db::Model;
+use axum::http::StatusCode;
+use minijinja::context;
+
+const NOT_FOUND: (StatusCode, &str) = (StatusCode::NOT_FOUND, "항목을 찾을 수 없습니다.");
+
+const RULES: [(&str, &str); 2] = [
+    ("title", "required|min_length[2]|max_length[150]"),
+    ("content", "required|max_length[10000]"),
+];
+
+fn id_param(ctx: &Ctx) -> Result<i64, AppError> {
+    Ok(ctx.param("id").and_then(|v| v.parse().ok()).ok_or(NOT_FOUND)?)
+}
+
+/// 목록 (GET /__TABLE__)
+pub async fn index(ctx: Ctx) -> AppResult {
+    let (items, pager) = __NAME__::query()
+        .order_by("id", "DESC")
+        .paginate(&ctx, 10)
+        .await?;
+    ctx.view("__SNAKE__/index.html", context! { title => "__NAME__ 목록", items, pager })
+}
+
+/// 상세 (GET /__TABLE__/:id)
+pub async fn show(ctx: Ctx) -> AppResult {
+    let id = id_param(&ctx)?;
+    let item = __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
+    ctx.view("__SNAKE__/show.html", context! { item })
+}
+
+/// 작성 폼 (GET /__TABLE__/create)
+pub async fn create(ctx: Ctx) -> AppResult {
+    ctx.view("__SNAKE__/create.html", context! { title => "__NAME__ 작성" })
+}
+
+/// 저장 (POST /__TABLE__/store)
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&RULES).await?;
+    let title = ctx.post("title").cloned().unwrap_or_default();
+    let content = ctx.post("content").cloned().unwrap_or_default();
+
+    __NAME__::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;
+
+    ctx.session.set_flashdata("success", "저장되었습니다.").await?;
+    ctx.redirect("/__TABLE__")
+}
+
+/// 수정 폼 (GET /__TABLE__/:id/edit)
+pub async fn edit(ctx: Ctx) -> AppResult {
+    let id = id_param(&ctx)?;
+    let item = __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
+    ctx.view("__SNAKE__/edit.html", context! { title => "__NAME__ 수정", item })
+}
+
+/// 수정 저장 (POST /__TABLE__/:id/update)
+pub async fn update(ctx: Ctx) -> AppResult {
+    let id = id_param(&ctx)?;
+    // 값이 그대로면 변경 행이 0이므로, 존재 여부는 조회로 확인한다
+    __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
+
+    ctx.validate_or_back(&RULES).await?;
+    let title = ctx.post("title").cloned().unwrap_or_default();
+    let content = ctx.post("content").cloned().unwrap_or_default();
+
+    __NAME__::update(&ctx.db, id, &[("title", &title), ("content", &content)]).await?;
+
+    ctx.session.set_flashdata("success", "수정되었습니다.").await?;
+    ctx.redirect(&format!("/__TABLE__/{id}"))
+}
+
+/// 삭제 (POST /__TABLE__/:id/delete)
+pub async fn delete(ctx: Ctx) -> AppResult {
+    let id = id_param(&ctx)?;
+    if !__NAME__::delete(&ctx.db, id).await? {
+        return Err(NOT_FOUND.into());
+    }
+    ctx.session.set_flashdata("success", "삭제되었습니다.").await?;
+    ctx.redirect("/__TABLE__")
+}
