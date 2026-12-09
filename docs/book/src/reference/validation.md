@@ -1,6 +1,6 @@
 # 유효성 검증 (Validation)
 
-(`src/framework/validation.rs`)
+(`crates/aileno/src/validation.rs`)
 
 ## 웹 폼
 

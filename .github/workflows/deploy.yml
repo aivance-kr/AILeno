@@ -60,8 +60,8 @@ jobs:
             test -f /out/index.html'
           rm -rf docs-out
           docker cp "$name-docs:/out" docs-out
-          docker cp docs-out "$name:/src/public/docs"
-          docker exec "$name" cargo build --release --locked --offline
+          docker cp docs-out "$name:/src/apps/aileno/public/docs"
+          docker exec "$name" cargo build --release --locked --offline -p aileno-app
           docker cp "$name:/src/target/release/aileno" ./aileno
 
       - name: 바이너리 전송

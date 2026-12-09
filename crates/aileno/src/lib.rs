@@ -1,0 +1,34 @@
+//! AILeno 프레임워크 crate. 수정 지양 — 비즈니스 로직은 각 앱 crate 의 `src/app/`에 작성한다.
+//! 프레임워크 API는 전부 노출용이므로 사용하지 않는 항목의 dead_code 경고는 허용한다.
+#![allow(dead_code)]
+
+pub mod assets;
+pub mod cache;
+pub mod cli;
+pub mod config;
+pub mod core;
+pub mod cors;
+pub mod csrf;
+pub mod db;
+pub mod force_https;
+pub mod jwt;
+pub mod observability;
+pub mod rate_limit;
+pub mod realtime;
+pub mod resources;
+pub mod security_headers;
+pub mod session_file;
+pub mod session_redis;
+pub mod session_store;
+pub mod upload;
+pub mod validation;
+#[cfg(feature = "wasm")]
+pub mod wasm_filter;
+pub mod worker;
+
+#[cfg(test)]
+pub mod testing;
+
+// 템플릿이 디버그 빌드의 디스크 로더에 의존하므로 디버그 프로파일에서만 컴파일한다.
+#[cfg(all(test, debug_assertions))]
+mod integration_tests;

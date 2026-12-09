@@ -1,6 +1,6 @@
 # CI4 게시판과 성능 비교
 
-CodeIgniter 4로 만든 헤드리스 게시판(ci4-board)의 읽기 API 5개를 aileno로 옮기고, 같은 DB 복사본을 읽게 해 처리량과 지연을 비교했습니다. 이식은 [`board_api.rs`](https://github.com/aivance-kr/AILeno/blob/dev/src/app/controllers/board_api.rs), 측정은 `scripts/bench-ci4.sh`입니다.
+CodeIgniter 4로 만든 헤드리스 게시판(ci4-board)의 읽기 API 5개를 aileno로 옮기고, 같은 DB 복사본을 읽게 해 처리량과 지연을 비교했습니다. 이식은 [`board_api.rs`](https://github.com/aivance-kr/AILeno/blob/dev/apps/ainoto/src/app/controllers/board_api.rs), 측정은 `scripts/bench-ci4.sh`입니다.
 
 ## 결과 요약
 
@@ -24,7 +24,7 @@ CodeIgniter 4로 만든 헤드리스 게시판(ci4-board)의 읽기 API 5개를 
 
 - Apple M2 Pro(10코어), macOS, 로컬 MySQL, 도구 `ab`(ApacheBench), 두 서버와 부하 도구가 같은 머신입니다.
 - 데이터: 게시글 26,058건, 댓글 55,554건, 회원 6,781명(원본 DB를 `codeigniter_bench`로 복사).
-- aileno: `cargo build --release`, 포트 13051, `RATE_LIMIT_ENABLED=false`.
+- aileno(`apps/ainoto`): `cargo build --release -p ainoto`, 포트 13051, `RATE_LIMIT_ENABLED=false`.
 - CI4: PHP 8.5 내장 서버(`PHP_CLI_SERVER_WORKERS=8`) + opcache, `CI_ENVIRONMENT=production`, 속도 제한 필터는 캐시 핸들러를 `dummy`로 두어 무력화(저장소 수정 없음).
 - 키프얼라이브 없이(`ab -k` 미사용) 양쪽 같은 조건으로 요청했습니다. 요청 전 300건 워밍업.
 
@@ -39,7 +39,7 @@ CodeIgniter 4로 만든 헤드리스 게시판(ci4-board)의 읽기 API 5개를 
 ## 다시 측정하기
 
 1. 원본 DB를 복사합니다(`mysqldump --set-gtid-purged=OFF` 후 `codeigniter_bench`에 적재).
-2. aileno `.env`에 `DATABASE_URL`(복사본), `APP_PORT=13051`, `RATE_LIMIT_ENABLED=false`를 두고 `cargo build --release` 후 `./target/release/aileno serve`.
+2. `apps/ainoto/.env`에 `DATABASE_URL`(복사본), `APP_PORT=13051`, `RATE_LIMIT_ENABLED=false`를 두고 `cargo build --release -p ainoto` 후 `apps/ainoto`에서 `../../target/release/ainoto serve`.
 3. ci4-board 디렉터리에서 CI4를 띄웁니다.
    ```bash
    env PHP_CLI_SERVER_WORKERS=8 CI_ENVIRONMENT=production \
