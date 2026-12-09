@@ -780,8 +780,15 @@ async fn security_headers_cover_pages_and_probes_and_session_cookie_is_hardened(
         return;
     };
 
+    // 쿠키는 세션이 처음 만들어지는 응답에서 확인한다 (변경 없는 요청은 다시 보내지 않는다)
+    let mut session_cookie = None;
     for path in ["/form", "/healthz"] {
         let res = app.client.get(path).await;
+        if path == "/form" {
+            session_cookie = res
+                .header(axum::http::header::SET_COOKIE)
+                .map(str::to_ascii_lowercase);
+        }
         assert_eq!(
             res.header("x-content-type-options".parse().unwrap()),
             Some("nosniff"),
@@ -799,11 +806,7 @@ async fn security_headers_cover_pages_and_probes_and_session_cookie_is_hardened(
     }
 
     // 세션을 만드는 페이지의 쿠키는 HttpOnly + SameSite가 명시돼야 한다
-    let res = app.client.get("/form").await;
-    let cookie = res
-        .header(axum::http::header::SET_COOKIE)
-        .expect("세션 쿠키")
-        .to_ascii_lowercase();
+    let cookie = session_cookie.expect("세션 쿠키");
     assert!(cookie.contains("httponly"), "{cookie}");
     assert!(cookie.contains("samesite=strict"), "{cookie}");
 }
