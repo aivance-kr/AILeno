@@ -25,6 +25,7 @@
 - `SESSION_FILE_PATH`가 `public/` 아래면 부팅을 거부해야 한다.
 
 ### Task 1: 재저장 제거 + 비활성 만료 유지
+> 같은 수정이 #58로 dev에 먼저 머지되어 이 PR에서는 제외했다.
 **Files:** Modify `src/framework/core.rs`; Test `src/framework/integration_tests.rs`
 
 **Interfaces:** Produces `AppSession::touch(&self, now_ts: i64) -> ()` (`_touched_at`, 간격 `TOUCH_INTERVAL_SECS: i64 = 60`)

@@ -25,6 +25,6 @@ ctx.session.set_flashdata("success", "저장되었습니다.").await?; // 다음
 
 ## 저장 시점과 만료
 
-세션은 내용이 바뀔 때만 저장합니다. 비활동 만료(`SESSION_LIFETIME_HOURS`)는 GET 웹 요청에서 60초 간격으로 연장하므로 실제 만료는 최대 60초 이를 수 있습니다. POST 요청이나 `Ctx`를 쓰지 않는 핸들러는 세션을 바꾸지 않는 한 만료를 연장하지 않습니다.
+세션은 내용이 바뀔 때만 저장합니다. 비활동 만료(`SESSION_LIFETIME_HOURS`)는 `Ctx`를 받는 웹 요청(`/api` 제외)에서 60초 간격으로 연장하므로 실제 만료는 최대 60초 이를 수 있습니다. `Ctx`를 쓰지 않는 핸들러는 세션을 바꾸지 않는 한 만료를 연장하지 않습니다.
 
 관련 설정: `SESSION_LIFETIME_HOURS`, `SESSION_SECURE`, `SESSION_SAME_SITE`(`strict` 기본). `/api` 하위는 세션·CSRF·플래시를 쓰지 않는 무상태 영역입니다.
