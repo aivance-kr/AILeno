@@ -1,0 +1,39 @@
+name: Deploy
+
+# main push(= dev → main 배포 PR 머지) 시 운영 서버에 SSH 배포한다. 검증은 배포 PR 의 CI 가 담당한다.
+# 실패 후 재시도는 Actions 탭의 수동 실행. 최초 1회 서버 준비: docs/book/src/deploy/deployment.md
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# 배포는 동시에 하나만. 진행 중 배포는 취소하지 않는다(중간 중단 방지).
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 운영 서버 배포 (SSH)
+    # 수동 실행도 main 에서만
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: [self-hosted, Linux, X64, docker]
+    timeout-minutes: 40
+    steps:
+      - name: SSH 접속 후 배포 실행
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.SSH_PORT }}
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            cd "$HOME/AILeno"
+            git fetch --prune origin
+            git reset --hard origin/main
+            bash deploy/deploy.sh
