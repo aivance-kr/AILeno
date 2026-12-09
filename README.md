@@ -29,7 +29,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 
 1. **좁은 API 표면** — `Ctx` · `AppResult` · `Model` 위주라 AI가 고를 선택지가 적고, 생 Axum 추출기 조합처럼 코드 스타일이 매번 흔들리지 않습니다.
 2. **보안 기본값 강제** — CSRF, 세션 ID 재발급, 업로드 확장자 차단, SQL 식별자 검증, 로그인 시도 제한이 프레임워크에 내장되어 AI가 빠뜨려도 안전합니다. 여러 프로젝트를 운영할 때 일관됩니다.
-3. **컨텍스트 절약** — 규칙이 [`CLAUDE.md`](CLAUDE.md) 한 문서에 모여 있어 프로젝트마다 구조를 다시 설명하지 않아도 됩니다.
+3. **컨텍스트 절약** — 규칙이 [`CLAUDE.md`](CLAUDE.md)와 [`.claude/rules/`](.claude/rules/)에 모여 있어 프로젝트마다 구조를 다시 설명하지 않아도 됩니다.
 4. **컴파일러가 리뷰어** — Rust 타입 검사와 `cargo check`·`clippy`가 AI 실수를 즉시 잡아 검증 루프가 짧습니다.
 5. **단순한 배포** — 뷰·정적 파일·마이그레이션을 내장한 단일 바이너리. 서버에 PHP/Apache 스택이 필요 없습니다.
 
@@ -37,7 +37,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 
 | 위험 | 대응 |
 |------|------|
-| **학습 데이터 없음** — 자체 프레임워크라 AI가 사전 지식 없이 `CLAUDE.md`에만 의존 | `CLAUDE.md`를 API의 단일 기준으로 유지하고, 코어 API 변경 시 같은 PR에서 갱신합니다. 표준 구현 예제를 두고 `cargo spark` 스캐폴딩으로 AI가 임의 구조를 만들지 못하게 합니다. |
+| **학습 데이터 없음** — 자체 프레임워크라 AI가 사전 지식 없이 지침 문서에만 의존 | `.claude/rules/`를 API의 단일 기준으로 유지하고, 코어 API 변경 시 같은 PR에서 갱신합니다. 표준 구현 예제를 두고 `cargo spark` 스캐폴딩으로 AI가 임의 구조를 만들지 못하게 합니다. |
 | **유지보수 부담** — 보안 패치·세션·CSRF·업로드를 직접 책임짐 | 직접 구현을 최소화하고 검증된 크레이트(axum, tower, argon2, jsonwebtoken 등)를 조합합니다. `cargo audit`를 pre-push에 포함하고 보안 동작은 통합 테스트로 고정합니다. |
 | **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `src/framework/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
 | **이득이 증명되지 않음** | 기능 완성 후 같은 CRUD 기능을 생 Axum과 AILeno로 각각 구현해 개발 시간·버그 수·토큰 사용량을 비교합니다. 결과가 불리하면 범위를 축소하거나 "스캐폴드·규약"으로 재정의합니다. |
@@ -176,7 +176,8 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ./target/release/aileno serve
 ## 문서
 
 - [`docs/book`](docs/book/src/SUMMARY.md) — **문서 사이트**(mdBook): 시작하기·API 레퍼런스·게시판 튜토리얼·배포 가이드. 로컬 빌드: `mdbook serve docs/book --open`
-- [`CLAUDE.md`](CLAUDE.md) — 개발 규칙·API 레퍼런스 (AI 코딩 지침서)
+- [`CLAUDE.md`](CLAUDE.md) — 개발 규칙 (AI 코딩 지침서)
+- [`.claude/rules/`](.claude/rules/) — API 레퍼런스·구현 예제 (작업 경로별 로드)
 - [`docs/PRD.md`](docs/PRD.md) — 제품 요구사항
 - [`docs/TRD.md`](docs/TRD.md) — 기술 설계
 - `Rust와 PHP 프레임워크 방향성.txt` — 초기 구상

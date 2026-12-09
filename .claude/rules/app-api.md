@@ -1,0 +1,222 @@
+---
+paths:
+  - "src/**"
+---
+
+# Core API Reference and Implementation Examples
+
+> Applies together with the rules in the root `CLAUDE.md`. When a core API changes, update this document in the same PR.
+> Template helpers (③) and the view example (Example 3) are in [`views.md`](views.md).
+
+## 3. Core API Reference
+
+### ① `Ctx` (unified request/response context)
+- **Query and form parameters:**
+  - `ctx.get("key")` -> `Option<&String>` (URL query string `?key=val`)
+  - `ctx.post("key")` -> `Option<&String>` (`application/x-www-form-urlencoded` or `multipart/form-data` text field)
+  - `ctx.input("key")` -> `Option<&String>` (POST first, then GET)
+  - `ctx.file("key")` -> `Option<&UploadedFile>` (uploaded file)
+  - `ctx.json_body` -> `Option<serde_json::Value>` (JSON API request body), `ctx.json_input::<T>()?` (deserialize into a struct)
+  - `ctx.header("name")` -> `Option<&str>` (request header; clients can forge it, so trust only headers that a filter strips and sets)
+- **Saving files (`UploadedFile`):**
+  - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
+- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
+- **Other fields:** `ctx.db` (MySqlPool), `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
+- **Validation:**
+  - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
+    ```rust
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[2]|max_length[100]"),
+        ("email", "required|valid_email"),
+        ("age", "numeric"),
+    ]).await?;
+    ```
+  - Rules: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`, `matches[field]`, `in_list[a,b]`, `regex_match[pattern]`, `valid_url`, `unique[table.col]` (exclude own row on update: `unique[table.col,<id>]`; the PK column name is fixed to `id`)
+  - Rules split only on `|` outside brackets, so patterns may contain `|`, e.g. `regex_match[^(a|b)$]`. Bad arguments, patterns or identifiers never pass silently: error log + validation failure.
+  - Message locale: `APP_LOCALE=ko|en` (default ko). Field label: append `=label` to the field name `("email=이메일", "required")` → only the field name in messages is replaced (error key and `old()` stay `email`).
+  - Custom rules: register `Validator::register_rule("even_len", |val, arg, all_data| if ok { Ok(()) } else { Err("{field} 오류".into()) })` before the server starts (`main.rs`), then use `"even_len"`/`"even_len[arg]"`. `{field}` is replaced with the label.
+  - `validate_or_back` is the async path, so it also checks `unique` (DB lookup; DB error is 500). In sync `ctx.validate`/`Validator::validate`, `unique` fails (never passes silently). Unknown rule names also fail (typo guard). `regex_match` is a partial match, so write `^…$` for a full match. `valid_url` checks format only and is not an SSRF/redirect defense.
+- **Session and flash data (`ctx.session`):**
+  - `ctx.session.set("user_id", 123).await?;`
+  - `let uid: Option<i64> = ctx.session.get("user_id").await;`
+  - `ctx.session.remove("user_id").await?;`
+  - `ctx.session.regenerate().await?;` (new session ID — **must be called right after successful login, before storing `user_id`**, to prevent session fixation; included in `make:auth`)
+  - `ctx.session.destroy().await;` (destroy the session on logout)
+  - Store: `SESSION_DRIVER=mysql` (default; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes) or `memory` (no DB, reset on restart, single instance only)
+  - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (disappears after the next request)
+- **Responses (`AppResult`):**
+  - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
+  - Redirect: `ctx.redirect("/board")` / previous page: `ctx.redirect_back()`
+  - REST API success: `ctx.api_ok(data, "조회 성공")`
+  - REST API failure: `ctx.api_fail(StatusCode::UNAUTHORIZED, "인증이 필요합니다.")`
+- **Realtime push and async queue:**
+  - SSE broadcast: `ctx.broadcast("notice_created", "새 공지가 등록되었습니다.");`
+  - Dispatch a background job: `ctx.dispatch(SendEmailJob { to, subject }).await;`
+- **Cache (`ctx.cache`):** values are JSON-serialized. `CACHE_DRIVER=memory|redis` (default memory; redis uses `REDIS_URL`).
+  - Read-through: `let v: T = ctx.cache.remember("posts:list", 300, || async { Ok::<_, AppError>(...) }).await?;` (TTL in seconds, 0 = no expiry)
+  - Direct: `ctx.cache.get::<T>(k)` / `set(k, &v, ttl)` / `forget(k)` (invalidate related keys on writes)
+  - Atomic counter: `ctx.cache.incr(k, 1, ttl).await?` (TTL applies only when the key is first created)
+
+### ② `Model` and chaining query builder (`src/framework/db.rs`)
+- **Model definition:**
+  ```rust
+  #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+  pub struct Post {
+      pub id: i64,
+      pub title: String,
+      pub content: String,
+      pub status: String,
+      pub created_at: chrono::NaiveDateTime,
+  }
+
+  impl Model for Post {
+      const TABLE: &'static str = "posts";
+  }
+  ```
+- **CRUD and query methods:**
+  - Find one: `Post::find(&ctx.db, id).await?` -> `Option<Post>`
+  - Insert: `let new_id = Post::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;`
+  - Update: `Post::update(&ctx.db, id, &[("title", &title)]).await?;`
+  - Delete: `Post::delete(&ctx.db, id).await?;`
+  - Chaining:
+    ```rust
+    let list = Post::query()
+        .where_eq("status", "published")
+        .where_like("title", "%공지%")
+        .order_by("id", "DESC")
+        .limit(10)
+        .get(&ctx.db)
+        .await?;
+    ```
+  - Automatic pagination (reads URL `?page=N`, returns a `pager` object for templates):
+    ```rust
+    let (posts, pager) = Post::query()
+        .where_eq("status", "published")
+        .order_by("id", "DESC")
+        .paginate(&ctx, 10)
+        .await?;
+    ```
+
+### ④ Routing and filters (`src/framework/core.rs`)
+- `App` is a **builder (takes ownership)**: chain it as `app.get(..).post(..).group(..)...run(addr).await`. Writing `app.get(..);` and discarding the result loses the route.
+- Methods: `get` `post` `put` `delete` `ws`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/:id`.
+- A filter is `#[derive(Default)]` + `impl Filter` (`before`/`after`), bound with `XxxFilter::boxed()`. The **first filter in the array runs first**. Use `make:filter`.
+- `CsrfFilter` is registered globally (`/api/*` is excluded). Forms send the `_csrf_token` field; HTMX/fetch send the `X-CSRF-TOKEN` header (already set in the layout's `hx-headers`).
+- **Rate limit**: bind `RateLimitFilter::from_config(app.cache_handle(), "global")` (or `build(cache, scope, max, window_secs, trust_proxy, fail_open)`) with `global_filter`/`group`. Over the limit: 429 + `Retry-After` (`/api` uses the `api_fail` JSON format). Register it first so floods are blocked early. `/public/*` is excluded. On cache errors, `RATE_LIMIT_FAIL_OPEN` decides pass/block (default: true=pass only for development/dev/local/test; any other `APP_ENV` is false=block). Different `scope` values use separate counters.
+- **Login throttling**: in the controller, `LoginThrottle::from_config(&ctx.cache)` → before authenticating call `attempt(email, &ctx.ip)` (limit exceeded or cache error returns `Err(wait_secs)` = fail-closed) → `clear` on success. Keyed by account + IP (others cannot lock your account). Included in `make:auth`. `ctx.ip` trusts the rightmost `X-Forwarded-For` value (appended by one trusted proxy hop) only when `TRUST_PROXY=true` (enable only behind a proxy).
+- Protected group example: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
+
+- **Wasm filter** (`wasm` feature, `src/framework/wasm_filter.rs`): bind `Arc::new(WasmFilter::new(WasmFilter::options(dir), config.trust_proxy, &["x-user-id"])?)`. Failures return 503 (fail-closed); an empty directory passes requests, so set `options.required`. Details: `docs/book/src/reference/filter.md`.
+
+### ⑤ Error handling (`AppError`)
+- With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
+- Set a status code: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`; construct directly: `AppError::msg("..")`, `AppError::Status(code, msg)`.
+- `ctx.validate_or_back(..).await?` returns early with a **redirect to the previous page** on failure (errors and old input are flashed → `errors.field`, `old('field')`).
+
+### ⑥ REST API and JWT
+- Responses: `ctx.api_ok(data, msg)` (200), `api_created` (201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)` (422).
+- Auth: inside a `JwtAuthFilter::boxed()` group, `ctx.auth_id()` -> `Option<i64>`. Issue tokens with `create_jwt(user_id, email)?` (HS256 only, expiry `JWT_EXPIRE_HOURS`, unique `jti` per token). To revoke tokens on logout or theft, use `JwtAuthFilter::with_revocation(app.cache_handle())` on the group and call `ctx.revoke_jwt().await?` in the logout action (`boxed()` does not check the revocation list; use `CACHE_DRIVER=redis` in production). With the revocation filter, old tokens without `jti` are rejected (re-login needed). Production `JWT_SECRET` must be at least 32 bytes.
+- Paths under `/api` are stateless: no session, CSRF or flash.
+
+### ⑦ Realtime, queue and cron
+- SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
+- **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the MySQL `queue_jobs` table (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
+- **Cron:** `Scheduler::new().cron("name", "0 0 3 * * *", |state| async move {..})`, then `app.with_scheduler(s)`. Expressions have **6–7 fields including seconds**. A `(name, scheduled time)` lock in the `cron_locks` table (auto-created) runs each occurrence once even with multiple instances (if the lock or DB fails, that occurrence is skipped).
+
+### ⑧ More on models and the builder
+- Builder: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
+- `Model` provides `all`, `find`, `insert`, `update`, `delete`. The value slice for `insert`/`update` must be **all one type** (all `&String` or all `&str`). Mixing is a compile error → unify with `.to_string()` or `&String`.
+- Models need `Serialize` + `FromRow` derives. Map `TIMESTAMP` columns to `chrono::DateTime<chrono::Utc>` (do not use `NaiveDateTime`). Put `#[serde(skip_serializing)]` on password hash fields.
+- Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
+
+### ⑨ Configuration (`.env`, `AppConfig`)
+`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year when production + SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
+
+---
+
+## 4. Reference Implementation
+
+Follow these patterns when building a new board or domain feature. Keep code comments and user-facing messages in Korean.
+
+### Example 1: controller (`src/app/controllers/post_controller.rs`)
+```rust
+use crate::app::models::post::Post;
+use crate::framework::core::{AppResult, Ctx};
+use crate::framework::db::Model; // find/insert/query 등 사용 시 필수
+use axum::http::StatusCode;
+
+/// 목록 조회 (페이지네이션)
+pub async fn index(ctx: Ctx) -> AppResult {
+    let (posts, pager) = Post::query()
+        .order_by("id", "DESC")
+        .paginate(&ctx, 10)
+        .await?;
+
+    ctx.view("posts/index.html", minijinja::context! {
+        posts,
+        pager,
+    })
+}
+
+/// 글쓰기 저장 처리 (검증 + 파일 업로드 + DB 삽입 + 플래시 알림)
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("title", "required|min_length[2]|max_length[150]"),
+        ("content", "required|min_length[5]"),
+    ]).await?;
+
+    let title = ctx.post("title").unwrap().to_string();
+    let content = ctx.post("content").unwrap().to_string();
+
+    let mut image_path = String::new();
+    if let Some(file) = ctx.file("thumbnail") {
+        if !file.filename.is_empty() {
+            image_path = file.store("uploads/posts").await?;
+        }
+    }
+
+    Post::insert(&ctx.db, &[
+        ("title", &title),
+        ("content", &content),
+        ("image_path", &image_path),
+    ]).await?;
+
+    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
+    ctx.redirect("/posts")
+}
+
+/// 상세 조회
+pub async fn show(ctx: Ctx) -> AppResult {
+    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let post = Post::find(&ctx.db, id)
+        .await?
+        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+
+    ctx.view("posts/show.html", minijinja::context! { post })
+}
+```
+
+### Example 2: router and filter binding (`src/main.rs`)
+```rust
+use framework::{core::Filter, csrf::CsrfFilter, jwt::JwtAuthFilter};
+use app::filters::auth::AuthFilter;
+
+app.global_filter(CsrfFilter::boxed())
+    // 공개 라우트
+    .get("/posts", controllers::post_controller::index)
+    .get("/posts/:id", controllers::post_controller::show)
+    // 인증이 필요한 그룹 라우트 (CSRF는 전역 필터로 이미 적용됨)
+    .group("/posts", &[AuthFilter::boxed()], |g| {
+        g.get("/create", controllers::post_controller::create)
+            .post("/store", controllers::post_controller::store)
+            .post("/:id/delete", controllers::post_controller::delete)
+    })
+    // 모바일 앱용 무상태 JWT API 그룹 라우트
+    .group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
+        g.get("/posts", controllers::api::post_api::index)
+    })
+    .run(&config.bind_addr())
+    .await;
+```
+
+> Note: when `/posts/:id` (public) overlaps a static path such as `/create` in the `/posts` group, the static path wins.
