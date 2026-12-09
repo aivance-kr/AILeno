@@ -44,7 +44,7 @@ When implementing new features, **use only the framework APIs and architecture p
 ### Common CLI commands (run from the project root)
 - `cargo spark serve [--watch]` : dev server (`--watch` needs cargo-watch)
 - `cargo spark make:controller <name>` : controller + `views/<name>/index.html`, auto-registered in `mod.rs`
-- `cargo spark make:resource <name>` : full CRUD (model with `title`/`content`, controller index/show/create/store/edit/update/delete, 4 views, `create_<name>s` migration). Paste the printed routes into `routes()`. Write routes have no auth, so wrap them in a filter group when needed
+- `cargo spark make:resource <name>` : full CRUD (model with `title`/`content`, controller index/show/create/store/edit/update/delete, 4 views, `create_<name>s` migration). Paste the printed routes into `routes()`. The printed snippet keeps index/show public and puts write routes in an `AuthFilter` group (needs `make:auth`, otherwise it does not compile). There is no ownership check: any logged-in user can edit or delete any row
 - `cargo spark routes` : lists registered routes and filters (no DB connection)
 - `cargo spark make:model <name> [--table <table>]` : model (default table: snake_case + `s`)
 - `cargo spark make:filter <name>` : creates `<name>Filter` → bind with `<name>Filter::boxed()`
