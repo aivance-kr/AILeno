@@ -42,6 +42,7 @@ paths:
   - `ctx.session.remove("user_id").await?;`
   - `ctx.session.regenerate().await?;` (new session ID — **must be called right after successful login, before storing `user_id`**, to prevent session fixation; included in `make:auth`)
   - `ctx.session.destroy().await;` (destroy the session on logout)
+  - Idle expiry: a session is saved only when it changes; read-only web requests refresh the expiry at most once every 60 seconds.
   - Store: `SESSION_DRIVER=mysql` (default; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes) or `memory` (no DB, reset on restart, single instance only)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (disappears after the next request)
 - **Responses (`AppResult`):**
