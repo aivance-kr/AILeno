@@ -33,6 +33,9 @@ rustc-ice-*.txt
 # 문서 사이트 빌드 결과 (배포 빌드가 생성)
 /public/docs/
 
+# 파일 세션 (SESSION_DRIVER=file)
+/storage/
+
 # 사용자 업로드 파일 (폴더 유지용 .gitkeep만 커밋)
 public/uploads/*
 !public/uploads/.gitkeep

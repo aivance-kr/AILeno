@@ -11,6 +11,8 @@ use crate::framework::{
     rate_limit::client_ip,
     realtime::RealtimeHub,
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
+    session_file::FileSessionStore,
+    session_redis::RedisSessionStore,
     session_store::MySqlSessionStore,
     upload::UploadedFile,
     validation::Validator,
@@ -206,6 +208,26 @@ impl AppSession {
         self.inner.get_value(&key).await.unwrap_or(None)?;
         self.inner.remove::<T>(&key).await.unwrap_or(None)
     }
+}
+
+/// 만료 세션 정리: 10분마다 (`load`는 만료 세션을 이미 무시하므로 용량 관리 목적)
+fn spawn_session_cleanup<F, Fut, E>(purge: F)
+where
+    F: Fn() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<u64, E>> + Send,
+    E: fmt::Display + Send,
+{
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+        loop {
+            tick.tick().await;
+            match purge().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
+                Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
+            }
+        }
+    });
 }
 
 // ───────────────────────────── 상태 ─────────────────────────────
@@ -974,17 +996,38 @@ impl App {
                 }
                 tracing::info!("세션 저장소: mysql (sessions 테이블)");
                 let cleanup = store.clone();
-                tokio::spawn(async move {
-                    // 만료 세션 정리: 10분마다 (load는 만료 행을 이미 무시하므로 용량 관리 목적)
-                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
-                    loop {
-                        tick.tick().await;
-                        match cleanup.delete_expired().await {
-                            Ok(0) => {}
-                            Ok(n) => tracing::info!(deleted = n, "만료 세션 삭제"),
-                            Err(e) => tracing::warn!(error = %e, "만료 세션 정리 실패"),
+                spawn_session_cleanup(move || {
+                    let store = cleanup.clone();
+                    async move { store.delete_expired().await }
+                });
+                self.into_router_with_store(store)
+            }
+            SessionDriver::Redis => {
+                let store =
+                    match RedisSessionStore::connect(&config.redis_url, &config.cache_prefix).await
+                    {
+                        Ok(store) => store,
+                        Err(e) => {
+                            tracing::error!(error = %e, "Redis 세션 저장소 연결 실패");
+                            std::process::exit(1);
                         }
+                    };
+                tracing::info!("세션 저장소: redis");
+                self.into_router_with_store(store)
+            }
+            SessionDriver::File => {
+                let store = match FileSessionStore::open(&config.session_file_path) {
+                    Ok(store) => store,
+                    Err(e) => {
+                        tracing::error!(error = %e, "세션 디렉터리 준비 실패");
+                        std::process::exit(1);
                     }
+                };
+                tracing::info!("세션 저장소: file (단일 서버 전용)");
+                let cleanup = store.clone();
+                spawn_session_cleanup(move || {
+                    let store = cleanup.clone();
+                    async move { store.delete_expired().await }
                 });
                 self.into_router_with_store(store)
             }

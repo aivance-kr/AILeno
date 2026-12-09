@@ -132,6 +132,54 @@ impl SessionStore for MySqlSessionStore {
     }
 }
 
+/// 모든 세션 저장소가 지켜야 하는 동작 (저장소별 테스트가 공유한다)
+#[cfg(test)]
+pub(crate) mod contract {
+    use super::*;
+    use std::collections::HashMap;
+    use time::Duration;
+
+    pub(crate) fn record(ttl: Duration) -> Record {
+        let mut data = HashMap::new();
+        data.insert("user_id".to_string(), serde_json::json!(7));
+        Record {
+            id: Id(i128::from_le_bytes(*uuid::Uuid::new_v4().as_bytes())),
+            data,
+            expiry_date: OffsetDateTime::now_utc() + ttl,
+        }
+    }
+
+    pub(crate) async fn assert_session_store(store: &impl SessionStore) {
+        let mut rec = record(Duration::hours(1));
+        store.create(&mut rec).await.unwrap();
+        let loaded = store.load(&rec.id).await.unwrap().expect("저장된 세션");
+        assert_eq!(loaded.data["user_id"], 7);
+
+        rec.data.insert("user_id".into(), serde_json::json!(8));
+        store.save(&rec).await.unwrap();
+        let loaded = store.load(&rec.id).await.unwrap().unwrap();
+        assert_eq!(loaded.data["user_id"], 8);
+
+        // 같은 ID로 create 하면 기존 세션을 덮지 않고 새 ID를 받는다
+        let mut other = record(Duration::hours(1));
+        other.id = rec.id;
+        store.create(&mut other).await.unwrap();
+        assert_ne!(other.id, rec.id);
+        let loaded = store.load(&rec.id).await.unwrap().unwrap();
+        assert_eq!(loaded.data["user_id"], 8);
+
+        store.delete(&rec.id).await.unwrap();
+        store.delete(&rec.id).await.unwrap(); // 없는 세션 삭제는 성공
+        assert!(store.load(&rec.id).await.unwrap().is_none());
+        store.delete(&other.id).await.unwrap();
+
+        let mut expired = record(Duration::seconds(-10));
+        store.create(&mut expired).await.unwrap();
+        assert!(store.load(&expired.id).await.unwrap().is_none());
+        store.delete(&expired.id).await.unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

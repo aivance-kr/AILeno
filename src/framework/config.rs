@@ -37,11 +37,13 @@ fn is_dev_env(app_env: &str) -> bool {
 const MIN_PROD_JWT_SECRET_LEN: usize = 32;
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
 
-/// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql`)
+/// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql|redis|file`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionDriver {
     Memory,
     Mysql,
+    Redis,
+    File,
 }
 
 impl SessionDriver {
@@ -49,6 +51,8 @@ impl SessionDriver {
         match value.trim().to_ascii_lowercase().as_str() {
             "memory" => Some(Self::Memory),
             "mysql" => Some(Self::Mysql),
+            "redis" => Some(Self::Redis),
+            "file" => Some(Self::File),
             _ => None,
         }
     }
@@ -83,6 +87,8 @@ pub struct AppConfig {
     pub db_max_connections: u32,
     pub auto_migrate: bool,
     pub session_driver: SessionDriver,
+    /// 파일 세션 디렉터리 (`SESSION_FILE_PATH`, `SESSION_DRIVER=file`일 때)
+    pub session_file_path: String,
     pub session_lifetime_hours: i64,
     pub session_secure: bool,
     /// 세션 쿠키 SameSite (`SESSION_SAME_SITE`: strict | lax). 기본 strict
@@ -164,7 +170,7 @@ impl AppConfig {
             let driver_raw = env("SESSION_DRIVER", "mysql");
             let Some(session_driver) = SessionDriver::parse(&driver_raw) else {
                 eprintln!(
-                    "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | mysql)"
+                    "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | mysql | redis | file)"
                 );
                 std::process::exit(1);
             };
@@ -230,6 +236,7 @@ impl AppConfig {
                 db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
                 auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
                 session_driver,
+                session_file_path: env("SESSION_FILE_PATH", "storage/sessions"),
                 session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
                 session_secure,
                 session_same_site_lax,
@@ -303,7 +310,9 @@ mod tests {
     fn session_driver_parses_known_values() {
         assert_eq!(SessionDriver::parse("memory"), Some(SessionDriver::Memory));
         assert_eq!(SessionDriver::parse(" MySQL "), Some(SessionDriver::Mysql));
-        assert_eq!(SessionDriver::parse("redis"), None);
+        assert_eq!(SessionDriver::parse("Redis"), Some(SessionDriver::Redis));
+        assert_eq!(SessionDriver::parse("file"), Some(SessionDriver::File));
+        assert_eq!(SessionDriver::parse("postgres"), None);
     }
 
     #[test]
