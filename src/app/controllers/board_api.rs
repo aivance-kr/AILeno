@@ -124,18 +124,13 @@ struct ArticleDetail {
     scrap_count: u32,
     timestamp_insert: u32,
     timestamp_update: Option<u32>,
-    client_ip_insert: String,
-    client_ip_update: Option<String>,
     html_used: u8,
     is_notice: u8,
     is_secret: u8,
     is_deleted: u8,
-    agent_insert: String,
-    agent_last_update: Option<String>,
     contents: Option<String>,
     hit_count: i64,
     nickname: Option<String>,
-    user_id: Option<String>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -180,7 +175,6 @@ struct CommentRow {
     timestamp_update: Option<u32>,
     is_deleted: i8,
     nickname: Option<String>,
-    user_id: Option<String>,
 }
 
 fn ok<S: Serialize>(ctx: &Ctx, data: S) -> AppResult {
@@ -197,7 +191,8 @@ async fn find_board(db: &MySqlPool, slug: &str) -> Result<Option<Board>, sqlx::E
     let row: Option<BoardRow> = sqlx::query_as(
         "SELECT b.idx, b.bbs_id, sn.value AS bbs_name FROM tb_bbs b \
          LEFT JOIN tb_bbs_setting sn ON sn.bbs_idx = b.idx AND sn.parameter = 'bbs_name' \
-         WHERE b.bbs_id = ?",
+         INNER JOIN tb_bbs_setting su ON su.bbs_idx = b.idx AND su.parameter = 'bbs_used' \
+         WHERE b.bbs_id = ? AND su.value = '1'",
     )
     .bind(slug)
     .fetch_optional(db)
@@ -375,9 +370,8 @@ pub async fn article_show(ctx: Ctx) -> AppResult {
     let article: Option<ArticleDetail> = sqlx::query_as(
         "SELECT a.idx, a.bbs_idx, a.category_idx, a.user_idx, a.exec_user_idx, a.title, \
                 a.comment_count, a.vote_count, a.scrap_count, a.timestamp_insert, a.timestamp_update, \
-                a.client_ip_insert, a.client_ip_update, a.html_used, a.is_notice, a.is_secret, \
-                a.is_deleted, a.agent_insert, a.agent_last_update, c.contents, \
-                CAST(COALESCE(h.hit, 0) AS SIGNED) AS hit_count, u.nickname, u.user_id \
+                a.html_used, a.is_notice, a.is_secret, a.is_deleted, c.contents, \
+                CAST(COALESCE(h.hit, 0) AS SIGNED) AS hit_count, u.nickname \
          FROM tb_bbs_article a \
          LEFT JOIN tb_bbs_contents c ON c.article_idx = a.idx \
          LEFT JOIN tb_bbs_hit h ON h.article_idx = a.idx AND h.bbs_idx = a.bbs_idx \
@@ -390,6 +384,10 @@ pub async fn article_show(ctx: Ctx) -> AppResult {
     let Some(mut article) = article.filter(|a| a.bbs_idx == board.idx) else {
         return fail(&ctx, StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다.");
     };
+    // 비밀글은 작성자 인증이 필요하다(이 이슈 범위 밖) → 비회원 조회 차단
+    if article.is_secret != 0 {
+        return forbidden(&ctx);
+    }
 
     let updated =
         sqlx::query("UPDATE tb_bbs_hit SET hit = hit + 1 WHERE bbs_idx = ? AND article_idx = ?")
@@ -441,7 +439,7 @@ pub async fn article_show(ctx: Ctx) -> AppResult {
 async fn load_comments(db: &MySqlPool, article_idx: u32) -> Result<Vec<CommentRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT c.idx, c.user_idx, c.comment, c.vote_count, c.timestamp_insert, c.timestamp_update, \
-                c.is_deleted, u.nickname, u.user_id \
+                c.is_deleted, u.nickname \
          FROM tb_bbs_comment c LEFT JOIN tb_users u ON u.idx = c.user_idx \
          WHERE c.article_idx = ? AND c.is_deleted = 0 ORDER BY c.idx ASC",
     )
@@ -460,7 +458,19 @@ pub async fn comments(ctx: Ctx) -> AppResult {
     if !can(&board, "view_article") {
         return forbidden(&ctx);
     }
-    ok(&ctx, load_comments(&ctx.db, article_idx).await?)
+    // 글이 이 게시판 소속이고 삭제·비밀글이 아닐 때만 댓글을 연다.
+    let state: Option<(u8,)> = sqlx::query_as(
+        "SELECT is_secret FROM tb_bbs_article WHERE idx = ? AND bbs_idx = ? AND is_deleted = 0",
+    )
+    .bind(article_idx)
+    .bind(board.idx)
+    .fetch_optional(&ctx.db)
+    .await?;
+    match state {
+        None => fail(&ctx, StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."),
+        Some((secret,)) if secret != 0 => forbidden(&ctx),
+        Some(_) => ok(&ctx, load_comments(&ctx.db, article_idx).await?),
+    }
 }
 
 #[cfg(test)]
