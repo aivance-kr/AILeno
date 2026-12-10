@@ -7,7 +7,9 @@ mod resources;
 // 생성기(`cargo spark make:*`)가 만드는 코드는 `crate::framework::..` 경로를 쓴다
 pub use aileno as framework;
 
-use app::filters::{admin_filter::AdminFilter, auth_filter::AuthFilter};
+use app::filters::{
+    admin_filter::AdminFilter, auth_filter::AuthFilter, theme_sync::ThemeSyncFilter,
+};
 use framework::{
     config::AppConfig,
     core::{App, Filter},
@@ -22,9 +24,12 @@ fn routes(app: App, _config: &AppConfig) -> App {
     let auth = AuthFilter::with_db(app.db_handle());
     let admin = AdminFilter::with_db(app.db_handle());
     let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
+    let theme_sync = ThemeSyncFilter::with_db(app.db_handle());
     app.register_job::<app::jobs::send_mail::SendMailJob>()
         .global_filter(rate_limit)
         .global_filter(CsrfFilter::boxed())
+        // 다른 인스턴스가 바꾼 활성 테마를 최대 5초 안에 따라간다(이슈 #116)
+        .global_filter(theme_sync)
         // 홈
         .get("/", app::controllers::home::index)
         // 회원가입 + 이메일 인증 (이슈 #70)
@@ -150,6 +155,10 @@ async fn main() {
                 std::process::exit(1);
             }
         };
+        // 활성 테마 오버레이를 부팅 때 한 번 적용한다(DB·마이그레이션 완료 뒤). 실패해도 내장 테마로 뜬다
+        if let Err(e) = app::services::theme::apply_active(&app.db_handle()).await {
+            tracing::warn!(error = %e, "부팅 시 활성 테마 적용 실패: 기본 테마로 시작");
+        }
         // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
         let scheduler = Scheduler::new()
             .cron("purge_post_views", "0 30 4 * * *", |state| async move {
