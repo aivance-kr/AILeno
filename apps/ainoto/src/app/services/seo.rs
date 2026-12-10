@@ -117,7 +117,8 @@ pub fn xml_escape(s: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
             '\t' | '\n' | '\r' => out.push(c),
-            c if (c as u32) < 0x20 => {}
+            // XML 1.0 허용 범위 밖(제어 문자, U+FFFE/U+FFFF)은 버린다
+            c if (c as u32) < 0x20 || matches!(c, '\u{FFFE}' | '\u{FFFF}') => {}
             c => out.push(c),
         }
     }
@@ -359,7 +360,7 @@ mod tests {
             xml_escape(r#"a&b<c>"d"'e"#),
             "a&amp;b&lt;c&gt;&quot;d&quot;&apos;e"
         );
-        assert_eq!(xml_escape("a\u{0}b\u{8}c\n"), "abc\n");
+        assert_eq!(xml_escape("a\u{0}b\u{8}c\u{FFFF}\n"), "abc\n");
     }
 
     #[test]
