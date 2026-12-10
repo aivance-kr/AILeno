@@ -20,6 +20,14 @@ impl Guest for Filter {
                 .collect()
         };
         let user = host::lookup("user");
+        // 위젯 호출 규약: 가상 요청 /_widget/<slot> → HTML 조각
+        if let Some(slot) = req.path.strip_prefix("/_widget/") {
+            return respond(
+                200,
+                &[("content-type", "text/html")],
+                format!("<p>slot={slot}</p><script>alert(1)</script>"),
+            );
+        }
         match values("x-act").first().copied() {
             // 받은 요청을 그대로 돌려준다
             Some("echo") => respond(

@@ -42,7 +42,7 @@ echo "[pre-push] feature off 에 wasmtime 없음"
 tree="$(cargo tree --locked -e normal,build)"
 if grep -q wasmtime <<<"$tree"; then echo "[pre-push] wasm feature 없이 wasmtime 이 포함됨" >&2; exit 1; fi
 echo "[pre-push] cargo clippy (wasm feature)"
-cargo clippy --workspace --all-targets --features aileno-app/wasm -- -D warnings
+cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm -- -D warnings
 echo "[pre-push] cargo test"
 cargo test --all-targets
 if rustup target list --installed | grep -qx wasm32-wasip2; then
