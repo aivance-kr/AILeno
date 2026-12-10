@@ -22,7 +22,7 @@ paths:
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
 - **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
-- **Other fields:** `ctx.db` (MySqlPool), `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
+- **Other fields:** `ctx.db` (`DbPool`), `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
   - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
     ```rust
@@ -103,7 +103,7 @@ paths:
 - `App` is a **builder (takes ownership)**: chain it as `app.get(..).post(..).group(..)...run(addr).await`. Writing `app.get(..);` and discarding the result loses the route.
 - Methods: `get` `post` `put` `delete` `ws`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/:id`.
 - Register routes, global filters and jobs in `fn routes(app, config) -> App` in the app's `src/main.rs`; `cargo spark routes` runs it too, so keep side effects (such as `with_scheduler`) in `main`. The list shows `Filter::name()` (defaults to the type name).
-- A filter that needs the DB cannot be `Default`: build it from `app.db_handle()` (a `MySqlPool` clone, like `cache_handle()`) and bind the `Arc` it returns.
+- A filter that needs the DB cannot be `Default`: build it from `app.db_handle()` (a `DbPool` clone, like `cache_handle()`) and bind the `Arc` it returns.
 - A filter is `#[derive(Default)]` + `impl Filter` (`before`/`after`), bound with `XxxFilter::boxed()`. The **first filter in the array runs first**. Use `make:filter`.
 - `CsrfFilter` is registered globally (`/api/*` is excluded). Forms send the `_csrf_token` field; HTMX/fetch send the `X-CSRF-TOKEN` header (already set in the layout's `hx-headers`).
 - **Rate limit**: bind `RateLimitFilter::from_config(app.cache_handle(), "global")` (or `build(cache, scope, max, window_secs, trust_proxy, fail_open)`) with `global_filter`/`group`. Over the limit: 429 + `Retry-After` (`/api` uses the `api_fail` JSON format). Register it first so floods are blocked early. `/public/*` is excluded. On cache errors, `RATE_LIMIT_FAIL_OPEN` decides pass/block (default: true=pass only for development/dev/local/test; any other `APP_ENV` is false=block). Different `scope` values use separate counters.
@@ -130,7 +130,8 @@ paths:
 
 ### ⑧ More on models and the builder
 - Builder: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
-- `Model` provides `all`, `find`, `insert`, `update`, `delete`. The value slice for `insert`/`update` must be **all one type** (all `&String` or all `&str`). Mixing is a compile error → unify with `.to_string()` or `&String`.
+- `Model` provides `all`, `find`, `insert`, `update`, `delete`. `insert`/`update`/`where_eq/ne/gt/lt` take typed values (`Into<DbValue>`: strings, integers, `bool`, floats, `DateTime<Utc>`, `Option<T>`; `None` is SQL `NULL`). One slice holds **one type**; to mix types wrap each as `DbValue`: `&[("qty", 5.into()), ("label", "a".into())]` (`use crate::framework::db_value::DbValue;`). Bind a value of the column's type, not its string form.
+- Name DB types with the aliases `crate::framework::db::{Db, DbPool, DbRow}`, not `sqlx::MySql*`.
 - Models need `Serialize` + `FromRow` derives. Map `TIMESTAMP` columns to `chrono::DateTime<chrono::Utc>` (do not use `NaiveDateTime`). Put `#[serde(skip_serializing)]` on password hash fields.
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 

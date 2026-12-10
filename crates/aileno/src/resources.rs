@@ -3,12 +3,13 @@
 //! 앱이 `main` 시작에서 `resources::register` 로 넘겨준다. 등록하지 않으면 내장 리소스가 없는 상태로 동작한다.
 
 use crate::core::AppError;
-use sqlx::{migrate::Migrator, MySqlPool};
+use crate::db::DbPool;
+use sqlx::migrate::Migrator;
 use std::{borrow::Cow, future::Future, pin::Pin, sync::OnceLock};
 
 /// 시더 실행 함수 (`cargo spark db:seed <이름>`).
 pub type SeederFn =
-    for<'a> fn(&'a str, &'a MySqlPool) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + 'a>>;
+    for<'a> fn(&'a str, &'a DbPool) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + 'a>>;
 
 /// 앱이 프레임워크에 넘기는 리소스 묶음.
 pub struct Resources {

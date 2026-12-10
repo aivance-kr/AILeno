@@ -3,8 +3,8 @@
 //! - 테이블 `sessions`는 부팅 시 `ensure_table()`이 멱등하게 생성한다(별도 마이그레이션 불필요).
 //! - 만료 세션은 `load`에서 즉시 무시하고, `delete_expired()`가 주기적으로 물리 삭제한다.
 
+use crate::db::DbPool;
 use async_trait::async_trait;
-use sqlx::MySqlPool;
 use time::OffsetDateTime;
 use tower_sessions::{
     session::{Id, Record},
@@ -21,7 +21,7 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS sessions (
 
 #[derive(Debug, Clone)]
 pub struct MySqlSessionStore {
-    pool: MySqlPool,
+    pool: DbPool,
 }
 
 /// 세션 ID → 키 컬럼 문자열 (i128 10진수)
@@ -43,7 +43,7 @@ fn backend(e: sqlx::Error) -> Error {
 }
 
 impl MySqlSessionStore {
-    pub fn new(pool: MySqlPool) -> Self {
+    pub fn new(pool: DbPool) -> Self {
         Self { pool }
     }
 
@@ -203,7 +203,7 @@ mod tests {
     /// DB 테스트: `TEST_DATABASE_URL`이 있을 때만 실행 (없으면 건너뜀)
     async fn test_store() -> Option<MySqlSessionStore> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
-        let pool = MySqlPool::connect(&url).await.expect("테스트 DB 연결 실패");
+        let pool = DbPool::connect(&url).await.expect("테스트 DB 연결 실패");
         let store = MySqlSessionStore::new(pool);
         store.ensure_table().await.unwrap();
         Some(store)

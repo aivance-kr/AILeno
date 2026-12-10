@@ -10,6 +10,7 @@ pub mod core;
 pub mod cors;
 pub mod csrf;
 pub mod db;
+pub mod db_value;
 pub mod force_https;
 pub mod jwt;
 pub mod observability;

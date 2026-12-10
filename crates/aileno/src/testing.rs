@@ -7,12 +7,13 @@
 //! 테스트 DB는 `TEST_DATABASE_URL`로만 지정한다. 운영 DB 보호를 위해 DB 이름이 `_test`로 끝나지
 //! 않으면 즉시 패닉하며, `DATABASE_URL`로는 절대 대체하지 않는다.
 
+use crate::db::DbPool;
 use axum::{
     body::{to_bytes, Body, Bytes},
     http::{header, HeaderMap, HeaderName, Method, Request, StatusCode},
     Router,
 };
-use sqlx::{mysql::MySqlConnectOptions, MySqlPool};
+use sqlx::mysql::MySqlConnectOptions;
 use std::{collections::BTreeMap, str::FromStr};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -24,7 +25,7 @@ const CSRF_INPUT_MARKER: &str = "name=\"_csrf_token\" value=\"";
 
 /// 격리된 테스트 스키마. `Drop` 시 스키마를 삭제한다(패닉으로 끝난 테스트도 정리된다).
 pub struct TestDb {
-    pub pool: MySqlPool,
+    pub pool: DbPool,
     base_options: MySqlConnectOptions,
     schema: String,
 }
@@ -61,7 +62,7 @@ impl TestDb {
         assert_test_database_name(&base_name);
 
         let schema = format!("{base_name}_{}", &Uuid::new_v4().simple().to_string()[..12]);
-        let admin = MySqlPool::connect_with(options.clone())
+        let admin = DbPool::connect_with(options.clone())
             .await
             .expect("테스트 DB 접속 실패");
         sqlx::query(&format!("CREATE DATABASE `{schema}` CHARACTER SET utf8mb4"))
@@ -70,7 +71,7 @@ impl TestDb {
             .expect("테스트 스키마 생성 실패");
         admin.close().await;
 
-        let pool = MySqlPool::connect_with(options.clone().database(&schema))
+        let pool = DbPool::connect_with(options.clone().database(&schema))
             .await
             .expect("테스트 스키마 접속 실패");
         crate::resources::migrator()
@@ -113,7 +114,7 @@ impl Drop for TestDb {
                 return;
             };
             rt.block_on(async move {
-                if let Ok(admin) = MySqlPool::connect_with(options).await {
+                if let Ok(admin) = DbPool::connect_with(options).await {
                     drop_schema(&admin, &schema).await;
                     admin.close().await;
                 }
@@ -128,7 +129,7 @@ impl Drop for TestDb {
 /// 호출 시점에 테스트 런타임은 `join`에 막혀 있어 테스트 풀이 연결을 닫지 못한다. 남은 연결이
 /// 메타데이터 락을 쥐면 `DROP DATABASE`가 끝없이 기다리므로 먼저 서버에서 끊고, 그래도 막히면
 /// 스키마를 남기고 포기한다.
-async fn drop_schema(admin: &MySqlPool, schema: &str) {
+async fn drop_schema(admin: &DbPool, schema: &str) {
     // 세션 변수와 DROP이 같은 연결에서 실행되어야 한다.
     let Ok(mut conn) = admin.acquire().await else {
         return;

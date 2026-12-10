@@ -1,6 +1,7 @@
 //! `cargo spark ...` CLI — 코드 생성기, 마이그레이션, 시더, 개발 서버.
 //! 생성 템플릿은 `stubs/` 폴더에 있으며 컴파일 시 바이너리에 포함된다.
 
+use crate::db::DbPool;
 use crate::{
     config::AppConfig,
     core::{App, RouteInfo},
@@ -9,7 +10,6 @@ use crate::{
 };
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use sqlx::MySqlPool;
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -630,7 +630,7 @@ fn format_routes(routes: &[RouteInfo]) -> String {
 /// 서버와 같은 `routes()`로 앱을 구성해 목록만 출력한다. DB에는 접속하지 않는다.
 fn print_routes(build_routes: fn(App, &AppConfig) -> App) {
     let config = AppConfig::init();
-    match MySqlPool::connect_lazy("mysql://localhost/routes_listing_only") {
+    match DbPool::connect_lazy("mysql://localhost/routes_listing_only") {
         Ok(db) => {
             let app = build_routes(App::with_pool(config, db), config);
             print!("{}", format_routes(&app.route_list()));
@@ -641,9 +641,9 @@ fn print_routes(build_routes: fn(App, &AppConfig) -> App) {
 
 // ───────────────────────────── DB 명령 ─────────────────────────────
 
-async fn connect_db() -> Option<MySqlPool> {
+async fn connect_db() -> Option<DbPool> {
     let url = AppConfig::init().require_database_url();
-    match MySqlPool::connect(url).await {
+    match DbPool::connect(url).await {
         Ok(pool) => Some(pool),
         Err(e) => {
             eprintln!("❌ DB 연결 실패: {e}");
