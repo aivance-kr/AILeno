@@ -293,20 +293,25 @@ pub async fn find(pool: &MySqlPool, id: u64) -> Result<Option<Theme>, sqlx::Erro
 /// 활성 테마를 바꾼다(항상 정확히 1개). 행이 없으면 `false`. 커밋 후 오버레이에 반영한다.
 pub async fn activate(pool: &MySqlPool, id: u64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM themes WHERE id = ?")
+    // 대상 행을 잠가 동시 삭제와의 경합을 막는다(없으면 롤백되어 변경 없음)
+    let locked: Option<u64> = sqlx::query_scalar("SELECT id FROM themes WHERE id = ? FOR UPDATE")
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-    if n == 0 {
+    if locked.is_none() {
         return Ok(false);
     }
     sqlx::query("UPDATE themes SET active = 0")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE themes SET active = 1 WHERE id = ?")
+    let r = sqlx::query("UPDATE themes SET active = 1 WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    if r.rows_affected() == 0 {
+        // 활성 테마가 0개가 되지 않도록 커밋하지 않는다
+        return Ok(false);
+    }
     tx.commit().await?;
     apply_active(pool).await?;
     Ok(true)
@@ -522,5 +527,33 @@ mod tests {
         .unwrap();
         let bytes = w.finish().unwrap().into_inner();
         assert!(validate_zip(&bytes).is_err());
+    }
+
+    #[tokio::test]
+    async fn activate_missing_id_keeps_current_active() {
+        use crate::app::schema_tests::{with_schema, MIGRATOR};
+        with_schema(|pool| async move {
+            MIGRATOR.run(&pool).await.unwrap();
+            assert!(!activate(&pool, 999_999).await.unwrap());
+            let active: Vec<(String,)> = sqlx::query_as("SELECT slug FROM themes WHERE active = 1")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert_eq!(active, [("default".to_string(),)]);
+            // 존재하는 id 는 정확히 1개만 활성
+            let dark = list(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|t| t.slug == "dark")
+                .unwrap();
+            assert!(activate(&pool, dark.id).await.unwrap());
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM themes WHERE active = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(n, 1);
+        })
+        .await;
     }
 }
