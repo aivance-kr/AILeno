@@ -1,4 +1,5 @@
 use crate::core::{AppError, Ctx};
+use crate::db_value::DbValue;
 use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
@@ -61,8 +62,9 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
         Ok(sqlx::query_as::<_, Self>(&sql).fetch_all(db).await?)
     }
 
-    /// 삽입 후 `last_insert_id` 반환. 값은 모두 같은 타입이어야 한다(예: `&String`끼리, `&str`끼리).
-    async fn insert<V: ToString + Send + Sync>(
+    /// 삽입 후 `last_insert_id` 반환. 한 호출의 값 타입은 하나다(예: `&str`끼리).
+    /// 타입을 섞으려면 [`DbValue`] 로 감싼다: `&[("qty", 5.into()), ("label", "a".into())]`.
+    async fn insert<V: Into<DbValue> + Clone + Send + Sync>(
         db: &MySqlPool,
         data: &[(&str, V)],
     ) -> Result<u64, AppError> {
@@ -77,15 +79,17 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
             cols.push(*col);
         }
         cols.push_unseparated(") VALUES (");
-        let mut vals = b.separated(", ");
-        for (_, v) in data {
-            vals.push_bind(v.to_string());
+        for (i, (_, v)) in data.iter().enumerate() {
+            if i > 0 {
+                b.push(", ");
+            }
+            v.clone().into().push(&mut b);
         }
-        vals.push_unseparated(")");
+        b.push(")");
         Ok(b.build().execute(db).await?.last_insert_id())
     }
 
-    async fn update<V: ToString + Send + Sync>(
+    async fn update<V: Into<DbValue> + Clone + Send + Sync>(
         db: &MySqlPool,
         id: i64,
         data: &[(&str, V)],
@@ -100,7 +104,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
                 b.push(", ");
             }
             b.push(format!("{col} = "));
-            b.push_bind(v.to_string());
+            v.clone().into().push(&mut b);
         }
         b.push(format!(" WHERE {} = ", Self::PRIMARY_KEY));
         b.push_bind(id);
@@ -124,7 +128,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
 
 pub struct ModelBuilder<T> {
     table: &'static str,
-    wheres: Vec<(String, &'static str, String)>,
+    wheres: Vec<(String, &'static str, DbValue)>,
     orders: Vec<String>,
     limit: Option<u32>,
     offset: Option<u32>,
@@ -148,7 +152,7 @@ where
         }
     }
 
-    fn push_where(mut self, col: &str, op: &'static str, val: String) -> Self {
+    fn push_where(mut self, col: &str, op: &'static str, val: DbValue) -> Self {
         if let Err(e) = check_ident(col) {
             self.error.get_or_insert(e);
         }
@@ -156,25 +160,25 @@ where
         self
     }
 
-    pub fn where_eq(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "=", val.to_string())
+    pub fn where_eq(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "=", val.into())
     }
 
-    pub fn where_ne(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "<>", val.to_string())
+    pub fn where_ne(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "<>", val.into())
     }
 
-    pub fn where_gt(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, ">", val.to_string())
+    pub fn where_gt(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, ">", val.into())
     }
 
-    pub fn where_lt(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "<", val.to_string())
+    pub fn where_lt(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "<", val.into())
     }
 
     /// `LIKE` 검색 (`%`는 직접 포함: `where_like("title", "%공지%")`)
     pub fn where_like(self, col: &str, pattern: impl Display) -> Self {
-        self.push_where(col, "LIKE", pattern.to_string())
+        self.push_where(col, "LIKE", DbValue::Text(pattern.to_string()))
     }
 
     /// `dir`은 ASC/DESC만 허용 (그 외는 오류)
@@ -205,8 +209,18 @@ where
     fn push_wheres(&self, b: &mut QueryBuilder<'static, MySql>) {
         for (i, (col, op, val)) in self.wheres.iter().enumerate() {
             b.push(if i == 0 { " WHERE " } else { " AND " });
-            b.push(format!("{col} {op} "));
-            b.push_bind(val.clone());
+            match (*op, val) {
+                ("=", DbValue::Null) => {
+                    b.push(format!("{col} IS NULL"));
+                }
+                ("<>", DbValue::Null) => {
+                    b.push(format!("{col} IS NOT NULL"));
+                }
+                _ => {
+                    b.push(format!("{col} {op} "));
+                    val.clone().push(b);
+                }
+            }
         }
     }
 
@@ -424,6 +438,17 @@ mod tests {
         assert_eq!(
             b.build_select().sql(),
             "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20"
+        );
+    }
+
+    #[test]
+    fn null_where_values_render_is_null() {
+        let b = builder()
+            .where_eq("deleted_at", None::<i64>)
+            .where_ne("used_at", None::<i64>);
+        assert_eq!(
+            b.build_select().sql(),
+            "SELECT * FROM posts WHERE deleted_at IS NULL AND used_at IS NOT NULL"
         );
     }
 
