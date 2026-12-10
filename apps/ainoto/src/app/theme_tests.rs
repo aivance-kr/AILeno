@@ -385,6 +385,8 @@ fn sample_theme_files_pass_zip_validation() {
 /// 내장 샘플을 실제로 활성화하면 홈이 해당 테마로 렌더되고 CSS 가 text/css 로 서빙된다.
 #[tokio::test]
 async fn builtin_samples_render_and_serve_css() {
+    // 내장 테마 뷰는 앱 리소스 등록이 있어야 조회된다(main 에서만 등록되므로 테스트에서도 등록)
+    crate::resources::register();
     with_app(|mut c, pool| async move {
         let _g = guard(&[]);
         for slug in SAMPLES {
