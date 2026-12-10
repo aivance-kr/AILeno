@@ -111,6 +111,7 @@ paths:
 - Protected group example: `.group("/admin", &[AuthFilter::boxed()], |g| g.get("/", admin::index))`
 
 - **Wasm filter** (`wasm` feature, `crates/aileno/src/wasm_filter.rs`): bind `Arc::new(WasmFilter::new(WasmFilter::options(dir), config.trust_proxy, &["x-user-id"])?)`. Failures return 503 (fail-closed); an empty directory passes requests, so set `options.required`. Details: `docs/book/src/reference/filter.md`.
+- **Wasm widget** (`wasm` feature, `WasmWidgets`): runs an `http-filter` plugin as a screen fragment: `render(file, sha256, slot)` calls it with a virtual `GET /_widget/<slot>` and reads the `respond` 200 body (max 64KB). Use a directory separate from filters. The hash must match the stored one, and the caller **must sanitize** the HTML (AINoto: `services/plugin.rs`, `/admin/plugins`).
 
 ### ⑤ Error handling (`AppError`)
 - With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
