@@ -233,7 +233,7 @@ The framework crate does not embed `views/`, `public/` or `migrations/`; each ap
 
 Themes swap templates and static assets at runtime without a restart. The overlay is process-global state; with no overlay the template lookup is unchanged.
 
-- `aileno::theme::ThemeOverlay { views_dir: Option<PathBuf>, embedded_prefix: Option<String>, asset_base: String }`: where to look first (disk dir, then embedded views under `embedded_prefix`) and the URL base for `theme_asset()`.
+- `aileno::theme::ThemeOverlay { views_dir: Option<PathBuf>, embedded_prefix: Option<String>, asset_base: String, rev: String }`: where to look first (disk dir, then embedded views under `embedded_prefix`) the URL base for `theme_asset()`, and a content revision `rev` (uploaded theme: first 16 chars of its hash; builtin: empty). `rev` takes part in equality, so a same-slug reinstall bumps the generation; `theme_asset()` appends `?v=<rev>` when `rev` is non-empty.
 - `set_overlay(Option<ThemeOverlay>)`: replace/clear the overlay. The generation counter only bumps when the value changes; the template env cache rebuilds when `generation()` changes.
 - `asset_base()` returns `""` when there is no overlay. `overlay_source(name)` returns the overlay source or `None`. Names are normalized first (`.` and empty segments dropped), then `admin/*`, `layouts/admin.html`, absolute paths and `..` are rejected, so admin templates are **never** themed.
 - `is_active()` / `asset_rev()` report overlay state. `Ctx::view` falls back once to an overlay-free env (`AppState::base_jinja_env()`, warn log) when a themed template fails to load or render, so a broken theme never takes the site down.
