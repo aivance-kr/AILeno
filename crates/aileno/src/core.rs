@@ -241,7 +241,8 @@ pub struct AppState {
 }
 
 #[cfg(not(debug_assertions))]
-static PROD_JINJA_ENV: std::sync::OnceLock<Environment<'static>> = std::sync::OnceLock::new();
+static PROD_JINJA_ENV: std::sync::RwLock<Option<(u64, Environment<'static>)>> =
+    std::sync::RwLock::new(None);
 
 impl AppState {
     /// 개발: 요청마다 디스크 로더 생성(수정 즉시 반영) / 운영: 1회 구성 후 캐시
@@ -254,13 +255,21 @@ impl AppState {
         }
         #[cfg(not(debug_assertions))]
         {
-            PROD_JINJA_ENV
-                .get_or_init(|| {
-                    let mut env = Environment::new();
-                    configure_jinja_loader(&mut env, &self.view_dir);
-                    env
-                })
-                .clone()
+            let generation = crate::theme::generation();
+            if let Some((g, env)) = PROD_JINJA_ENV
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                if *g == generation {
+                    return env.clone();
+                }
+            }
+            let mut env = Environment::new();
+            configure_jinja_loader(&mut env, &self.view_dir);
+            *PROD_JINJA_ENV.write().unwrap_or_else(|e| e.into_inner()) =
+                Some((generation, env.clone()));
+            env
         }
     }
 }
