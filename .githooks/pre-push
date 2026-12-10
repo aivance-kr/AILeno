@@ -34,22 +34,24 @@ command -v cargo >/dev/null 2>&1 || { echo "[pre-push] cargo 없음 → 검증 �
 
 echo "[pre-push] cargo fmt --check"
 cargo fmt --all -- --check
-echo "[pre-push] cargo clippy"
-cargo clippy --all-targets -- -D warnings
-echo "[pre-push] cargo check --release"
-RUSTFLAGS="-D warnings" cargo check --release
 echo "[pre-push] feature off 에 wasmtime 없음"
 tree="$(cargo tree --locked -e normal,build)"
 if grep -q wasmtime <<<"$tree"; then echo "[pre-push] wasm feature 없이 wasmtime 이 포함됨" >&2; exit 1; fi
-echo "[pre-push] cargo clippy (wasm feature)"
-cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm -- -D warnings
-echo "[pre-push] cargo test"
-cargo test --all-targets
+
+export RUSTFLAGS="-D warnings"
+echo "[pre-push] cargo check --release"
+cargo check --release
+
+# clippy 를 테스트 빌드에 끼워 한 번만 컴파일한다 (cargo clippy 가 내부에서 쓰는 환경변수)
+clippy_driver="$(rustup which clippy-driver)"
 if rustup target list --installed | grep -qx wasm32-wasip2; then
-  echo "[pre-push] cargo test (wasm feature)"
-  cargo test --workspace --all-targets --features aileno-app/wasm wasm_filter
+  echo "[pre-push] cargo test + clippy (wasm feature)"
+  RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
 else
-  echo "[pre-push] wasm32-wasip2 없음 → wasm 테스트 생략 (rustup target add wasm32-wasip2)"
+  echo "[pre-push] wasm32-wasip2 없음 → wasm 테스트 생략, clippy 만 (rustup target add wasm32-wasip2)"
+  cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+  echo "[pre-push] cargo test + clippy"
+  RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --all-targets
 fi
 
 if command -v cargo-audit >/dev/null 2>&1; then
