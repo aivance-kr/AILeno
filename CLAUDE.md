@@ -91,7 +91,7 @@ Core shapes (details in the documents above):
 - SSE/WebSocket broadcast is an in-process channel and does not propagate across instances. (Future work: see PRD/TRD.)
 - Jobs are at-least-once (may re-run after restart or lease expiry). Cron runs once per occurrence via a DB lock, but if the running instance dies that occurrence is not re-run.
 - Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `crates/aileno/tests/guests/ainex-filter/wit/` too.
-- MySQL only (SQLx `mysql`). Do not use other DB syntax.
+- MySQL 8.0 and MariaDB 10.6+ (SQLx `mysql`; both verified in CI with the same migrations). Do not use syntax that only one of them has (e.g. MySQL-only `redo-log-capacity`, MariaDB-only `RETURNING`). PostgreSQL is in progress (#117), not yet supported.
 - Runtime themes (AINoto, #116): uploaded theme views live in `storage/themes/<slug>/views` and assets in `public/uploads/themes/<slug>` on **local disk (or a shared volume)**; multiple instances without a shared volume would not see each other's uploads. The overlay is process-global with a generation counter that invalidates the template env cache; `ThemeSyncFilter` re-syncs the active theme every 5 s. DB tests that touch the overlay must take the exclusive `APP_LOCK` (write) and restore the default overlay.
 - Uploads matching the extension blocklist (html, svg, xml, js, php, ...) return 422. SVG upload is unsupported.
 - Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), original concept `Rust와 PHP 프레임워크 방향성.txt`.
@@ -109,7 +109,7 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
 | **Core bloat** — more features erase the "narrow surface" advantage | Do not add features to `crates/aileno/` on your own. Only when a real service has shown the need, and after telling the user and getting approval before editing. If it can be solved in user code (`src/app/`), solve it there. |
 | **Benefit not yet proven** | Performance and effort comparison with raw Axum will be done separately after features are complete. Until then, do not claim "faster" or "safer" without evidence. |
 | **Single-process limits** — SSE/WS broadcast etc. | For features assuming multiple instances, check the section 6 constraints first and tell the user if they apply. Write queue jobs to be idempotent, and cron jobs to tolerate a missed occurrence. |
-| **MySQL only** | Do not use non-MySQL syntax. If another DB is requested, do not implement it; discuss with the user first. |
+| **MySQL/MariaDB only (for now)** | Keep SQL valid on both MySQL 8.0 and MariaDB 10.6+. PostgreSQL work follows the design in `docs/superpowers/specs/2026-12-10-multi-db-design.md` (#117); do not add other DBs without discussing first. |
 | **Relies on AI consistency** | Scaffold with `cargo spark` first, and verify with `cargo check`, `clippy -D warnings` and `cargo test` before finishing. If a convention is violated repeatedly, add a rule to this document. |
 
 ---

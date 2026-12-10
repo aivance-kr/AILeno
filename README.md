@@ -12,7 +12,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 |------|------|
 | 관측성 | `tracing` 로그(`RUST_LOG`/`LOG_LEVEL`, `LOG_FORMAT=pretty\|json`), 요청당 1줄 로그 + `X-Request-Id`, `GET /healthz`(생존)·`/readyz`(DB 핑) |
 | 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 MySQL, `SESSION_DRIVER=mysql\|redis\|file\|memory`)·응답 처리 |
-| DB | SQLx(MySQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
+| DB | SQLx(MySQL·MariaDB) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
 | 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝 |
 | 뷰 | MiniJinja 템플릿, 개발 중 F5 즉시 반영, 운영은 바이너리 내장 |
@@ -48,7 +48,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 ## 요구사항
 
 - Rust (stable, edition 2021) — [rustup](https://rustup.rs)
-- MySQL 8.x (로컬 또는 Docker)
+- MySQL 8.x 또는 MariaDB 10.6 이상 (로컬 또는 Docker). 두 DB 모두 CI 에서 같은 마이그레이션·테스트로 검증합니다.
 - 비공개 저장소 `aivance-kr/aivance` 읽기 권한 — `ainex-core` git 의존성 (`gh auth setup-git`)
 - (선택) `wasm` feature: Rust 1.97 이상. 테스트에는 `rustup target add wasm32-wasip2` ([Wasm 필터](docs/book/src/reference/filter.md#wasm-필터))
 - (선택) `cargo install cargo-watch` — `serve --watch`용
