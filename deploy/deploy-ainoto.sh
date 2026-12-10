@@ -9,6 +9,21 @@ app="$root/apps/ainoto"
 
 [ -f "$app/.env" ] || { echo "ERROR: $app/.env 가 없습니다" >&2; exit 1; }
 
+# 운영 필수 값 점검: 미설정이면 재시작하지 않는다(떠 있는 서비스를 부팅 실패로 죽이지 않기 위해).
+# 값 채우기: bash deploy/setup-ainoto.sh
+get_env() { sed -n "s/^$1=\(.*\)/\1/p" "$app/.env" | tail -n1; }
+bad=()
+case "$(get_env DATABASE_URL)" in ""|*root:password@*) bad+=("DATABASE_URL");; esac
+[ "$(get_env JWT_SECRET | wc -c | tr -d ' ')" -ge 33 ] || bad+=("JWT_SECRET(32바이트 이상)")
+case "$(get_env VIEW_HASH_SALT)" in ""|change-me-in-production) bad+=("VIEW_HASH_SALT");; esac
+[ -n "$(get_env SMTP_HOST)" ] || bad+=("SMTP_HOST")
+[ -n "$(get_env SMTP_FROM)" ] || bad+=("SMTP_FROM")
+if [ "${#bad[@]}" -gt 0 ]; then
+  echo "ERROR: $app/.env 에 설정이 필요합니다: ${bad[*]}" >&2
+  echo "       서버에서 'bash deploy/setup-ainoto.sh' 를 실행해 안내에 따라 채우세요. 재시작은 건너뜁니다" >&2
+  exit 1
+fi
+
 # 비대화형 SSH 에는 사용자 systemd 버스 경로가 없다
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
