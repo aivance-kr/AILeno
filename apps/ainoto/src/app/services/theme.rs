@@ -60,7 +60,10 @@ pub fn validate_zip(bytes: &[u8]) -> Result<ThemeFiles, String> {
         let mut entry = zip
             .by_index(i)
             .map_err(|_| "ZIP 항목을 읽을 수 없습니다(암호화·손상).".to_string())?;
-        let raw = entry.name().to_string();
+        let raw = entry
+            .name()
+            .map_err(|_| "ZIP 항목 이름을 읽을 수 없습니다.".to_string())?
+            .into_owned();
         let is_dir = raw.ends_with('/');
         let name = raw.trim_end_matches('/').to_string();
         if bad_path(&name) {
