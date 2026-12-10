@@ -11,6 +11,8 @@ pub struct ThemeOverlay {
     pub embedded_prefix: Option<String>,
     /// `theme_asset()` 이 앞에 붙이는 URL 베이스
     pub asset_base: String,
+    /// 내용 버전(업로드 테마의 해시 등). 같은 slug 를 다시 올려도 캐시가 갱신되도록 `theme_asset` URL 에 `?v=` 로 붙는다.
+    pub rev: String,
 }
 
 static STATE: RwLock<(u64, Option<ThemeOverlay>)> = RwLock::new((0, None));
@@ -36,6 +38,22 @@ pub fn asset_base() -> String {
         .1
         .as_ref()
         .map(|o| o.asset_base.clone())
+        .unwrap_or_default()
+}
+
+/// 오버레이가 설정돼 있는지.
+pub fn is_active() -> bool {
+    STATE.read().unwrap_or_else(|e| e.into_inner()).1.is_some()
+}
+
+/// 오버레이의 `rev`. 없으면 `""`.
+pub fn asset_rev() -> String {
+    STATE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .1
+        .as_ref()
+        .map(|o| o.rev.clone())
         .unwrap_or_default()
 }
 
@@ -92,6 +110,7 @@ mod tests {
             views_dir: Some(dir.path().to_path_buf()),
             embedded_prefix: None,
             asset_base: "/t/x".into(),
+            rev: String::new(),
         };
         set_overlay(Some(ov.clone()));
         assert_eq!(asset_base(), "/t/x");
@@ -115,10 +134,23 @@ mod tests {
         assert_eq!(overlay_source("nope.html"), None);
 
         let g = generation();
-        set_overlay(Some(ov));
+        set_overlay(Some(ov.clone()));
         assert_eq!(generation(), g);
 
+        // rev 만 바뀌어도 세대가 올라간다(같은 slug 재설치)
+        set_overlay(Some(ov.clone()));
+        let g2 = generation();
+        assert!(is_active());
+        assert_eq!(asset_rev(), "");
+        set_overlay(Some(ThemeOverlay {
+            rev: "abc".into(),
+            ..ov
+        }));
+        assert!(generation() > g2);
+        assert_eq!(asset_rev(), "abc");
+
         set_overlay(None);
+        assert!(!is_active());
         assert!(generation() > g);
         assert_eq!(overlay_source("layouts/base.html"), None);
         assert_eq!(asset_base(), "");

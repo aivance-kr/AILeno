@@ -76,6 +76,12 @@ pub fn validate_zip(bytes: &[u8]) -> Result<ThemeFiles, String> {
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(format!("심볼릭 링크는 허용되지 않습니다: {raw}"));
         }
+        // 관리자 템플릿은 테마가 대체할 수 없다(서빙되지 않음)
+        if name.starts_with("views/admin/") || name == "views/layouts/admin.html" {
+            return Err(format!(
+                "관리자 템플릿은 테마에 포함할 수 없습니다(적용되지 않음): {raw}"
+            ));
+        }
         // 대소문자만 다른 이름도 중복으로 본다(대소문자 구분 없는 파일시스템 대비)
         if !seen.insert(name.to_lowercase()) {
             return Err(format!("중복된 파일입니다: {raw}"));
@@ -317,7 +323,10 @@ pub async fn activate(pool: &MySqlPool, id: u64) -> Result<bool, sqlx::Error> {
         return Ok(false);
     }
     tx.commit().await?;
-    apply_active(pool).await?;
+    // 커밋 뒤 적용 실패는 활성화 실패가 아니다(DB 가 기준). 5초 동기화가 다시 적용한다
+    if let Err(e) = apply_active(pool).await {
+        tracing::warn!(error = %e, "테마 활성화 후 즉시 적용 실패: 동기화에서 재시도");
+    }
     Ok(true)
 }
 
@@ -374,6 +383,7 @@ pub async fn apply_active(pool: &MySqlPool) -> Result<(), sqlx::Error> {
             views_dir: None,
             embedded_prefix: Some(format!("themes/{}/", t.slug)),
             asset_base: format!("/public/themes/{}", t.slug),
+            rev: String::new(),
         }));
     } else {
         let dir = views_dir(&t.slug);
@@ -382,6 +392,7 @@ pub async fn apply_active(pool: &MySqlPool) -> Result<(), sqlx::Error> {
                 views_dir: Some(dir),
                 embedded_prefix: None,
                 asset_base: format!("/public/uploads/themes/{}", t.slug),
+                rev: t.hash.chars().take(16).collect(),
             }));
         } else {
             tracing::warn!(slug = %t.slug, dir = %dir.display(), "테마 디렉터리가 없어 기본 테마로 폴백");
@@ -435,6 +446,14 @@ mod tests {
         v.push(("public/fonts/a.woff2", b"x"));
         v.push(("views/home/index.html", b"<p>{{ 1 }}</p>"));
         assert!(validate_zip(&build(&v)).is_ok());
+    }
+
+    #[test]
+    fn rejects_admin_templates() {
+        for bad in ["views/admin/x.html", "views/layouts/admin.html"] {
+            let e = validate_zip(&build(&with((bad, b"x")))).unwrap_err();
+            assert!(e.contains("관리자"), "{bad}: {e}");
+        }
     }
 
     #[test]

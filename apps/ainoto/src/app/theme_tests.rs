@@ -414,3 +414,36 @@ async fn builtin_samples_render_and_serve_css() {
     })
     .await;
 }
+
+/// 컴파일은 통과하지만 렌더에서 실패하는 테마는 사이트를 죽이지 않고 기본 테마로 폴백한다.
+#[tokio::test]
+async fn render_failing_theme_falls_back_to_default() {
+    with_app(|mut c, pool| async move {
+        let _g = guard(&["t-badfn", "t-selfext", "t-missing"]);
+        login_admin(&mut c, &pool).await;
+        let cases = [
+            ("t-badfn", "THEME-MARKER{{ no_such_fn() }}".to_string()),
+            (
+                "t-selfext",
+                "THEME-MARKER{% extends \"layouts/base.html\" %}".to_string(),
+            ),
+            (
+                "t-missing",
+                "THEME-MARKER{% include \"nope.html\" %}".to_string(),
+            ),
+        ];
+        for (slug, base) in cases {
+            let zip = build(&[
+                ("views/layouts/base.html", base.as_bytes()),
+                ("public/css/style.css", b"body{}"),
+            ]);
+            upload(&mut c, slug, &zip).await;
+            let id = theme_id(&pool, slug).await;
+            c.post(&format!("/admin/themes/{id}/activate"), &[]).await;
+            let home = c.get("/").await;
+            assert_eq!(home.status, 200, "{slug}: {}", home.body);
+            assert!(!home.body.contains(MARKER), "{slug}");
+        }
+    })
+    .await;
+}
