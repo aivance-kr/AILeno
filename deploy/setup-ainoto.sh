@@ -54,6 +54,12 @@ if [ "$(get_env JWT_SECRET | wc -c | tr -d ' ')" -lt 33 ]; then
   set_env JWT_SECRET "$(openssl rand -base64 48 | tr -d '/+=\n')"
   echo "  JWT_SECRET 이 없거나 32바이트 미만이라 새로 생성했습니다"
 fi
+# 조회수 IP 해시 salt: 비었거나 기본값(change-me-in-production)이면 운영 기동을 거부한다. 새로 만든다.
+case "$(get_env VIEW_HASH_SALT)" in
+  ""|change-me-in-production)
+    set_env VIEW_HASH_SALT "$(openssl rand -base64 48 | tr -d '/+=\n')"
+    echo "  VIEW_HASH_SALT 가 없거나 기본값이라 새로 생성했습니다" ;;
+esac
 missing=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) missing+=("DATABASE_URL (AINoto 전용 DB, 미리 생성)");; esac
 [ -n "$(get_env SMTP_HOST)" ] || missing+=("SMTP_HOST")
