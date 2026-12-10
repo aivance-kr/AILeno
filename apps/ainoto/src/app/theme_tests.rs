@@ -317,3 +317,30 @@ async fn admin_pages_ignore_theme_overlay() {
     })
     .await;
 }
+
+/// (서비스 레벨) 없는 id 는 거부하고 기존 활성을 유지, 존재하는 id 는 정확히 1개만 활성.
+/// 전역 오버레이를 바꾸므로 다른 테마 테스트와 같이 쓰기 락 + 복원 가드 아래에서 실행한다.
+#[tokio::test]
+async fn activate_missing_id_keeps_current_active() {
+    with_app(|_c, pool| async move {
+        let _g = guard(&[]);
+        assert!(!svc::activate(&pool, 999_999).await.unwrap());
+        let active: Vec<(String,)> = sqlx::query_as("SELECT slug FROM themes WHERE active = 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(active, [("default".to_string(),)]);
+        let dark = svc::list(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|t| t.slug == "dark")
+            .unwrap();
+        assert!(svc::activate(&pool, dark.id).await.unwrap());
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM themes WHERE active = 1").await,
+            1
+        );
+    })
+    .await;
+}

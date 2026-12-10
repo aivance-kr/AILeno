@@ -525,32 +525,4 @@ mod tests {
         let bytes = w.finish().unwrap().into_inner();
         assert!(validate_zip(&bytes).is_err());
     }
-
-    #[tokio::test]
-    async fn activate_missing_id_keeps_current_active() {
-        use crate::app::schema_tests::{with_schema, MIGRATOR};
-        with_schema(|pool| async move {
-            MIGRATOR.run(&pool).await.unwrap();
-            assert!(!activate(&pool, 999_999).await.unwrap());
-            let active: Vec<(String,)> = sqlx::query_as("SELECT slug FROM themes WHERE active = 1")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-            assert_eq!(active, [("default".to_string(),)]);
-            // 존재하는 id 는 정확히 1개만 활성
-            let dark = list(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .find(|t| t.slug == "dark")
-                .unwrap();
-            assert!(activate(&pool, dark.id).await.unwrap());
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM themes WHERE active = 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert_eq!(n, 1);
-        })
-        .await;
-    }
 }
