@@ -60,7 +60,7 @@ fn routes(app: App, _config: &AppConfig) -> App {
         .group("/admin", &[admin], |g| {
             use app::controllers::{
                 admin as a, admin_auth as aa, admin_board as ab, admin_member as am,
-                admin_plugin as ap,
+                admin_plugin as ap, admin_theme as at,
             };
             g.get("/", a::index)
                 .get("/login", aa::login_form)
@@ -89,6 +89,12 @@ fn routes(app: App, _config: &AppConfig) -> App {
                 .post("/plugins/:id/enable", ap::enable)
                 .post("/plugins/:id/disable", ap::disable)
                 .post("/plugins/:id/slot", ap::update_slot)
+                // 테마 관리 (이슈 #116). 정적 경로(/themes/new)가 `:id` 보다 우선한다
+                .get("/themes", at::index)
+                .get("/themes/new", at::upload_form)
+                .post("/themes", at::upload)
+                .post("/themes/:id/activate", at::activate)
+                .post("/themes/:id/delete", at::delete)
         })
         // 게시판 목록·상세 (이슈 #75). 정적 경로(/b/:slug/write 등)가 `:id` 보다 우선한다
         .get("/b/:slug", app::controllers::board::index)

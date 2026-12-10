@@ -3,9 +3,6 @@
 //! - 업로드 테마: 뷰는 비공개 저장소(`storage/themes/<slug>/views`), 정적 파일은 `public/uploads/themes/<slug>`.
 //! - 활성 테마는 항상 정확히 1개. 적용은 `aileno::theme::set_overlay` 로 재시작 없이 바뀐다.
 
-// 컨트롤러·부팅 코드는 후속 작업(#116 Task 3~5)에서 사용한다.
-#![allow(dead_code)]
-
 use crate::app::models::theme::Theme;
 use aileno::theme::{set_overlay, ThemeOverlay};
 use sqlx::MySqlPool;
