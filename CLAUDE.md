@@ -92,6 +92,7 @@ Core shapes (details in the documents above):
 - Jobs are at-least-once (may re-run after restart or lease expiry). Cron runs once per occurrence via a DB lock, but if the running instance dies that occurrence is not re-run.
 - Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `crates/aileno/tests/guests/ainex-filter/wit/` too.
 - MySQL only (SQLx `mysql`). Do not use other DB syntax.
+- Runtime themes (AINoto, #116): uploaded theme views live in `storage/themes/<slug>/views` and assets in `public/uploads/themes/<slug>` on **local disk (or a shared volume)**; multiple instances without a shared volume would not see each other's uploads. The overlay is process-global with a generation counter that invalidates the template env cache; `ThemeSyncFilter` re-syncs the active theme every 5 s. DB tests that touch the overlay must take the exclusive `APP_LOCK` (write) and restore the default overlay.
 - Uploads matching the extension blocklist (html, svg, xml, js, php, ...) return 422. SVG upload is unsupported.
 - Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), original concept `Rust와 PHP 프레임워크 방향성.txt`.
 
