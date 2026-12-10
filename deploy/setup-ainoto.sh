@@ -49,6 +49,11 @@ else
 fi
 
 echo "▶ 2/4 필수 값 확인"
+# 운영은 JWT_SECRET 32바이트 이상이 아니면 기동을 거부한다. 기본값·짧은 값이면 새로 만든다(첫 기동 전이라 안전).
+if [ "$(get_env JWT_SECRET | wc -c | tr -d ' ')" -lt 33 ]; then
+  set_env JWT_SECRET "$(openssl rand -base64 48 | tr -d '/+=\n')"
+  echo "  JWT_SECRET 이 없거나 32바이트 미만이라 새로 생성했습니다"
+fi
 missing=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) missing+=("DATABASE_URL (AINoto 전용 DB, 미리 생성)");; esac
 [ -n "$(get_env SMTP_HOST)" ] || missing+=("SMTP_HOST")
