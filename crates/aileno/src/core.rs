@@ -240,8 +240,13 @@ pub struct AppState {
     pub cache: Cache,
 }
 
+/// 오버레이를 무시하는 기본 환경(폴백용). 바뀌지 않으므로 한 번만 만든다.
 #[cfg(not(debug_assertions))]
-static PROD_JINJA_ENV: std::sync::OnceLock<Environment<'static>> = std::sync::OnceLock::new();
+static PROD_BASE_JINJA_ENV: std::sync::OnceLock<Environment<'static>> = std::sync::OnceLock::new();
+
+#[cfg(not(debug_assertions))]
+static PROD_JINJA_ENV: std::sync::RwLock<Option<(u64, Environment<'static>)>> =
+    std::sync::RwLock::new(None);
 
 impl AppState {
     /// 개발: 요청마다 디스크 로더 생성(수정 즉시 반영) / 운영: 1회 구성 후 캐시
@@ -249,15 +254,43 @@ impl AppState {
         #[cfg(debug_assertions)]
         {
             let mut env = Environment::new();
-            configure_jinja_loader(&mut env, &self.view_dir);
+            configure_jinja_loader(&mut env, &self.view_dir, false);
             env
         }
         #[cfg(not(debug_assertions))]
         {
-            PROD_JINJA_ENV
+            let generation = crate::theme::generation();
+            if let Some((g, env)) = PROD_JINJA_ENV
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                if *g == generation {
+                    return env.clone();
+                }
+            }
+            let mut env = Environment::new();
+            configure_jinja_loader(&mut env, &self.view_dir, false);
+            *PROD_JINJA_ENV.write().unwrap_or_else(|e| e.into_inner()) =
+                Some((generation, env.clone()));
+            env
+        }
+    }
+
+    /// 테마 오버레이를 무시한 기본 환경. 테마 렌더가 실패했을 때 한 번 더 렌더하는 데 쓴다.
+    pub fn base_jinja_env(&self) -> Environment<'static> {
+        #[cfg(debug_assertions)]
+        {
+            let mut env = Environment::new();
+            configure_jinja_loader(&mut env, &self.view_dir, true);
+            env
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            PROD_BASE_JINJA_ENV
                 .get_or_init(|| {
                     let mut env = Environment::new();
-                    configure_jinja_loader(&mut env, &self.view_dir);
+                    configure_jinja_loader(&mut env, &self.view_dir, true);
                     env
                 })
                 .clone()
@@ -362,11 +395,6 @@ impl Ctx {
 
     /// MiniJinja 뷰 렌더링. `errors`, `old()`, `flash`, `csrf_field()`, `csrf_token()`, `app_name`이 자동 주입된다.
     pub fn view<S: Serialize>(&self, template: &str, data: S) -> AppResult {
-        let env = self.state.jinja_env();
-        let tmpl = env
-            .get_template(template)
-            .map_err(|e| AppError::msg(format!("템플릿 로드 실패 ({template}): {e}")))?;
-
         let sh = &self.shared;
         let (t1, t2) = (sh.csrf.clone(), sh.csrf.clone());
         let old = sh.old.clone();
@@ -413,9 +441,24 @@ impl Ctx {
             }
         }
 
-        let rendered = tmpl
-            .render(Value::from_serialize(&vars))
-            .map_err(|e| AppError::msg(format!("템플릿 렌더링 실패 ({template}): {e:#}")))?;
+        let ctx_value = Value::from_serialize(&vars);
+        let render = |env: Environment<'static>, stage: &str| -> Result<String, AppError> {
+            let tmpl = env
+                .get_template(template)
+                .map_err(|e| AppError::msg(format!("템플릿 로드 실패 ({template}): {e}")))?;
+            tmpl.render(&ctx_value).map_err(|e| {
+                AppError::msg(format!("템플릿 렌더링 실패 ({template}, {stage}): {e:#}"))
+            })
+        };
+        let rendered = match render(self.state.jinja_env(), "theme") {
+            Ok(html) => html,
+            // 잘못된 테마가 사이트 전체를 죽이지 않도록 오버레이 없이 한 번 더 렌더한다
+            Err(e) if crate::theme::is_active() => {
+                tracing::warn!(template, error = %e, "테마 렌더 실패: 기본 테마로 폴백");
+                render(self.state.base_jinja_env(), "base")?
+            }
+            Err(e) => return Err(e),
+        };
         Ok(Html(rendered).into_response())
     }
 

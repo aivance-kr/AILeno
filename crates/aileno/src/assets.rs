@@ -7,17 +7,44 @@ use axum::{
 use minijinja::Environment;
 
 /// MiniJinja 템플릿 로더. 개발=디스크(F5 즉시 반영) / 운영=바이너리 내장.
-pub fn configure_jinja_loader(env: &mut Environment<'static>, view_dir: &str) {
-    #[cfg(debug_assertions)]
-    {
-        env.set_loader(minijinja::path_loader(view_dir));
-    }
+/// `bypass_overlay` 가 true 면 테마 오버레이를 무시한다(테마 렌더 실패 시 기본 테마 폴백용).
+pub fn configure_jinja_loader(
+    env: &mut Environment<'static>,
+    view_dir: &str,
+    bypass_overlay: bool,
+) {
+    let (base, rev) = if bypass_overlay {
+        (String::new(), String::new())
+    } else {
+        (crate::theme::asset_base(), crate::theme::asset_rev())
+    };
+    env.add_function("theme_asset", move |path: String| {
+        let url = format!("{base}/{}", path.trim_start_matches('/'));
+        if rev.is_empty() {
+            url
+        } else {
+            format!("{url}?v={rev}")
+        }
+    });
 
+    #[cfg(debug_assertions)]
+    let view_dir = view_dir.to_string();
     #[cfg(not(debug_assertions))]
-    {
-        let _ = view_dir;
-        env.set_loader(
-            |name| match crate::resources::view(&name.replace('\\', "/")) {
+    let _ = view_dir;
+
+    env.set_loader(move |name| {
+        if !bypass_overlay {
+            if let Some(src) = crate::theme::overlay_source(name) {
+                return Ok(Some(src));
+            }
+        }
+        #[cfg(debug_assertions)]
+        {
+            minijinja::path_loader(&view_dir)(name)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            match crate::resources::view(&name.replace('\\', "/")) {
                 Some(file) => std::str::from_utf8(file.as_ref())
                     .map(|s| Some(s.to_string()))
                     .map_err(|e| {
@@ -27,9 +54,9 @@ pub fn configure_jinja_loader(env: &mut Environment<'static>, view_dir: &str) {
                         )
                     }),
                 None => Ok(None),
-            },
-        );
-    }
+            }
+        }
+    });
 }
 
 /// `/public/*path` 핸들러. 개발=디스크 / 운영=바이너리 내장 에셋(런타임 업로드 `uploads/`만 디스크).

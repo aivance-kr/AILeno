@@ -164,7 +164,12 @@ async fn upload(ctx: Ctx) -> AppResult {
     let Some(file) = ctx.file("attachment") else {
         return ctx.api_fail(StatusCode::BAD_REQUEST, "파일이 없습니다.");
     };
-    let path = file.store("uploads/_it_test").await?;
+    // 테스트마다 자기 디렉터리를 쓴다(병렬 실행 시 공유 상태 제거)
+    let sub: String = ctx
+        .get("dir")
+        .map(|d| d.chars().filter(|c| c.is_ascii_alphanumeric()).collect())
+        .unwrap_or_default();
+    let path = file.store(&format!("uploads/_it_test_{sub}")).await?;
     ctx.json(json!({ "path": path, "title": ctx.post("title") }))
 }
 
@@ -540,11 +545,11 @@ async fn csrf_multipart_checked_too() {
 #[tokio::test]
 async fn multipart_upload_stores_allowed_file() {
     let mut app = app!();
-    let _cleanup = UploadCleanup;
+    let _cleanup = UploadCleanup("_it_test_allowed");
     let res = app
         .client
         .post_multipart(
-            "/upload",
+            "/upload?dir=allowed",
             &[("title", "첨부")],
             &[FilePart {
                 field: "attachment",
@@ -557,7 +562,7 @@ async fn multipart_upload_stores_allowed_file() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     let body = res.json();
     let path = body["path"].as_str().unwrap_or_default();
-    assert!(path.starts_with("/public/uploads/_it_test/"));
+    assert!(path.starts_with("/public/uploads/_it_test_allowed/"));
     assert!(path.ends_with(".png"));
     assert_eq!(body["title"], "첨부", "텍스트 필드도 함께 전달");
     assert_eq!(
@@ -569,12 +574,12 @@ async fn multipart_upload_stores_allowed_file() {
 #[tokio::test]
 async fn multipart_upload_rejects_blocked_extensions_with_422() {
     let mut app = app!();
-    let _cleanup = UploadCleanup;
+    let _cleanup = UploadCleanup("_it_test_blocked");
     for name in ["evil.html", "evil.SVG", "evil.php", "evil.js"] {
         let res = app
             .client
             .post_multipart(
-                "/upload",
+                "/upload?dir=blocked",
                 &[],
                 &[FilePart {
                     field: "attachment",
@@ -587,8 +592,8 @@ async fn multipart_upload_rejects_blocked_extensions_with_422() {
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
     }
     assert!(
-        !PathBuf::from("public/uploads/_it_test").exists()
-            || fs::read_dir("public/uploads/_it_test")
+        !PathBuf::from("public/uploads/_it_test_blocked").exists()
+            || fs::read_dir("public/uploads/_it_test_blocked")
                 .map(|d| d.count())
                 .unwrap_or(0)
                 == 0,
@@ -597,11 +602,11 @@ async fn multipart_upload_rejects_blocked_extensions_with_422() {
 }
 
 /// 업로드 테스트가 만든 폴더 정리
-struct UploadCleanup;
+struct UploadCleanup(&'static str);
 
 impl Drop for UploadCleanup {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all("public/uploads/_it_test");
+        let _ = fs::remove_dir_all(format!("public/uploads/{}", self.0));
     }
 }
 

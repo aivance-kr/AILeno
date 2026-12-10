@@ -17,12 +17,14 @@ rust-embed = "8"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 argon2 = "0.5"
 async-trait = "0.1"
 sha2 = "0.10"
 base64 = "0.22"
 ammonia = "4.2.6"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [features]
 # 업로드한 Wasm 플러그인 실행 (wasmtime 포함, Rust 1.97+). 끄면 내장 플러그인만 동작한다

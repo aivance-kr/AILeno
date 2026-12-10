@@ -16,8 +16,8 @@ bad=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) bad+=("DATABASE_URL");; esac
 [ "$(get_env JWT_SECRET | wc -c | tr -d ' ')" -ge 33 ] || bad+=("JWT_SECRET(32바이트 이상)")
 case "$(get_env VIEW_HASH_SALT)" in ""|change-me-in-production) bad+=("VIEW_HASH_SALT");; esac
-[ -n "$(get_env SMTP_HOST)" ] || bad+=("SMTP_HOST")
-[ -n "$(get_env SMTP_FROM)" ] || bad+=("SMTP_FROM")
+[ -n "$(get_env BREVO_API_KEY)$(get_env SMTP_HOST)" ] || bad+=("BREVO_API_KEY 또는 SMTP_HOST")
+[ -n "$(get_env MAIL_FROM)$(get_env SMTP_FROM)" ] || bad+=("MAIL_FROM 또는 SMTP_FROM")
 if [ "${#bad[@]}" -gt 0 ]; then
   echo "ERROR: $app/.env 에 설정이 필요합니다: ${bad[*]}" >&2
   echo "       서버에서 'bash deploy/setup-ainoto.sh' 를 실행해 안내에 따라 채우세요. 재시작은 건너뜁니다" >&2
