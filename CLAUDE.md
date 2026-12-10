@@ -119,5 +119,5 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
 - CI (`.github/workflows/ci.yml`) runs **only on `dev → main` deploy PRs**. Local hooks cover verification before `feature → dev`.
 - Enable once per clone: `git config core.hooksPath .githooks`
   - `pre-commit`: formats staged `*.rs` with `cargo fmt` and re-stages
-  - `pre-push`: `fmt --check` → `clippy -D warnings` → `check --release` → `wasm` feature (confirms wasmtime is not included, clippy, tests) → `test` → `audit` (if installed). Blocks direct pushes to `main`; skipped for docs-only changes
+  - `pre-push`: `fmt --check` → confirms wasmtime is not included without the `wasm` feature → `check --release` → tests with the `wasm` features, linted by clippy in the same build (`RUSTC_WORKSPACE_WRAPPER=clippy-driver`, `-D warnings`; without the `wasm32-wasip2` target: `wasm` clippy, then tests without the feature) → `audit` (if installed). Blocks direct pushes to `main`; skipped for docs-only changes
   - Emergency bypass: `SKIP_HOOKS=1 git push ...`
