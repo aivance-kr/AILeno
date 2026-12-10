@@ -20,6 +20,7 @@ pub mod security_headers;
 pub mod session_file;
 pub mod session_redis;
 pub mod session_store;
+pub mod theme;
 pub mod upload;
 pub mod validation;
 #[cfg(feature = "wasm")]
