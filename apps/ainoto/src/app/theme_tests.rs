@@ -344,3 +344,71 @@ async fn activate_missing_id_keeps_current_active() {
     })
     .await;
 }
+
+const SAMPLES: [&str; 3] = ["dark", "violet", "spring"];
+
+fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let name = format!("{prefix}/{}", e.file_name().to_string_lossy());
+        if e.file_type().unwrap().is_dir() {
+            collect(&e.path(), &name, out);
+        } else {
+            out.push((name, std::fs::read(e.path()).unwrap()));
+        }
+    }
+}
+
+/// 샘플 테마의 views·public 디렉터리를 업로드 규격(`views/…`, `public/…`) ZIP 으로 묶는다.
+fn sample_zip(slug: &str) -> Vec<u8> {
+    let mut files = Vec::new();
+    collect(&Path::new("views/themes").join(slug), "views", &mut files);
+    collect(&Path::new("public/themes").join(slug), "public", &mut files);
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    build(&entries)
+}
+
+/// 내장 샘플 3종은 업로드 검증(validate_zip: 경로·확장자·필수 파일·MiniJinja 컴파일)을 그대로 통과한다. DB·전역 상태 불필요.
+#[test]
+fn sample_theme_files_pass_zip_validation() {
+    for slug in SAMPLES {
+        let files = svc::validate_zip(&sample_zip(slug))
+            .unwrap_or_else(|e| panic!("{slug} 샘플이 검증 실패: {e}"));
+        assert!(files.views.iter().any(|(n, _)| n == "layouts/base.html"));
+        assert!(files.public.iter().any(|(n, _)| n == "css/style.css"));
+    }
+}
+
+/// 내장 샘플을 실제로 활성화하면 홈이 해당 테마로 렌더되고 CSS 가 text/css 로 서빙된다.
+#[tokio::test]
+async fn builtin_samples_render_and_serve_css() {
+    with_app(|mut c, pool| async move {
+        let _g = guard(&[]);
+        for slug in SAMPLES {
+            let id = theme_id(&pool, slug).await;
+            assert!(svc::activate(&pool, id).await.unwrap());
+            let home = c.get("/").await;
+            assert_eq!(home.status, 200, "{slug}: {}", home.body);
+            let css_url = format!("/public/themes/{slug}/css/style.css");
+            assert!(home.body.contains(&css_url), "{slug}: CSS 링크 없음");
+            assert!(home.body.contains("id=\"main-content\""), "{slug}");
+            assert!(home.body.contains("class=\"skip-link\""), "{slug}");
+            let css = c.get(&css_url).await;
+            assert_eq!(css.status, 200, "{slug}");
+            assert!(
+                css.content_type
+                    .as_deref()
+                    .is_some_and(|t| t.contains("text/css")),
+                "{slug}: {:?}",
+                css.content_type
+            );
+        }
+        let id = theme_id(&pool, "default").await;
+        assert!(svc::activate(&pool, id).await.unwrap());
+        assert!(!c.get("/").await.body.contains("main-content"));
+    })
+    .await;
+}
