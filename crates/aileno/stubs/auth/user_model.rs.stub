@@ -1,8 +1,7 @@
 use crate::framework::core::AppError;
-use crate::framework::db::Model;
+use crate::framework::db::{DbPool, Model};
 use serde::Serialize;
 use sqlx::FromRow;
-use crate::framework::db::{DbPool};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct User {

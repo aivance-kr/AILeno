@@ -1,5 +1,5 @@
 use crate::framework::core::AppError;
-use crate::framework::db::{DbPool};
+use crate::framework::db::DbPool;
 
 pub async fn run(db: &DbPool) -> Result<(), AppError> {
     let _ = db;
