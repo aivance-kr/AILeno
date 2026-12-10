@@ -1,7 +1,7 @@
 use crate::framework::core::AppError;
-use sqlx::MySqlPool;
+use crate::framework::db::{DbPool};
 
-pub async fn run(db: &MySqlPool) -> Result<(), AppError> {
+pub async fn run(db: &DbPool) -> Result<(), AppError> {
     let _ = db;
     // TODO: 초기/더미 데이터를 삽입하세요. 예:
     // Post::insert(db, &[("title", "첫 번째 게시글"), ("content", "내용입니다.")]).await?;

@@ -1,7 +1,8 @@
 use crate::framework::core::AppError;
 use crate::framework::db::Model;
 use serde::Serialize;
-use sqlx::{FromRow, MySqlPool};
+use sqlx::FromRow;
+use crate::framework::db::{DbPool};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct User {
@@ -18,7 +19,7 @@ impl Model for User {
 
 impl User {
     /// 이메일로 사용자 단건 조회
-    pub async fn find_by_email(db: &MySqlPool, email: &str) -> Result<Option<Self>, AppError> {
+    pub async fn find_by_email(db: &DbPool, email: &str) -> Result<Option<Self>, AppError> {
         Self::query().where_eq("email", email).first(db).await
     }
 }

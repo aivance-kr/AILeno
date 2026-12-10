@@ -1,7 +1,8 @@
 //! 쿼리에 바인딩하는 타입 있는 값.
 
+use crate::db::Db;
 use chrono::{DateTime, Utc};
-use sqlx::{MySql, QueryBuilder};
+use sqlx::QueryBuilder;
 
 /// `Model`·쿼리 빌더가 바인딩하는 값. 컬럼 타입에 맞는 타입으로 바인딩해야 DB 가 받아 준다.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +18,7 @@ pub enum DbValue {
 
 impl DbValue {
     /// 값을 바인딩 자리표시자로 붙인다. NULL 은 SQL `NULL` 을 그대로 쓴다.
-    pub fn push(self, b: &mut QueryBuilder<'_, MySql>) {
+    pub fn push(self, b: &mut QueryBuilder<'_, Db>) {
         match self {
             Self::Null => b.push("NULL"),
             Self::Bool(v) => b.push_bind(v),
