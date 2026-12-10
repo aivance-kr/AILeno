@@ -23,7 +23,11 @@ impl DbValue {
             Self::Null => b.push("NULL"),
             Self::Bool(v) => b.push_bind(v),
             Self::Int(v) => b.push_bind(v),
+            #[cfg(feature = "mysql")]
             Self::UInt(v) => b.push_bind(v),
+            // PostgreSQL 에는 부호 없는 정수가 없다
+            #[cfg(feature = "postgres")]
+            Self::UInt(v) => b.push_bind(i64::try_from(v).unwrap_or(i64::MAX)),
             Self::Float(v) => b.push_bind(v),
             Self::Text(v) => b.push_bind(v),
             Self::DateTime(v) => b.push_bind(v),

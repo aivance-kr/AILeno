@@ -25,20 +25,44 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, docker]
     timeout-minutes: 30
-    # MySQL 8.0(기본, fmt·clippy·check 포함)과 MariaDB 10.6(지원 하한, 테스트만)을 같은 테스트로 검증한다.
+    # MySQL 8.0(기본, fmt·clippy·check 포함), MariaDB 10.6(지원 하한), PostgreSQL 16 을 같은 DB 테스트로 검증한다.
     strategy:
       fail-fast: false
       matrix:
         db:
           - name: mysql-8.0
             image: mysql:8.0
-            client: mysql
-            flags: --innodb-redo-log-capacity=536870912
+            ready: mysql -uroot -pci_password -e "SELECT 1"
+            env: -e MYSQL_ROOT_PASSWORD=ci_password -e MYSQL_DATABASE=aileno_test
+            tmpfs: /var/lib/mysql
+            port: 3306
+            userinfo: root:ci_password
+            scheme: mysql
+            args: --innodb-flush-log-at-trx-commit=0 --innodb-flush-method=nosync --sync-binlog=0 --innodb-redo-log-capacity=536870912
+            test: cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
             full: true
           - name: mariadb-10.6
             image: mariadb:10.6
-            client: mariadb
-            flags: ""
+            ready: mariadb -uroot -pci_password -e "SELECT 1"
+            env: -e MYSQL_ROOT_PASSWORD=ci_password -e MYSQL_DATABASE=aileno_test
+            tmpfs: /var/lib/mysql
+            port: 3306
+            userinfo: root:ci_password
+            scheme: mysql
+            args: --innodb-flush-log-at-trx-commit=0 --innodb-flush-method=nosync --sync-binlog=0
+            test: cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+            full: false
+          # PostgreSQL 은 프레임워크(aileno)와 aileno 앱까지 지원한다(AINoto 는 이슈 #117 4단계).
+          - name: postgres-16
+            image: postgres:16
+            ready: psql -U postgres -d aileno_test -c "SELECT 1"
+            env: -e POSTGRES_PASSWORD=ci_password -e POSTGRES_DB=aileno_test
+            tmpfs: /var/lib/postgresql/data
+            port: 5432
+            userinfo: postgres:ci_password
+            scheme: postgres
+            args: -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            test: cargo test -p aileno -p aileno-app --all-targets --no-default-features --features postgres
             full: false
     steps:
       - uses: actions/checkout@v4
@@ -109,31 +133,28 @@ jobs:
             PUBLISH=()
           else
             MODE=host
-            PUBLISH=(-p 127.0.0.1::3306)
+            PUBLISH=(-p 127.0.0.1::${{ matrix.db.port }})
           fi
           docker run -d --name "$DB" --network "$NET" "${PUBLISH[@]}" \
-            -e MYSQL_ROOT_PASSWORD=ci_password -e MYSQL_DATABASE=aileno_test \
-            --tmpfs /var/lib/mysql \
+            ${{ matrix.db.env }} \
+            --tmpfs ${{ matrix.db.tmpfs }} \
             ${{ matrix.db.image }} \
-            --innodb-flush-log-at-trx-commit=0 \
-            --innodb-flush-method=nosync \
-            --sync-binlog=0 \
-            ${{ matrix.db.flags }}
+            ${{ matrix.db.args }}
           # 임시 초기화 서버가 아닌 실제 인증 쿼리가 성공할 때까지 대기
           for i in $(seq 1 60); do
-            if docker exec "$DB" ${{ matrix.db.client }} -uroot -pci_password -e "SELECT 1" >/dev/null 2>&1; then
+            if docker exec "$DB" ${{ matrix.db.ready }} >/dev/null 2>&1; then
               echo "DB ready"; break
             fi
             [ "$i" = 60 ] && { docker logs "$DB" | tail -n 30; exit 1; }
             sleep 2
           done
           if [ "$MODE" = container ]; then
-            HOSTPORT="${DB}:3306"
+            HOSTPORT="${DB}:${{ matrix.db.port }}"
           else
-            HOSTPORT="127.0.0.1:$(docker port "$DB" 3306/tcp | head -n1 | sed 's/.*://')"
+            HOSTPORT="127.0.0.1:$(docker port "$DB" ${{ matrix.db.port }}/tcp | head -n1 | sed 's/.*://')"
           fi
-          echo "DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
-          echo "TEST_DATABASE_URL=mysql://root:ci_password@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=${{ matrix.db.scheme }}://${{ matrix.db.userinfo }}@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
+          echo "TEST_DATABASE_URL=${{ matrix.db.scheme }}://${{ matrix.db.userinfo }}@${HOSTPORT}/aileno_test" >> "$GITHUB_ENV"
 
           # 캐시 테스트용 Redis (같은 네트워크·같은 접속 방식)
           RD="ci-redis-${{ matrix.db.name }}-${{ github.run_id }}-${{ github.run_attempt }}"
@@ -159,7 +180,7 @@ jobs:
           if [ "${{ matrix.db.full }}" = true ]; then
             export RUSTC_WORKSPACE_WRAPPER="$(rustup which clippy-driver)"
           fi
-          cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+          ${{ matrix.db.test }}
 
       - name: Cleanup DB
         if: always()

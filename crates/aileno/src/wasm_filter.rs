@@ -265,7 +265,7 @@ mod tests {
         response::IntoResponse,
         Router,
     };
-    use sqlx::mysql::MySqlPoolOptions;
+    use sqlx::pool::PoolOptions;
     use std::{
         collections::HashMap,
         net::SocketAddr,
@@ -343,8 +343,10 @@ mod tests {
 
     fn router(filter: Arc<WasmFilter>) -> Router {
         // DB를 쓰지 않으므로 연결하지 않는 lazy 풀로 충분하다
-        let pool = MySqlPoolOptions::new()
-            .connect_lazy("mysql://u:p@127.0.0.1:1/none")
+        let pool = PoolOptions::<crate::db::Db>::new()
+            .connect_lazy(
+                &crate::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
+            )
             .unwrap();
         App::with_pool(AppConfig::get(), pool)
             .group("/api", &[filter], |g| g.get("/me", show))

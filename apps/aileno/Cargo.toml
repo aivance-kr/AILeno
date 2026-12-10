@@ -11,16 +11,19 @@ name = "aileno"
 path = "src/main.rs"
 
 [dependencies]
-aileno = { path = "../../crates/aileno" }
+aileno = { path = "../../crates/aileno", default-features = false }
 tokio = { version = "1", features = ["full"] }
 minijinja = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "chrono", "json", "migrate"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "chrono", "json", "migrate"] }
 rust-embed = "8"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 ainex-core = { git = "https://github.com/aivance-kr/aivance", rev = "6016f3d422412c733a8aa37d332684420cbedbb8", optional = true }
 
 [features]
+default = ["mysql"]
+mysql = ["aileno/mysql", "sqlx/mysql"]
+postgres = ["aileno/postgres", "sqlx/postgres"]
 wasm = ["aileno/wasm", "dep:ainex-core"]

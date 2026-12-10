@@ -54,6 +54,10 @@ else
   RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --all-targets
 fi
 
+# PostgreSQL 빌드(프레임워크 + aileno 앱)도 린트한다 (AINoto 는 이슈 #117 4단계에서 합류)
+echo "[pre-push] cargo clippy (postgres feature)"
+cargo clippy -p aileno -p aileno-app --all-targets --no-default-features --features postgres
+
 if command -v cargo-audit >/dev/null 2>&1; then
   echo "[pre-push] cargo audit"
   cargo audit

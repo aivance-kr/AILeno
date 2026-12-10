@@ -134,12 +134,33 @@ impl Validator {
                         col,
                         ignore_id,
                     } => {
-                        let mut sql = format!("SELECT COUNT(*) FROM `{table}` WHERE `{col}` = ?");
+                        let mut sql = format!(
+                            "SELECT COUNT(*) FROM {} WHERE {}",
+                            crate::dialect::quote_ident(&table),
+                            crate::dialect::eq_ci(&crate::dialect::quote_ident(&col)),
+                        );
                         if ignore_id.is_some() {
-                            sql.push_str(" AND `id` <> ?");
+                            sql.push_str(&format!(
+                                " AND {} <> ?",
+                                crate::dialect::quote_ident("id")
+                            ));
                         }
+                        let sql = crate::dialect::sql(&sql);
                         let mut q = sqlx::query_scalar::<_, i64>(&sql).bind(val.to_string());
                         if let Some(id) = ignore_id {
+                            // PostgreSQL 은 숫자 컬럼에 문자열 바인딩을 거부한다. 숫자가 아니면 DB 오류가 아니라
+                            // 검증 실패로 둔다.
+                            #[cfg(feature = "postgres")]
+                            let id = match id.parse::<i64>() {
+                                Ok(n) => n,
+                                Err(_) => {
+                                    errors.insert(
+                                        field.to_string(),
+                                        msg(locale, "unique", &[("field", label)]),
+                                    );
+                                    break;
+                                }
+                            };
                             q = q.bind(id);
                         }
                         let count = q.fetch_one(pool).await?;
