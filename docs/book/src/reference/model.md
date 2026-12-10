@@ -62,4 +62,4 @@ ctx.view("posts/index.html", minijinja::context! { posts, pager })
 
 URL의 `?page=N`을 자동 인식하며 템플릿에서 `{{ pager.links() | safe }}`로 네비게이션을 그립니다. `Pager`는 `current_page`, `per_page`, `total_items`, `total_pages`를 가집니다.
 
-> DB는 MySQL 전용입니다. 다른 DB 문법은 쓰지 마세요.
+> 한 바이너리는 하나의 DB(MySQL·MariaDB 또는 PostgreSQL)만 씁니다. 직접 쓰는 SQL 은 `?` 자리표시자를 쓰고 `dialect::sql()` 을 거치며, 대소문자 무시 비교는 `where_eq_ci` 를 씁니다.

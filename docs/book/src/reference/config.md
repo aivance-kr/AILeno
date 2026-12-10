@@ -18,7 +18,7 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` |
+| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`. 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | production만 true | 부팅 시 마이그레이션 자동 적용 |
 | `TEST_DATABASE_URL` | - | 통합 테스트 DB. 이름이 `_test`로 끝나야 하며 없으면 DB 테스트는 건너뜀 |
@@ -28,7 +28,7 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `SESSION_DRIVER` | mysql | `mysql` \| `redis` \| `file` \| `memory` |
+| `SESSION_DRIVER` | database | `database`(옛 이름 `mysql` 도 받음) \| `redis` \| `file` \| `memory` |
 | `SESSION_FILE_PATH` | storage/sessions | `file` 드라이버의 세션 디렉터리 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `SESSION_SECURE` | production만 true | 쿠키 Secure |

@@ -11,8 +11,8 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | 영역 | 내용 |
 |------|------|
 | 관측성 | `tracing` 로그(`RUST_LOG`/`LOG_LEVEL`, `LOG_FORMAT=pretty\|json`), 요청당 1줄 로그 + `X-Request-Id`, `GET /healthz`(생존)·`/readyz`(DB 핑) |
-| 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 MySQL, `SESSION_DRIVER=mysql\|redis\|file\|memory`)·응답 처리 |
-| DB | SQLx(MySQL·MariaDB) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
+| 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 DB 저장, `SESSION_DRIVER=database\|redis\|file\|memory`)·응답 처리 |
+| DB | SQLx(MySQL·MariaDB·PostgreSQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
 | 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝 |
 | 뷰 | MiniJinja 템플릿, 개발 중 F5 즉시 반영, 운영은 바이너리 내장 |
@@ -41,14 +41,14 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | **유지보수 부담** — 보안 패치·세션·CSRF·업로드를 직접 책임짐 | 직접 구현을 최소화하고 검증된 크레이트(axum, tower, argon2, jsonwebtoken 등)를 조합합니다. `cargo audit`를 pre-push에 포함하고 보안 동작은 통합 테스트로 고정합니다. |
 | **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `crates/aileno/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
 | **이득이 증명되지 않음** | 기능 완성 후 같은 CRUD 기능을 생 Axum과 AILeno로 각각 구현해 개발 시간·버그 수·토큰 사용량을 비교합니다. 결과가 불리하면 범위를 축소하거나 "스캐폴드·규약"으로 재정의합니다. |
-| **단일 프로세스 한계** — 큐·크론·SSE가 프로세스 내장, 다중 인스턴스 시 제약 | 세션은 MySQL, 작업 큐는 MySQL 테이블, 크론은 실행 시각별 분산 락으로 다중 인스턴스에서도 동작하도록 보강했습니다. SSE/WebSocket 브로드캐스트처럼 남은 한계는 [TRD](docs/TRD.md)에 명시하고 필요 시 Redis 등 외부 브로커로 확장합니다. |
-| **MySQL 전용** — 다른 DB 사용 불가 | 현재 대상(CI4/PHP에서 이전하는 프로젝트)이 MySQL 기반이므로 의도된 제약입니다. 다른 DB 수요가 생기면 `Model` 계층을 추상화하는 작업을 별도로 설계합니다. |
+| **단일 프로세스 한계** — 큐·크론·SSE가 프로세스 내장, 다중 인스턴스 시 제약 | 세션과 작업 큐는 DB 테이블, 크론은 실행 시각별 분산 락으로 다중 인스턴스에서도 동작하도록 보강했습니다. SSE/WebSocket 브로드캐스트처럼 남은 한계는 [TRD](docs/TRD.md)에 명시하고 필요 시 Redis 등 외부 브로커로 확장합니다. |
+| **빌드당 DB 하나** — 실행 중 DB 전환 불가 | MySQL·MariaDB 는 기본 빌드, PostgreSQL 은 `--no-default-features --features postgres` 로 빌드합니다(프레임워크와 `apps/aileno` 지원, AINoto 는 진행 중). 한 바이너리는 한 DB 만 지원하며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다. |
 | **AI 일관성 의존** — 규약을 AI가 어길 수 있음 | `pre-push` 훅(`fmt`·`clippy -D warnings`·`check --release`·`test`·`audit`)과 CI로 기계적으로 막고, 규약 위반은 리뷰에서 `CLAUDE.md` 규칙으로 환원합니다. |
 
 ## 요구사항
 
 - Rust (stable, edition 2021) — [rustup](https://rustup.rs)
-- MySQL 8.x 또는 MariaDB 10.6 이상 (로컬 또는 Docker). 두 DB 모두 CI 에서 같은 마이그레이션·테스트로 검증합니다.
+- MySQL 8.x, MariaDB 10.6 이상 또는 PostgreSQL 16 (로컬 또는 Docker). 세 DB 모두 CI 에서 같은 테스트로 검증합니다(PostgreSQL 은 AINoto 제외).
 - 비공개 저장소 `aivance-kr/aivance` 읽기 권한 — `ainex-core` git 의존성 (`gh auth setup-git`)
 - (선택) `wasm` feature: Rust 1.97 이상. 테스트에는 `rustup target add wasm32-wasip2` ([Wasm 필터](docs/book/src/reference/filter.md#wasm-필터))
 - (선택) `cargo install cargo-watch` — `serve --watch`용
@@ -115,7 +115,7 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 |----|--------|------|
 | `APP_ENV` | development | `production`이면 상세 에러 숨김·`SESSION_SECURE`/`AUTO_MIGRATE` 기본 true |
 | `APP_HOST` / `APP_PORT` | 127.0.0.1 / 3000 | 바인딩 주소 |
-| `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` |
+| `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://…`) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
@@ -157,7 +157,7 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno s
 
 - 운영 환경은 `AUTO_MIGRATE`가 기본 true이며 `JWT_SECRET`이 없으면 기동을 거부합니다.
 - 런타임 업로드는 바이너리 옆 `public/uploads/`에 저장되므로 쓰기 권한이 필요합니다.
-- 세션 저장소는 기본이 MySQL(`SESSION_DRIVER=mysql`)이라 재시작 후에도 로그인이 유지됩니다. `redis`는 다중 인스턴스 공유, `file`은 단일 서버 전용, `memory`는 단일 인스턴스 개발용입니다. 자세한 한계는 [TRD](docs/TRD.md) 참고.
+- 세션 저장소는 기본이 DB(`SESSION_DRIVER=database`, 옛 이름 `mysql` 도 받음)라 재시작 후에도 로그인이 유지됩니다. `redis`는 다중 인스턴스 공유, `file`은 단일 서버 전용, `memory`는 단일 인스턴스 개발용입니다. 자세한 한계는 [TRD](docs/TRD.md) 참고.
 
 ## 문서
 

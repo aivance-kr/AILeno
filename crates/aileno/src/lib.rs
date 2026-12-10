@@ -2,6 +2,13 @@
 //! 프레임워크 API는 전부 노출용이므로 사용하지 않는 항목의 dead_code 경고는 허용한다.
 #![allow(dead_code)]
 
+#[cfg(all(feature = "mysql", feature = "postgres"))]
+compile_error!(
+    "feature `mysql` 와 `postgres` 는 함께 켤 수 없습니다. DB 백엔드는 하나만 고르세요."
+);
+#[cfg(not(any(feature = "mysql", feature = "postgres")))]
+compile_error!("DB 백엔드 feature(`mysql` 또는 `postgres`)를 하나 켜세요.");
+
 pub mod assets;
 pub mod cache;
 pub mod cli;
@@ -11,6 +18,7 @@ pub mod cors;
 pub mod csrf;
 pub mod db;
 pub mod db_value;
+pub mod dialect;
 pub mod force_https;
 pub mod jwt;
 pub mod observability;

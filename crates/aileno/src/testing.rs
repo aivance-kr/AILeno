@@ -13,7 +13,10 @@ use axum::{
     http::{header, HeaderMap, HeaderName, Method, Request, StatusCode},
     Router,
 };
-use sqlx::mysql::MySqlConnectOptions;
+#[cfg(feature = "mysql")]
+use sqlx::mysql::MySqlConnectOptions as ConnectOptions;
+#[cfg(feature = "postgres")]
+use sqlx::postgres::PgConnectOptions as ConnectOptions;
 use std::{collections::BTreeMap, str::FromStr};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -26,7 +29,7 @@ const CSRF_INPUT_MARKER: &str = "name=\"_csrf_token\" value=\"";
 /// 격리된 테스트 스키마. `Drop` 시 스키마를 삭제한다(패닉으로 끝난 테스트도 정리된다).
 pub struct TestDb {
     pub pool: DbPool,
-    base_options: MySqlConnectOptions,
+    base_options: ConnectOptions,
     schema: String,
 }
 
@@ -54,7 +57,7 @@ pub fn assert_test_database_name(db_name: &str) {
 
 impl TestDb {
     async fn create(url: &str) -> Self {
-        let options = MySqlConnectOptions::from_str(url).expect("TEST_DATABASE_URL 형식 오류");
+        let options = ConnectOptions::from_str(url).expect("TEST_DATABASE_URL 형식 오류");
         let base_name = options
             .get_database()
             .expect("TEST_DATABASE_URL에 DB 이름이 필요합니다.")
@@ -65,7 +68,7 @@ impl TestDb {
         let admin = DbPool::connect_with(options.clone())
             .await
             .expect("테스트 DB 접속 실패");
-        sqlx::query(&format!("CREATE DATABASE `{schema}` CHARACTER SET utf8mb4"))
+        sqlx::query(&create_database_sql(&schema))
             .execute(&admin)
             .await
             .expect("테스트 스키마 생성 실패");
@@ -124,11 +127,22 @@ impl Drop for TestDb {
     }
 }
 
+#[cfg(feature = "mysql")]
+fn create_database_sql(schema: &str) -> String {
+    format!("CREATE DATABASE `{schema}` CHARACTER SET utf8mb4")
+}
+
+#[cfg(feature = "postgres")]
+fn create_database_sql(schema: &str) -> String {
+    format!("CREATE DATABASE \"{schema}\"")
+}
+
 /// 임시 스키마를 삭제한다.
 ///
 /// 호출 시점에 테스트 런타임은 `join`에 막혀 있어 테스트 풀이 연결을 닫지 못한다. 남은 연결이
-/// 메타데이터 락을 쥐면 `DROP DATABASE`가 끝없이 기다리므로 먼저 서버에서 끊고, 그래도 막히면
+/// 락을 쥐면 `DROP DATABASE`가 끝없이 기다리므로 먼저 서버에서 끊고, 그래도 막히면
 /// 스키마를 남기고 포기한다.
+#[cfg(feature = "mysql")]
 async fn drop_schema(admin: &DbPool, schema: &str) {
     // 세션 변수와 DROP이 같은 연결에서 실행되어야 한다.
     let Ok(mut conn) = admin.acquire().await else {
@@ -148,6 +162,27 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
         .execute(&mut *conn)
         .await;
     if let Err(e) = sqlx::query(&format!("DROP DATABASE IF EXISTS `{schema}`"))
+        .execute(&mut *conn)
+        .await
+    {
+        eprintln!("⚠️  테스트 스키마 '{schema}' 삭제 실패: {e}");
+    }
+}
+
+#[cfg(feature = "postgres")]
+async fn drop_schema(admin: &DbPool, schema: &str) {
+    let Ok(mut conn) = admin.acquire().await else {
+        return;
+    };
+    // 남은 연결을 서버에서 끊는다(자기 연결은 제외). 이미 끝난 연결이면 실패해도 된다.
+    let _ = sqlx::query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = $1 AND pid <> pg_backend_pid()",
+    )
+    .bind(schema)
+    .execute(&mut *conn)
+    .await;
+    if let Err(e) = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{schema}\""))
         .execute(&mut *conn)
         .await
     {

@@ -23,9 +23,15 @@ const STUB_MODEL: &str = include_str!("../stubs/model.rs.stub");
 const STUB_FILTER: &str = include_str!("../stubs/filter.rs.stub");
 const STUB_JOB: &str = include_str!("../stubs/job.rs.stub");
 const STUB_SEEDER: &str = include_str!("../stubs/seeder.rs.stub");
+#[cfg(feature = "mysql")]
 const STUB_MIGRATION_UP: &str = include_str!("../stubs/migration.up.sql.stub");
+#[cfg(feature = "postgres")]
+const STUB_MIGRATION_UP: &str = include_str!("../stubs/postgres/migration.up.sql.stub");
 const STUB_MIGRATION_DOWN: &str = include_str!("../stubs/migration.down.sql.stub");
-const STUB_USERS_UP: &str = include_str!("../stubs/auth/users.up.sql.stub");
+#[cfg(feature = "mysql")]
+pub(crate) const STUB_USERS_UP: &str = include_str!("../stubs/auth/users.up.sql.stub");
+#[cfg(feature = "postgres")]
+pub(crate) const STUB_USERS_UP: &str = include_str!("../stubs/postgres/auth/users.up.sql.stub");
 const STUB_USERS_DOWN: &str = include_str!("../stubs/auth/users.down.sql.stub");
 const STUB_USER_MODEL: &str = include_str!("../stubs/auth/user_model.rs.stub");
 const STUB_AUTH_FILTER: &str = include_str!("../stubs/auth/auth_filter.rs.stub");
@@ -33,7 +39,10 @@ const STUB_AUTH_CONTROLLER: &str = include_str!("../stubs/auth/auth_controller.r
 const STUB_LOGIN_VIEW: &str = include_str!("../stubs/auth/login.html.stub");
 const STUB_REGISTER_VIEW: &str = include_str!("../stubs/auth/register.html.stub");
 
+#[cfg(feature = "mysql")]
 const STUB_RESOURCE_UP: &str = include_str!("../stubs/resource/up.sql.stub");
+#[cfg(feature = "postgres")]
+const STUB_RESOURCE_UP: &str = include_str!("../stubs/postgres/resource/up.sql.stub");
 const STUB_RESOURCE_MODEL: &str = include_str!("../stubs/resource/model.rs.stub");
 const STUB_RESOURCE_CONTROLLER: &str = include_str!("../stubs/resource/controller.rs.stub");
 const STUB_RESOURCE_INDEX: &str = include_str!("../stubs/resource/index.html.stub");
@@ -630,7 +639,7 @@ fn format_routes(routes: &[RouteInfo]) -> String {
 /// 서버와 같은 `routes()`로 앱을 구성해 목록만 출력한다. DB에는 접속하지 않는다.
 fn print_routes(build_routes: fn(App, &AppConfig) -> App) {
     let config = AppConfig::init();
-    match DbPool::connect_lazy("mysql://localhost/routes_listing_only") {
+    match DbPool::connect_lazy(&crate::dialect::dummy_url("routes_listing_only")) {
         Ok(db) => {
             let app = build_routes(App::with_pool(config, db), config);
             print!("{}", format_routes(&app.route_list()));
