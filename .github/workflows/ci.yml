@@ -72,7 +72,7 @@ jobs:
         run: cargo check --release
 
       - name: cargo clippy (wasm feature)
-        run: cargo clippy --workspace --all-targets --features aileno-app/wasm -- -D warnings
+        run: cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm -- -D warnings
 
       - name: No wasmtime without the wasm feature
         run: |

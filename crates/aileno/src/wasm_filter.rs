@@ -141,6 +141,70 @@ impl Filter for WasmFilter {
     }
 }
 
+/// 위젯 한 번의 출력 상한. 넘으면 버린다(홈 렌더가 플러그인 때문에 커지지 않게).
+pub const WIDGET_MAX_BYTES: usize = 64 * 1024;
+
+/// `http-filter` world 플러그인을 요청 필터가 아니라 화면 조각(위젯) 렌더러로 쓴다.
+/// 호출 규약: 가상 요청 `GET /_widget/<slot>` 을 넘기고, `respond` 200 의 본문을 HTML 조각으로 읽는다.
+/// 필터와 같은 디렉터리를 쓰지 않는다. 위젯은 요청을 막을 수 없고 실패하면 그 조각만 빠진다.
+/// 본문은 신뢰할 수 없는 값이므로 호출자가 반드시 sanitize 한다.
+pub struct WasmWidgets {
+    plugins: Arc<Plugins<HttpFilterKind>>,
+    _watch: Watch,
+}
+
+impl WasmWidgets {
+    /// 실패하면 그 위젯만 건너뛰도록 `OnError::Open` 으로 연다.
+    pub fn options(dir: impl Into<PathBuf>) -> Options {
+        let mut options = WasmFilter::options(dir);
+        options.on_error = OnError::Open;
+        options
+    }
+
+    /// 플러그인을 로드하고 디렉터리 감시를 시작한다. tokio 런타임 안에서 호출한다.
+    pub fn new(options: Options) -> anyhow::Result<Self> {
+        let plugins = Arc::new(Plugins::new(options)?);
+        let watch = plugins.watch()?;
+        Ok(Self {
+            plugins,
+            _watch: watch,
+        })
+    }
+
+    /// `file` 이름의 위젯을 실행한다. 로드된 파일의 해시가 `hash`(SHA-256 hex)와 다르면
+    /// (교체·변조) 실행하지 않는다. 실패·상한 초과·비정상 응답은 `None`.
+    pub async fn render(&self, file: &str, hash: &str, slot: &str) -> Option<String> {
+        let snapshot = self.plugins.snapshot();
+        let plugin = snapshot.iter().find(|p| p.name == file)?;
+        if !plugin.hash.eq_ignore_ascii_case(hash) {
+            tracing::warn!(plugin = %file, "위젯 해시 불일치: 실행하지 않음");
+            return None;
+        }
+        let input = waf::Request {
+            method: "GET".into(),
+            host: "widget.local".into(),
+            path: format!("/_widget/{slot}"),
+            query: None,
+            client_ip: "127.0.0.1".into(),
+            headers: Vec::new(),
+        };
+        match self.plugins.before(plugin, &input).await {
+            Ok(Some(FilterResult::Respond(res))) if res.status == 200 => {
+                if res.body.len() > WIDGET_MAX_BYTES {
+                    tracing::warn!(plugin = %file, "위젯 출력이 상한을 넘음");
+                    return None;
+                }
+                Some(String::from_utf8_lossy(&res.body).into_owned())
+            }
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!(plugin = %file, error = %e, "위젯 실행 실패");
+                None
+            }
+        }
+    }
+}
+
 /// UTF-8 이 아닌 값도 빼지 않는다. 빼면 중복 헤더가 플러그인에게만 하나로 보인다.
 fn lossy(value: &HeaderValue) -> String {
     String::from_utf8_lossy(value.as_bytes()).into_owned()
@@ -303,6 +367,35 @@ mod tests {
             parts.headers,
             String::from_utf8_lossy(&body).into_owned(),
         )
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn widget_renders_html_fragment_for_matching_hash_only() {
+        let dir = dir_with(&["w.wasm"]);
+        let mut options = WasmWidgets::options(dir.path());
+        options.timeout = Duration::from_secs(5);
+        assert_eq!(options.on_error, OnError::Open);
+        let widgets = WasmWidgets::new(options).unwrap();
+        let hash = sha256_hex(guest());
+        let html = widgets.render("w.wasm", &hash, "home_main").await.unwrap();
+        assert!(html.starts_with("<p>slot=home_main</p>"), "{html}");
+        // 해시가 다르거나 없는 파일은 실행하지 않는다
+        assert!(widgets
+            .render("w.wasm", &"0".repeat(64), "home_main")
+            .await
+            .is_none());
+        assert!(widgets
+            .render("none.wasm", &hash, "home_main")
+            .await
+            .is_none());
     }
 
     #[test]
