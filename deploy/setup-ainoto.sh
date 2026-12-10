@@ -71,8 +71,8 @@ if [ "$(get_env AUTO_MIGRATE)" != "true" ]; then
 fi
 missing=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) missing+=("DATABASE_URL (AINoto 전용 DB, 미리 생성)");; esac
-[ -n "$(get_env SMTP_HOST)" ] || missing+=("SMTP_HOST")
-[ -n "$(get_env SMTP_FROM)" ] || missing+=("SMTP_FROM")
+[ -n "$(get_env BREVO_API_KEY)$(get_env SMTP_HOST)" ] || missing+=("BREVO_API_KEY (또는 SMTP_HOST)")
+[ -n "$(get_env MAIL_FROM)$(get_env SMTP_FROM)" ] || missing+=("MAIL_FROM (또는 SMTP_FROM)")
 # 첫 설치에서만 운영자 계정 값을 요구한다(시드 성공 후 비밀번호를 지우므로 재실행에서는 요구하지 않는다)
 if [ "$new_env" = 1 ]; then
   [ -n "$(get_env ADMIN_SEED_EMAIL)" ] || missing+=("ADMIN_SEED_EMAIL (첫 운영자 이메일)")
