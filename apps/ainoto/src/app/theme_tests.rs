@@ -1,13 +1,12 @@
 //! 테마 업로드·활성화·폴백 통합 테스트 (이슈 #116). DB 필요: login_tests.rs 와 같은 환경.
-//! 오버레이는 프로세스 전역이라 테마 테스트는 뮤텍스로 직렬화하고, 끝에서 항상 기본으로 되돌린다.
+//! 오버레이는 프로세스 전역이라 테마 테스트는 `with_app_exclusive`(쓰기 락)로 다른 앱 테스트와 겹치지 않게 하고, 끝에서 항상 기본으로 되돌린다.
 
-use crate::app::login_tests::{add_user, with_app, Client};
+use crate::app::login_tests::{add_user, with_app_exclusive as with_app, Client, Res};
 use crate::app::services::theme::{self as svc, THEME_ASSET_DIR, THEME_DIR};
 use aileno::theme::set_overlay;
 use sqlx::MySqlPool;
 use std::io::Write;
 use std::path::Path;
-use tokio::sync::{Mutex, MutexGuard};
 use zip::write::SimpleFileOptions;
 
 const PW: &str = "password123";
@@ -15,17 +14,16 @@ const MARKER: &str = "THEME-MARKER";
 const BASE: &str = "<html><head>{% block title %}{% endblock %}{% block head %}{% endblock %}</head>\
 <body>THEME-MARKER{% block nav %}{% endblock %}{% block content %}{% endblock %}{% block scripts %}{% endblock %}</body></html>";
 
-static SERIAL: Mutex<()> = Mutex::const_new(());
-
-/// 테마 테스트 직렬화 + 종료(패닉 포함) 시 오버레이 복원 및 디스크 정리.
+/// 종료(패닉 포함) 시 오버레이 복원 및 디스크 정리. 쓰기 락을 쥔 본문 안에서 만든다.
 struct Guard {
-    _lock: MutexGuard<'static, ()>,
     slugs: Vec<&'static str>,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
         set_overlay(None);
+        let _ = std::fs::remove_file(Path::new(THEME_DIR).join("evil.html"));
+        let _ = std::fs::remove_file(Path::new(THEME_ASSET_DIR).join("evil.html"));
         for s in &self.slugs {
             let _ = std::fs::remove_dir_all(Path::new(THEME_DIR).join(s));
             let _ = std::fs::remove_dir_all(Path::new(THEME_ASSET_DIR).join(s));
@@ -35,13 +33,13 @@ impl Drop for Guard {
     }
 }
 
-async fn guard(slugs: &[&'static str]) -> Guard {
+fn guard(slugs: &[&'static str]) -> Guard {
     let g = Guard {
-        _lock: SERIAL.lock().await,
         slugs: slugs.to_vec(),
     };
     set_overlay(None);
     // 이전 실패 실행의 잔여물 제거
+    let _ = std::fs::remove_file(Path::new(THEME_DIR).join("evil.html"));
     for s in &g.slugs {
         let _ = std::fs::remove_dir_all(Path::new(THEME_DIR).join(s));
         let _ = std::fs::remove_dir_all(Path::new(THEME_ASSET_DIR).join(s));
@@ -85,14 +83,25 @@ async fn count(pool: &MySqlPool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
-async fn upload(c: &mut Client, slug: &str, zip: &[u8]) {
+async fn upload(c: &mut Client, slug: &str, zip: &[u8]) -> Res {
     c.post_multipart(
         "/admin/themes",
         &[("slug", slug), ("name", "테스트"), ("version", "1.0.0")],
         &[("file", "t.zip", "application/zip", zip)],
         false,
     )
-    .await;
+    .await
+}
+
+/// 업로드가 검증 단계에서 거부됐음을 확인한다(CSRF 실패 등으로 vacuous 통과 방지): 리다이렉트 + 에러 플래시.
+async fn assert_rejected(c: &mut Client, r: Res, msg: &str) {
+    assert!(r.status.is_redirection(), "{} {}", r.status, r.body);
+    let page = c.get("/admin/themes/new").await;
+    assert!(
+        page.body.contains(msg),
+        "기대 메시지 '{msg}' 없음: {}",
+        page.body
+    );
 }
 
 async fn theme_id(pool: &MySqlPool, slug: &str) -> u64 {
@@ -105,8 +114,8 @@ async fn theme_id(pool: &MySqlPool, slug: &str) -> u64 {
 
 #[tokio::test]
 async fn guest_cannot_reach_theme_admin() {
-    let _g = guard(&[]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&[]);
         for p in ["/admin/themes", "/admin/themes/new"] {
             assert_eq!(c.get(p).await.location(), Some("/admin/login"), "{p}");
         }
@@ -122,8 +131,8 @@ async fn guest_cannot_reach_theme_admin() {
 
 #[tokio::test]
 async fn upload_installs_inactive_theme_and_activation_changes_layout() {
-    let _g = guard(&["t-upload"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-upload"]);
         login_admin(&mut c, &pool).await;
         upload(&mut c, "t-upload", &good_zip()).await;
         let (active, builtin): (bool, bool) =
@@ -154,8 +163,8 @@ async fn upload_installs_inactive_theme_and_activation_changes_layout() {
 
 #[tokio::test]
 async fn partial_theme_falls_back_for_other_pages() {
-    let _g = guard(&["t-partial"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-partial"]);
         login_admin(&mut c, &pool).await;
         sqlx::query("INSERT INTO boards (slug, name) VALUES ('free', '자유')")
             .execute(&pool)
@@ -166,15 +175,20 @@ async fn partial_theme_falls_back_for_other_pages() {
         c.post(&format!("/admin/themes/{id}/activate"), &[]).await;
         let r = c.get("/b/free").await;
         assert_eq!(r.status, 200, "{}", r.body);
-        assert!(r.body.contains(MARKER), "base 는 테마, 나머지는 기본 폴백");
+        assert!(r.body.contains(MARKER), "base 는 테마");
+        assert!(
+            r.body.contains("자유"),
+            "게시판 본문은 기본 템플릿 폴백: {}",
+            r.body
+        );
     })
     .await;
 }
 
 #[tokio::test]
 async fn invalid_zip_leaves_nothing_behind() {
-    let _g = guard(&["evil", "t-bad"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["evil", "t-bad"]);
         login_admin(&mut c, &pool).await;
         let before = count(&pool, "SELECT COUNT(*) FROM themes").await;
         let slip = build(&[
@@ -182,23 +196,26 @@ async fn invalid_zip_leaves_nothing_behind() {
             ("public/css/style.css", b"body{}"),
             ("views/../../evil.html", b"x"),
         ]);
-        upload(&mut c, "evil", &slip).await;
+        let r = upload(&mut c, "evil", &slip).await;
+        assert_rejected(&mut c, r, "허용되지 않는 경로입니다").await;
         let missing = build(&[("views/layouts/base.html", BASE.as_bytes())]);
-        upload(&mut c, "t-bad", &missing).await;
+        let r = upload(&mut c, "t-bad", &missing).await;
+        assert_rejected(&mut c, r, "필수 파일이 없습니다").await;
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM themes").await, before);
         for s in ["evil", "t-bad"] {
             assert!(!Path::new(THEME_DIR).join(s).exists(), "{s}");
             assert!(!Path::new(THEME_ASSET_DIR).join(s).exists(), "{s}");
         }
-        assert!(!Path::new("storage/evil.html").exists());
+        assert!(!Path::new(THEME_DIR).join("evil.html").exists());
+        assert!(!Path::new(THEME_ASSET_DIR).join("evil.html").exists());
     })
     .await;
 }
 
 #[tokio::test]
 async fn duplicate_slug_and_reserved_slug_rejected() {
-    let _g = guard(&["t-dup"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-dup"]);
         login_admin(&mut c, &pool).await;
         upload(&mut c, "t-dup", &good_zip()).await;
         let before = count(&pool, "SELECT COUNT(*) FROM themes").await;
@@ -213,8 +230,10 @@ async fn duplicate_slug_and_reserved_slug_rejected() {
             ),
             ("public/css/style.css", b"b{}"),
         ]);
-        upload(&mut c, "t-dup", &other).await;
-        upload(&mut c, "default", &good_zip()).await;
+        let r = upload(&mut c, "t-dup", &other).await;
+        assert_rejected(&mut c, r, "이미 사용 중인 슬러그입니다").await;
+        let r = upload(&mut c, "default", &good_zip()).await;
+        assert_rejected(&mut c, r, "예약된 슬러그입니다").await;
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM themes").await, before);
         let h2: String = sqlx::query_scalar("SELECT hash FROM themes WHERE slug = 't-dup'")
             .fetch_one(&pool)
@@ -230,8 +249,8 @@ async fn duplicate_slug_and_reserved_slug_rejected() {
 
 #[tokio::test]
 async fn cannot_delete_active_or_builtin() {
-    let _g = guard(&["t-del"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-del"]);
         login_admin(&mut c, &pool).await;
         upload(&mut c, "t-del", &good_zip()).await;
         let id = theme_id(&pool, "t-del").await;
@@ -264,8 +283,8 @@ async fn cannot_delete_active_or_builtin() {
 
 #[tokio::test]
 async fn missing_theme_dir_falls_back_to_default() {
-    let _g = guard(&["t-gone"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-gone"]);
         login_admin(&mut c, &pool).await;
         upload(&mut c, "t-gone", &good_zip()).await;
         let id = theme_id(&pool, "t-gone").await;
@@ -282,8 +301,8 @@ async fn missing_theme_dir_falls_back_to_default() {
 
 #[tokio::test]
 async fn admin_pages_ignore_theme_overlay() {
-    let _g = guard(&["t-admin"]).await;
     with_app(|mut c, pool| async move {
+        let _g = guard(&["t-admin"]);
         login_admin(&mut c, &pool).await;
         upload(&mut c, "t-admin", &good_zip()).await;
         let id = theme_id(&pool, "t-admin").await;
