@@ -1,3 +1,4 @@
+use crate::db::DbPool;
 use crate::{
     assets::{configure_jinja_loader, serve_public},
     cache::Cache,
@@ -33,7 +34,7 @@ use axum::{
 use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
-use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
+use sqlx::mysql::MySqlPoolOptions;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -234,7 +235,7 @@ where
 #[derive(Clone)]
 pub struct AppState {
     pub view_dir: String,
-    pub db: MySqlPool,
+    pub db: DbPool,
     pub realtime: RealtimeHub,
     pub queue: JobQueue,
     pub cache: Cache,
@@ -303,7 +304,7 @@ impl AppState {
 /// 통합 요청/응답 컨텍스트. 모든 컨트롤러 액션의 유일한 인자.
 pub struct Ctx {
     pub state: AppState,
-    pub db: MySqlPool,
+    pub db: DbPool,
     pub cache: Cache,
     /// 클라이언트 IP (`TRUST_PROXY=true`면 `X-Forwarded-For` 첫 값, 아니면 소켓 주소, 불명이면 "unknown")
     pub ip: String,
@@ -787,7 +788,7 @@ impl App {
     }
 
     /// 현재 DB 풀 핸들(DB 조회가 필요한 필터 생성용. `Filter::before` 는 풀을 받지 못한다).
-    pub fn db_handle(&self) -> MySqlPool {
+    pub fn db_handle(&self) -> DbPool {
         self.state.db.clone()
     }
 
@@ -799,7 +800,7 @@ impl App {
 
     /// 이미 만들어 둔 커넥션 풀로 앱을 구성한다(마이그레이션 없음). 통합 테스트가 격리된 DB를 주입할 때 쓴다.
     /// 큐 워커는 최종 라우터를 만들 때(`into_router*`/`run`) 가동되므로, 그 전에 `register_job`을 마칠 수 있다.
-    pub fn with_pool(config: &AppConfig, db: MySqlPool) -> Self {
+    pub fn with_pool(config: &AppConfig, db: DbPool) -> Self {
         let queue = JobQueue::new(db.clone());
         let state = AppState {
             view_dir: config.view_dir.clone(),
@@ -1120,7 +1121,7 @@ mod route_list_tests {
 
     #[tokio::test]
     async fn lists_routes_with_prefixes_and_filters_in_run_order() {
-        let db = MySqlPool::connect_lazy("mysql://localhost/unused").unwrap();
+        let db = DbPool::connect_lazy("mysql://localhost/unused").unwrap();
         let app = App::with_pool(AppConfig::init(), db)
             .get("/", page)
             .group("/admin", &[Outer::boxed()], |g| {

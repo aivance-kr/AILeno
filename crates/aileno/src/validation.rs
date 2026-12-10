@@ -1,5 +1,5 @@
+use crate::db::DbPool;
 use regex::RegexBuilder;
-use sqlx::MySqlPool;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -110,7 +110,7 @@ impl Validator {
     pub async fn validate_async(
         data: &HashMap<String, String>,
         rules: &[(&str, &str)],
-        pool: &MySqlPool,
+        pool: &DbPool,
     ) -> Result<Result<(), HashMap<String, String>>, sqlx::Error> {
         Self::validate_async_with(data, rules, pool, Locale::from_config()).await
     }
@@ -118,7 +118,7 @@ impl Validator {
     pub async fn validate_async_with(
         data: &HashMap<String, String>,
         rules: &[(&str, &str)],
-        pool: &MySqlPool,
+        pool: &DbPool,
         locale: Locale,
     ) -> Result<Result<(), HashMap<String, String>>, sqlx::Error> {
         let mut errors = HashMap::new();
@@ -569,7 +569,7 @@ mod tests {
     }
 
     async fn check(
-        pool: &MySqlPool,
+        pool: &DbPool,
         email: &str,
         rules: &[(&str, &str)],
     ) -> Result<(), HashMap<String, String>> {

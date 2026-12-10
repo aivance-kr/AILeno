@@ -1,12 +1,20 @@
 use crate::core::{AppError, Ctx};
+use crate::db_value::DbValue;
 use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
-use sqlx::{migrate::Migrator, mysql::MySqlRow, FromRow, MySql, MySqlPool, QueryBuilder};
+use sqlx::{migrate::Migrator, FromRow, QueryBuilder};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 
+/// 이 빌드가 쓰는 DB 드라이버. 앱·스텁은 sqlx 의 DB 별 타입 대신 아래 별칭을 쓴다.
+pub type Db = sqlx::MySql;
+/// 커넥션 풀 (`ctx.db`).
+pub type DbPool = sqlx::Pool<Db>;
+/// 조회 결과 행.
+pub type DbRow = <Db as sqlx::Database>::Row;
+
 /// 가장 최근에 적용된 마이그레이션 1건만 되돌린다. 되돌린 버전을 반환하고, 적용된 것이 없으면 `None`.
-pub async fn rollback_latest(db: &MySqlPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
+pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
     let versions: Vec<i64> = sqlx::query_scalar(
         "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2",
     )
@@ -35,7 +43,7 @@ fn check_ident(s: &str) -> Result<(), AppError> {
 }
 
 #[async_trait]
-pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, MySqlRow> {
+pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, DbRow> {
     const TABLE: &'static str;
     const PRIMARY_KEY: &'static str = "id";
 
@@ -44,7 +52,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
         ModelBuilder::new(Self::TABLE)
     }
 
-    async fn find(db: &MySqlPool, id: i64) -> Result<Option<Self>, AppError> {
+    async fn find(db: &DbPool, id: i64) -> Result<Option<Self>, AppError> {
         let sql = format!(
             "SELECT * FROM {} WHERE {} = ? LIMIT 1",
             Self::TABLE,
@@ -56,58 +64,60 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
             .await?)
     }
 
-    async fn all(db: &MySqlPool) -> Result<Vec<Self>, AppError> {
+    async fn all(db: &DbPool) -> Result<Vec<Self>, AppError> {
         let sql = format!("SELECT * FROM {}", Self::TABLE);
         Ok(sqlx::query_as::<_, Self>(&sql).fetch_all(db).await?)
     }
 
-    /// 삽입 후 `last_insert_id` 반환. 값은 모두 같은 타입이어야 한다(예: `&String`끼리, `&str`끼리).
-    async fn insert<V: ToString + Send + Sync>(
-        db: &MySqlPool,
+    /// 삽입 후 `last_insert_id` 반환. 한 호출의 값 타입은 하나다(예: `&str`끼리).
+    /// 타입을 섞으려면 [`DbValue`] 로 감싼다: `&[("qty", 5.into()), ("label", "a".into())]`.
+    async fn insert<V: Into<DbValue> + Clone + Send + Sync>(
+        db: &DbPool,
         data: &[(&str, V)],
     ) -> Result<u64, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("insert 데이터가 비어 있습니다."));
         }
-        let mut b: QueryBuilder<MySql> =
-            QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
+        let mut b: QueryBuilder<Db> = QueryBuilder::new(format!("INSERT INTO {} (", Self::TABLE));
         let mut cols = b.separated(", ");
         for (col, _) in data {
             check_ident(col)?;
             cols.push(*col);
         }
         cols.push_unseparated(") VALUES (");
-        let mut vals = b.separated(", ");
-        for (_, v) in data {
-            vals.push_bind(v.to_string());
+        for (i, (_, v)) in data.iter().enumerate() {
+            if i > 0 {
+                b.push(", ");
+            }
+            v.clone().into().push(&mut b);
         }
-        vals.push_unseparated(")");
+        b.push(")");
         Ok(b.build().execute(db).await?.last_insert_id())
     }
 
-    async fn update<V: ToString + Send + Sync>(
-        db: &MySqlPool,
+    async fn update<V: Into<DbValue> + Clone + Send + Sync>(
+        db: &DbPool,
         id: i64,
         data: &[(&str, V)],
     ) -> Result<bool, AppError> {
         if data.is_empty() {
             return Err(AppError::msg("update 데이터가 비어 있습니다."));
         }
-        let mut b: QueryBuilder<MySql> = QueryBuilder::new(format!("UPDATE {} SET ", Self::TABLE));
+        let mut b: QueryBuilder<Db> = QueryBuilder::new(format!("UPDATE {} SET ", Self::TABLE));
         for (i, (col, v)) in data.iter().enumerate() {
             check_ident(col)?;
             if i > 0 {
                 b.push(", ");
             }
             b.push(format!("{col} = "));
-            b.push_bind(v.to_string());
+            v.clone().into().push(&mut b);
         }
         b.push(format!(" WHERE {} = ", Self::PRIMARY_KEY));
         b.push_bind(id);
         Ok(b.build().execute(db).await?.rows_affected() > 0)
     }
 
-    async fn delete(db: &MySqlPool, id: i64) -> Result<bool, AppError> {
+    async fn delete(db: &DbPool, id: i64) -> Result<bool, AppError> {
         let sql = format!(
             "DELETE FROM {} WHERE {} = ?",
             Self::TABLE,
@@ -124,7 +134,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, M
 
 pub struct ModelBuilder<T> {
     table: &'static str,
-    wheres: Vec<(String, &'static str, String)>,
+    wheres: Vec<(String, &'static str, DbValue)>,
     orders: Vec<String>,
     limit: Option<u32>,
     offset: Option<u32>,
@@ -134,7 +144,7 @@ pub struct ModelBuilder<T> {
 
 impl<T> ModelBuilder<T>
 where
-    T: Send + Unpin + for<'r> FromRow<'r, MySqlRow>,
+    T: Send + Unpin + for<'r> FromRow<'r, DbRow>,
 {
     pub fn new(table: &'static str) -> Self {
         Self {
@@ -148,7 +158,7 @@ where
         }
     }
 
-    fn push_where(mut self, col: &str, op: &'static str, val: String) -> Self {
+    fn push_where(mut self, col: &str, op: &'static str, val: DbValue) -> Self {
         if let Err(e) = check_ident(col) {
             self.error.get_or_insert(e);
         }
@@ -156,25 +166,25 @@ where
         self
     }
 
-    pub fn where_eq(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "=", val.to_string())
+    pub fn where_eq(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "=", val.into())
     }
 
-    pub fn where_ne(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "<>", val.to_string())
+    pub fn where_ne(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "<>", val.into())
     }
 
-    pub fn where_gt(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, ">", val.to_string())
+    pub fn where_gt(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, ">", val.into())
     }
 
-    pub fn where_lt(self, col: &str, val: impl Display) -> Self {
-        self.push_where(col, "<", val.to_string())
+    pub fn where_lt(self, col: &str, val: impl Into<DbValue>) -> Self {
+        self.push_where(col, "<", val.into())
     }
 
     /// `LIKE` 검색 (`%`는 직접 포함: `where_like("title", "%공지%")`)
     pub fn where_like(self, col: &str, pattern: impl Display) -> Self {
-        self.push_where(col, "LIKE", pattern.to_string())
+        self.push_where(col, "LIKE", DbValue::Text(pattern.to_string()))
     }
 
     /// `dir`은 ASC/DESC만 허용 (그 외는 오류)
@@ -202,15 +212,25 @@ where
         self
     }
 
-    fn push_wheres(&self, b: &mut QueryBuilder<'static, MySql>) {
+    fn push_wheres(&self, b: &mut QueryBuilder<'static, Db>) {
         for (i, (col, op, val)) in self.wheres.iter().enumerate() {
             b.push(if i == 0 { " WHERE " } else { " AND " });
-            b.push(format!("{col} {op} "));
-            b.push_bind(val.clone());
+            match (*op, val) {
+                ("=", DbValue::Null) => {
+                    b.push(format!("{col} IS NULL"));
+                }
+                ("<>", DbValue::Null) => {
+                    b.push(format!("{col} IS NOT NULL"));
+                }
+                _ => {
+                    b.push(format!("{col} {op} "));
+                    val.clone().push(b);
+                }
+            }
         }
     }
 
-    fn build_select(&self) -> QueryBuilder<'static, MySql> {
+    fn build_select(&self) -> QueryBuilder<'static, Db> {
         let mut b = QueryBuilder::new(format!("SELECT * FROM {}", self.table));
         self.push_wheres(&mut b);
         if !self.orders.is_empty() {
@@ -229,7 +249,7 @@ where
         self.error.take().map_or(Ok(()), Err)
     }
 
-    pub async fn get(mut self, db: &MySqlPool) -> Result<Vec<T>, AppError> {
+    pub async fn get(mut self, db: &DbPool) -> Result<Vec<T>, AppError> {
         self.take_error()?;
         Ok(self
             .build_select()
@@ -238,7 +258,7 @@ where
             .await?)
     }
 
-    pub async fn first(mut self, db: &MySqlPool) -> Result<Option<T>, AppError> {
+    pub async fn first(mut self, db: &DbPool) -> Result<Option<T>, AppError> {
         self.take_error()?;
         self.limit = Some(1);
         Ok(self
@@ -248,9 +268,9 @@ where
             .await?)
     }
 
-    pub async fn count(mut self, db: &MySqlPool) -> Result<u64, AppError> {
+    pub async fn count(mut self, db: &DbPool) -> Result<u64, AppError> {
         self.take_error()?;
-        let mut b: QueryBuilder<'static, MySql> =
+        let mut b: QueryBuilder<'static, Db> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
         self.push_wheres(&mut b);
         let n: i64 = b.build_query_scalar().fetch_one(db).await?;
@@ -267,7 +287,7 @@ where
             .unwrap_or(1)
             .max(1);
 
-        let mut count_b: QueryBuilder<'static, MySql> =
+        let mut count_b: QueryBuilder<'static, Db> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
         self.push_wheres(&mut count_b);
         let total: i64 = count_b.build_query_scalar().fetch_one(&ctx.db).await?;
@@ -424,6 +444,17 @@ mod tests {
         assert_eq!(
             b.build_select().sql(),
             "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20"
+        );
+    }
+
+    #[test]
+    fn null_where_values_render_is_null() {
+        let b = builder()
+            .where_eq("deleted_at", None::<i64>)
+            .where_ne("used_at", None::<i64>);
+        assert_eq!(
+            b.build_select().sql(),
+            "SELECT * FROM posts WHERE deleted_at IS NULL AND used_at IS NOT NULL"
         );
     }
 

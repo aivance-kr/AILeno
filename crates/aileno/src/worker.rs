@@ -9,12 +9,13 @@
 //! - 시각 비교는 모두 DB의 `UNIX_TIMESTAMP()` 기준이라 인스턴스 간 시계 차이에 영향받지 않는다.
 
 use crate::core::AppState;
+use crate::db::DbPool;
 use async_trait::async_trait;
 use chrono::Local;
 use cron::Schedule;
 use futures_util::future::BoxFuture;
 use serde::{de::DeserializeOwned, Serialize};
-use sqlx::{MySqlPool, Row};
+use sqlx::Row;
 use std::{
     collections::HashMap,
     str::FromStr,
@@ -58,7 +59,7 @@ const CREATE_CRON_LOCKS_SQL: &str = "CREATE TABLE IF NOT EXISTS cron_locks (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
 
 /// 큐·크론 락 테이블이 없으면 만든다(멱등).
-pub async fn ensure_tables(db: &MySqlPool) -> Result<(), sqlx::Error> {
+pub async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
     sqlx::query(CREATE_JOBS_SQL).execute(db).await?;
     sqlx::query(CREATE_CRON_LOCKS_SQL).execute(db).await?;
     Ok(())
@@ -99,14 +100,14 @@ struct ClaimedJob {
 /// 전역 작업 큐 (AppState에 내장). 복제본은 같은 레지스트리·깨움 신호를 공유한다.
 #[derive(Clone)]
 pub struct JobQueue {
-    db: MySqlPool,
+    db: DbPool,
     registry: Arc<RwLock<HashMap<&'static str, JobFactory>>>,
     notify: Arc<Notify>,
     ready: Arc<OnceCell<()>>,
 }
 
 impl JobQueue {
-    pub fn new(db: MySqlPool) -> Self {
+    pub fn new(db: DbPool) -> Self {
         Self {
             db,
             registry: Arc::default(),
@@ -172,6 +173,9 @@ impl JobQueue {
              ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
         )
         .bind(limit as u64)
+        // 구문을 캐시하지 않는다: MySQL 8.0 은 재사용한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행
+        // 시각으로 굳혀, 부팅 뒤 투입한 작업이 재시작 전까지 점유되지 않는다.
+        .persistent(false)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -355,11 +359,7 @@ pub fn spawn_worker(queue: JobQueue, state: AppState) {
 
 /// 크론 실행권 획득. 같은 `(name, fire_at)`에 대해 정확히 한 호출만 `true`를 받는다.
 /// `fire_at`은 스케줄이 계산한 예정 시각(유닉스 초)이라 인스턴스마다 같은 값이다.
-pub async fn acquire_cron_lock(
-    db: &MySqlPool,
-    name: &str,
-    fire_at: i64,
-) -> Result<bool, sqlx::Error> {
+pub async fn acquire_cron_lock(db: &DbPool, name: &str, fire_at: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "INSERT IGNORE INTO cron_locks (name, fire_at, created_at)
          VALUES (?, ?, UNIX_TIMESTAMP())",
@@ -485,7 +485,7 @@ mod tests {
         panic!("대기 시간 초과");
     }
 
-    async fn count_rows(db: &MySqlPool, sql: &str) -> i64 {
+    async fn count_rows(db: &DbPool, sql: &str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
     }
 
@@ -564,6 +564,38 @@ mod tests {
             .into_router();
 
         wait_until(|| async { RESTART_RUNS.load(Ordering::SeqCst) == 7 }).await;
+    }
+
+    static LATE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Serialize, Deserialize)]
+    struct LateJob;
+
+    #[async_trait]
+    impl Job for LateJob {
+        fn name() -> &'static str {
+            "LateJob"
+        }
+        async fn handle(&self, _state: &AppState) -> Result<(), String> {
+            LATE_RUNS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// 워커가 이미 몇 번 폴링한 뒤에 투입한 작업도 실행돼야 한다.
+    /// MySQL 8.0 은 캐시한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행 시각으로 굳힐 수 있다.
+    #[tokio::test]
+    async fn job_dispatched_after_worker_has_polled_still_runs() {
+        let Some(db) = test_db().await else { return };
+        let app = App::with_pool(AppConfig::get(), db.pool.clone());
+        let queue = app.queue_handle();
+        let _router = app.into_router();
+
+        // 풀의 연결들이 점유 조회를 먼저 실행하고, 초(second)가 바뀌도록 기다린다
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        queue.try_dispatch(LateJob).await.unwrap();
+
+        wait_until(|| async { LATE_RUNS.load(Ordering::SeqCst) == 1 }).await;
     }
 
     static RETRY_RUNS: AtomicUsize = AtomicUsize::new(0);

@@ -9,6 +9,7 @@ use crate::{
     core::{App, AppError, AppResult, AppSession, Ctx, Filter},
     csrf::CsrfFilter,
     db::{rollback_latest, Model},
+    db_value::DbValue,
     jwt::{create_jwt, JwtAuthFilter},
     rate_limit::LoginThrottle,
     testing::{test_db, FilePart, TestClient, TestDb},
@@ -469,6 +470,67 @@ async fn ctx_cache_serves_stale_until_forgotten() {
     // 무효화하면 갱신된다
     app.client.get("/cache-forget").await;
     assert_eq!(count(&app.client.get("/cached-count").await), Some(1));
+}
+
+#[derive(Debug, sqlx::FromRow, serde::Serialize)]
+struct Typed {
+    id: i64,
+    label: String,
+    qty: i64,
+    flag: bool,
+    note: Option<String>,
+}
+
+impl Model for Typed {
+    const TABLE: &'static str = "typed_values";
+}
+
+#[tokio::test]
+async fn model_binds_typed_values_and_null() {
+    let app = app!();
+    let db = &app.db.pool;
+    app.db
+        .exec_script(
+            "CREATE TABLE typed_values (id BIGINT AUTO_INCREMENT PRIMARY KEY, \
+             label VARCHAR(20) NOT NULL, qty BIGINT NOT NULL, flag BOOLEAN NOT NULL, \
+             note VARCHAR(20) NULL)",
+        )
+        .await;
+
+    let id = Typed::insert::<DbValue>(
+        db,
+        &[
+            ("label", "007".into()),
+            ("qty", 5.into()),
+            ("flag", true.into()),
+            ("note", None::<&str>.into()),
+        ],
+    )
+    .await
+    .unwrap() as i64;
+
+    let row = Typed::find(db, id).await.unwrap().unwrap();
+    assert_eq!((row.label.as_str(), row.qty, row.flag), ("007", 5, true));
+    assert_eq!(row.note, None);
+
+    let found = Typed::query()
+        .where_eq("qty", 5)
+        .where_eq("flag", true)
+        .where_eq("note", None::<&str>)
+        .get(db)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+
+    Typed::update::<DbValue>(
+        db,
+        id,
+        &[("note", Some("x").into()), ("flag", false.into())],
+    )
+    .await
+    .unwrap();
+    let row = Typed::find(db, id).await.unwrap().unwrap();
+    assert_eq!((row.flag, row.note.as_deref()), (false, Some("x")));
 }
 
 // ───────────────────────────── CSRF ─────────────────────────────
