@@ -283,9 +283,19 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Markdown 링크 텍스트에서 `[` `]` 가 링크를 깨지 않게 이스케이프한다.
+/// 제어 문자·bidi 제어·zero-width 문자는 버린다(공백류는 `one_line` 이 정리한다).
+fn is_invisible(c: char) -> bool {
+    (c.is_control() && !c.is_whitespace())
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// llms.txt 한 줄에 넣을 자유 텍스트: 보이지 않는 문자 제거, 한 줄로, Markdown 링크·이스케이프 문자 무력화.
 fn md_text(s: &str) -> String {
-    one_line(s).replace('[', "\\[").replace(']', "\\]")
+    let clean: String = s.chars().filter(|c| !is_invisible(*c)).collect();
+    one_line(&clean)
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
 }
 
 /// `llms.txt` 본문(이슈 #131). 공개 게시판과 공개 글 최신순만 담는다.
@@ -298,16 +308,16 @@ pub fn build_llms(
 ) -> String {
     let mut x = format!(
         "# {}\n\n> {}\n\n## 게시판\n\n",
-        one_line(site_name),
-        one_line(description)
+        md_text(site_name),
+        md_text(description)
     );
     for b in boards {
         let desc = b
             .description
             .as_deref()
-            .map(one_line)
+            .map(md_text)
             .filter(|d| !d.is_empty());
-        x.push_str(&format!("- {}", one_line(&b.name)));
+        x.push_str(&format!("- {}", md_text(&b.name)));
         if let Some(d) = desc {
             x.push_str(&format!(": {d}"));
         }
@@ -321,7 +331,7 @@ pub fn build_llms(
             i.slug,
             i.id
         ));
-        let summary = one_line(&i.summary);
+        let summary = md_text(&i.summary);
         if !summary.is_empty() {
             x.push_str(&format!(" — {summary}"));
         }
@@ -480,6 +490,13 @@ mod tests {
         assert!(f.contains("<title>&lt;t&gt;</title>"));
         assert!(f.contains("<guid>http://x.dev/b/news/5</guid>"));
         assert!(f.contains(" GMT</pubDate>"));
+    }
+
+    #[test]
+    fn md_text_neutralizes_links_escapes_and_invisible_chars() {
+        assert_eq!(md_text("a\u{202E}b\u{200B}c\u{0}d"), "abcd");
+        assert_eq!(md_text(r"x\]"), r"x\\\]");
+        assert_eq!(md_text("[a](http://e.x)"), r"\[a\](http://e.x)");
     }
 
     #[test]
