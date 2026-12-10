@@ -16,6 +16,7 @@ bad=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) bad+=("DATABASE_URL");; esac
 [ "$(get_env JWT_SECRET | wc -c | tr -d ' ')" -ge 33 ] || bad+=("JWT_SECRET(32바이트 이상)")
 case "$(get_env VIEW_HASH_SALT)" in ""|change-me-in-production) bad+=("VIEW_HASH_SALT");; esac
+[ "$(get_env TOTP_ENCRYPTION_KEY | wc -c | tr -d ' ')" -ge 45 ] || bad+=("TOTP_ENCRYPTION_KEY(base64 32바이트)")
 [ -n "$(get_env BREVO_API_KEY)$(get_env SMTP_HOST)" ] || bad+=("BREVO_API_KEY 또는 SMTP_HOST")
 [ -n "$(get_env MAIL_FROM)$(get_env SMTP_FROM)" ] || bad+=("MAIL_FROM 또는 SMTP_FROM")
 case "$(get_env APP_BASE_URL)" in ""|*://127.0.0.1*|*://localhost*) bad+=("APP_BASE_URL(메일 링크용 서비스 주소)");; esac

@@ -64,6 +64,12 @@ case "$(get_env VIEW_HASH_SALT)" in
     set_env VIEW_HASH_SALT "$(openssl rand -base64 48 | tr -d '/+=\n')"
     echo "  VIEW_HASH_SALT 가 없거나 기본값이라 새로 생성했습니다" ;;
 esac
+# 운영자 2단계 인증 시크릿 암호화 키(base64 32바이트). 없으면 운영 기동을 거부한다. 없을 때만 만든다.
+# 한 번 만든 키는 바꾸지 말고 백업한다: 잃으면 기존 TOTP 를 복호화할 수 없다(복구 코드로만 로그인).
+if [ -z "$(get_env TOTP_ENCRYPTION_KEY)" ]; then
+  set_env TOTP_ENCRYPTION_KEY "$(openssl rand -base64 32)"
+  echo "  TOTP_ENCRYPTION_KEY 가 없어 새로 생성했습니다. .env 를 안전한 곳에 백업하세요"
+fi
 # 운영은 서버 기동 때 마이그레이션이 적용돼야 한다. 예시 파일의 false 가 그대로 남아 있으면 켠다.
 if [ "$(get_env AUTO_MIGRATE)" != "true" ]; then
   set_env AUTO_MIGRATE true
