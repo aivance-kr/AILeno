@@ -104,6 +104,7 @@ jobs:
       - name: 릴리즈 빌드
         env:
           AINEX_READ_TOKEN: ${{ secrets.AINEX_READ_TOKEN }}
+          AINOTO_DB: ${{ vars.AINOTO_DB }}
         run: |
           set -euo pipefail
           [ -n "$AINEX_READ_TOKEN" ] || { echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1; }
@@ -118,7 +119,10 @@ jobs:
             git config --global "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" "https://github.com/aivance-kr/aivance"
             cargo fetch --locked
             rm -f "$GIT_CONFIG_GLOBAL"'
-          docker exec "$name" cargo build --release --locked --offline -p ainoto
+          # 운영 DB 가 PostgreSQL 이면 저장소 변수 AINOTO_DB=postgres 로 둔다(기본 MySQL/MariaDB).
+          features=""
+          [ "${AINOTO_DB:-mysql}" = "postgres" ] && features="--no-default-features --features postgres"
+          docker exec "$name" cargo build --release --locked --offline -p ainoto $features
           docker cp "$name:/src/target/release/ainoto" ./ainoto
 
       - name: 바이너리 전송
