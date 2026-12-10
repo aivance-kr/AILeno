@@ -165,6 +165,7 @@ async fn main() {
         if let Err(e) = app::services::theme::apply_active(&app.db_handle()).await {
             tracing::warn!(error = %e, "부팅 시 활성 테마 적용 실패: 기본 테마로 시작");
         }
+        app::filters::theme_sync::mark_synced();
         // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
         let scheduler = Scheduler::new()
             .cron("purge_post_views", "0 30 4 * * *", |state| async move {

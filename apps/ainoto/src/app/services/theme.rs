@@ -73,17 +73,20 @@ pub fn validate_zip(bytes: &[u8]) -> Result<ThemeFiles, String> {
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(format!("심볼릭 링크는 허용되지 않습니다: {raw}"));
         }
-        if !seen.insert(name.clone()) {
+        // 대소문자만 다른 이름도 중복으로 본다(대소문자 구분 없는 파일시스템 대비)
+        if !seen.insert(name.to_lowercase()) {
             return Err(format!("중복된 파일입니다: {raw}"));
         }
         let (root, rel) = name.split_once('/').unwrap_or((name.as_str(), ""));
-        let ext = rel
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
+        // 확장자는 소문자만 허용(템플릿 조회가 정확히 일치해야 한다). `.html` 처럼 이름 없는 숨김 파일도 거부
+        let file_name = rel.rsplit('/').next().unwrap_or("");
+        if file_name.starts_with('.') {
+            return Err(format!("숨김 파일은 허용되지 않습니다: {raw}"));
+        }
+        let ext = rel.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
         let is_view = match root {
             "views" if !rel.is_empty() && ext == "html" => true,
-            "public" if !rel.is_empty() && PUBLIC_EXTS.contains(&ext.as_str()) => false,
+            "public" if !rel.is_empty() && PUBLIC_EXTS.contains(&ext) => false,
             _ => return Err(format!("허용되지 않는 파일입니다: {raw}")),
         };
         // 선언 크기를 믿지 않고 실제로 읽은 바이트를 센다(압축 폭탄 방어)
@@ -122,8 +125,9 @@ pub fn validate_zip(bytes: &[u8]) -> Result<ThemeFiles, String> {
     // 모든 템플릿은 MiniJinja 컴파일을 통과해야 한다
     let mut env = minijinja::Environment::new();
     for (name, data) in &files.views {
-        let src = String::from_utf8(data.clone())
-            .map_err(|_| format!("UTF-8 이 아닌 템플릿입니다: views/{name}"))?;
+        let src = std::str::from_utf8(data)
+            .map_err(|_| format!("UTF-8 이 아닌 템플릿입니다: views/{name}"))?
+            .to_owned();
         env.add_template_owned(name.clone(), src)
             .map_err(|e| format!("템플릿 문법 오류 views/{name}: {e}"))?;
     }
@@ -428,6 +432,48 @@ mod tests {
         v.push(("public/fonts/a.woff2", b"x"));
         v.push(("views/home/index.html", b"<p>{{ 1 }}</p>"));
         assert!(validate_zip(&build(&v)).is_ok());
+    }
+
+    #[test]
+    fn rejects_uppercase_extensions() {
+        for bad in [
+            ("views/home/index.HTML", &b"x"[..]),
+            ("views/home/index.Html", b"x"),
+            ("public/css/extra.CSS", b"x"),
+            ("public/img/a.PNG", b"x"),
+        ] {
+            assert!(
+                validate_zip(&build(&with(bad))).is_err(),
+                "{} 허용됨",
+                bad.0
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_hidden_and_empty_stem_names() {
+        for bad in [
+            "views/.html",
+            "views/home/.html",
+            "public/.css",
+            "public/css/.hidden.css",
+        ] {
+            assert!(
+                validate_zip(&build(&with((bad, b"x")))).is_err(),
+                "{bad} 허용됨"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_case_insensitive_duplicates() {
+        let mut v = minimal();
+        v.push(("views/home/index.html", b"a"));
+        v.push(("views/home/Index.html", b"b"));
+        assert!(validate_zip(&build(&v)).is_err());
+        let mut v = minimal();
+        v.push(("public/css/Style.css", b"b"));
+        assert!(validate_zip(&build(&v)).is_err());
     }
 
     #[test]

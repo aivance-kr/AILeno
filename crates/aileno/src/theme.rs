@@ -46,7 +46,16 @@ fn excluded(name: &str) -> bool {
 /// 오버레이에서 템플릿 소스를 찾는다. 제외 이름·`..`·없는 파일이면 `None`.
 pub fn overlay_source(name: &str) -> Option<String> {
     let name = name.replace('\\', "/");
-    if excluded(&name) || name.starts_with('/') || name.split('/').any(|s| s == "..") {
+    if name.starts_with('/') || name.split('/').any(|s| s == "..") {
+        return None;
+    }
+    // "./admin/x.html", "layouts//admin.html" 같은 우회를 막으려고 정규화한 뒤 제외 판정한다
+    let name = name
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if name.is_empty() || excluded(&name) {
         return None;
     }
     let ov = STATE.read().unwrap_or_else(|e| e.into_inner()).1.clone()?;
@@ -64,8 +73,17 @@ pub fn overlay_source(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// 테스트가 패닉해도 전역 오버레이를 비운다.
+    struct ResetOverlay;
+    impl Drop for ResetOverlay {
+        fn drop(&mut self) {
+            set_overlay(None);
+        }
+    }
+
     #[test]
     fn overlay_lifecycle() {
+        let _reset = ResetOverlay;
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("layouts")).unwrap();
         std::fs::write(dir.path().join("layouts/base.html"), "THEME").unwrap();
@@ -84,6 +102,16 @@ mod tests {
         assert_eq!(overlay_source("layouts/admin.html"), None);
         assert_eq!(overlay_source("admin/x.html"), None);
         assert_eq!(overlay_source("../x"), None);
+        assert_eq!(overlay_source("./admin/x.html"), None);
+        assert_eq!(overlay_source("layouts/./admin.html"), None);
+        assert_eq!(overlay_source("layouts//admin.html"), None);
+        assert_eq!(overlay_source("admin//x.html"), None);
+        assert_eq!(overlay_source("/layouts/base.html"), None);
+        assert_eq!(overlay_source(""), None);
+        assert_eq!(
+            overlay_source("./layouts//base.html").as_deref(),
+            Some("THEME")
+        );
         assert_eq!(overlay_source("nope.html"), None);
 
         let g = generation();
