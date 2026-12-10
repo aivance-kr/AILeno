@@ -100,10 +100,14 @@ bash "$root/deploy/deploy-ainoto.sh"
 
 echo "▶ 4/5 첫 운영자 시드"
 if [ -n "$(get_env ADMIN_SEED_EMAIL)" ] && [ -n "$(get_env ADMIN_SEED_PASSWORD)" ]; then
-  # CLI 는 시더가 실패해도 종료 코드가 0 이라 시더가 찍는 '생성 완료' 로만 성공을 인정한다('시딩 완료' 는 건너뛴 경우에도 찍힘).
-  seed_out="$(cd "$app" && "$root/bin/ainoto" db:seed AdminSeeder 2>&1)" || true
+  # 실패는 종료 코드로 판단하고, 건너뜀(이미 있는 이메일)은 시더가 찍는 문구로 구분한다.
+  seed_rc=0
+  seed_out="$(cd "$app" && "$root/bin/ainoto" db:seed AdminSeeder 2>&1)" || seed_rc=$?
   echo "$seed_out" | sed 's/^/  /'
-  if echo "$seed_out" | grep -q "운영자 계정 생성 완료"; then
+  if [ "$seed_rc" -ne 0 ]; then
+    echo "ERROR: 운영자 시드 실패(종료 코드 $seed_rc). 위 메시지를 확인하고 .env 를 고친 뒤 다시 실행하세요" >&2
+    exit 1
+  elif echo "$seed_out" | grep -q "운영자 계정 생성 완료"; then
     set_env ADMIN_SEED_PASSWORD ""
     echo "  .env 의 ADMIN_SEED_PASSWORD 를 지웠습니다"
   elif echo "$seed_out" | grep -q "이미 존재하는 이메일"; then

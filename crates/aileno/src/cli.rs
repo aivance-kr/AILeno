@@ -647,7 +647,8 @@ async fn connect_db() -> Option<MySqlPool> {
         Ok(pool) => Some(pool),
         Err(e) => {
             eprintln!("❌ DB 연결 실패: {e}");
-            None
+            // 스크립트(배포·설치)가 실패를 알 수 있도록 비정상 종료한다
+            std::process::exit(1);
         }
     }
 }
@@ -657,7 +658,10 @@ async fn run_migrate() {
     println!("🔄 마이그레이션 실행 중...");
     match resources::migrator().run(&db).await {
         Ok(()) => println!("✅ 모든 마이그레이션이 최신 상태입니다."),
-        Err(e) => eprintln!("❌ 마이그레이션 실패: {e}"),
+        Err(e) => {
+            eprintln!("❌ 마이그레이션 실패: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -676,11 +680,14 @@ async fn run_db_seed(name: &str) {
     println!("🌱 시더 실행 중: {name}...");
     let Some(seeder) = resources::seeder() else {
         eprintln!("❌ 시더가 등록되지 않았습니다 (resources::register 의 seeder).");
-        return;
+        std::process::exit(1);
     };
     match seeder(name, &db).await {
         Ok(()) => println!("✅ 시딩 완료!"),
-        Err(e) => eprintln!("❌ 시딩 실패: {e}"),
+        Err(e) => {
+            eprintln!("❌ 시딩 실패: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
