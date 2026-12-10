@@ -69,6 +69,12 @@ if [ "$(get_env AUTO_MIGRATE)" != "true" ]; then
   set_env AUTO_MIGRATE true
   echo "  AUTO_MIGRATE 를 true 로 설정했습니다"
 fi
+# 메일의 인증·재설정 링크가 이 값으로 만들어진다. 비었거나 로컬 주소면 받는 사람이 열 수 없으니 도메인으로 바꾼다.
+case "$(get_env APP_BASE_URL)" in
+  ""|*://127.0.0.1*|*://localhost*)
+    set_env APP_BASE_URL "https://$DOMAIN"
+    echo "  APP_BASE_URL 이 없거나 로컬 주소라 https://$DOMAIN 으로 설정했습니다" ;;
+esac
 missing=()
 case "$(get_env DATABASE_URL)" in ""|*root:password@*) missing+=("DATABASE_URL (AINoto 전용 DB, 미리 생성)");; esac
 [ -n "$(get_env BREVO_API_KEY)$(get_env SMTP_HOST)" ] || missing+=("BREVO_API_KEY (또는 SMTP_HOST)")

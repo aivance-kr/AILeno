@@ -172,6 +172,9 @@ impl JobQueue {
              ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
         )
         .bind(limit as u64)
+        // 구문을 캐시하지 않는다: MySQL 8.0 은 재사용한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행
+        // 시각으로 굳혀, 부팅 뒤 투입한 작업이 재시작 전까지 점유되지 않는다.
+        .persistent(false)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -564,6 +567,38 @@ mod tests {
             .into_router();
 
         wait_until(|| async { RESTART_RUNS.load(Ordering::SeqCst) == 7 }).await;
+    }
+
+    static LATE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Serialize, Deserialize)]
+    struct LateJob;
+
+    #[async_trait]
+    impl Job for LateJob {
+        fn name() -> &'static str {
+            "LateJob"
+        }
+        async fn handle(&self, _state: &AppState) -> Result<(), String> {
+            LATE_RUNS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// 워커가 이미 몇 번 폴링한 뒤에 투입한 작업도 실행돼야 한다.
+    /// MySQL 8.0 은 캐시한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행 시각으로 굳힐 수 있다.
+    #[tokio::test]
+    async fn job_dispatched_after_worker_has_polled_still_runs() {
+        let Some(db) = test_db().await else { return };
+        let app = App::with_pool(AppConfig::get(), db.pool.clone());
+        let queue = app.queue_handle();
+        let _router = app.into_router();
+
+        // 풀의 연결들이 점유 조회를 먼저 실행하고, 초(second)가 바뀌도록 기다린다
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        queue.try_dispatch(LateJob).await.unwrap();
+
+        wait_until(|| async { LATE_RUNS.load(Ordering::SeqCst) == 1 }).await;
     }
 
     static RETRY_RUNS: AtomicUsize = AtomicUsize::new(0);
