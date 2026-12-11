@@ -85,8 +85,8 @@ async fn skipped_paths_and_methods_are_not_recorded() {
         c.get("/public/css/style.css").await;
         c.get("/admin/login").await;
         c.get("/api/v1/boards").await;
-        c.post("/login", &[("email", "a@b.dev"), ("password", "x")])
-            .await;
+        // POST 는 방문이 아니다(`post()` 는 CSRF 토큰용 GET 이 끼므로 쓰지 않는다)
+        c.post_no_csrf("/login").await;
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM page_visits").await, 0);
     })
     .await;
