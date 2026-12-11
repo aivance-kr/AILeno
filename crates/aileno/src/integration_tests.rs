@@ -60,6 +60,9 @@ const TABLE_EXISTS_SQL: &str = "SELECT COUNT(*) FROM information_schema.tables \
 const TABLE_EXISTS_SQL: &str = "SELECT COUNT(*) FROM information_schema.tables \
      WHERE table_schema = current_schema() AND table_name = ?";
 
+const VG_VIEW: &str =
+    "{{ vg_test }}|{% if site is defined %}{{ site.x }}{% endif %}|{{ flash.success or '' }}|{% if csrf_token() %}tok{% endif %}";
+
 const FORM_VIEW: &str = r#"<form method="POST" action="/form">{{ csrf_field() | safe }}
 <input name="title" value="{{ old('title') }}">
 {% if errors.title %}<small class="error">{{ errors.title }}</small>{% endif %}
@@ -102,6 +105,14 @@ impl Filter for AuthFilter {
         }
         Ok(())
     }
+}
+
+async fn vg_page(ctx: Ctx) -> AppResult {
+    ctx.view("vg.html", context! {})
+}
+
+async fn vg_override_page(ctx: Ctx) -> AppResult {
+    ctx.view("vg.html", context! { vg_test => "컨트롤러" })
 }
 
 async fn form_page(ctx: Ctx) -> AppResult {
@@ -238,6 +249,7 @@ impl TempViews {
         fs::create_dir_all(&dir).expect("임시 뷰 폴더 생성 실패");
         fs::write(dir.join("form.html"), FORM_VIEW).expect("뷰 작성 실패");
         fs::write(dir.join("items.html"), ITEMS_VIEW).expect("뷰 작성 실패");
+        fs::write(dir.join("vg.html"), VG_VIEW).expect("뷰 작성 실패");
         Self(dir)
     }
 }
@@ -265,6 +277,8 @@ async fn spawn_app() -> Option<TestApp> {
         .global_filter(CsrfFilter::boxed())
         .get("/", form_page)
         .get("/form", form_page)
+        .get("/vg", vg_page)
+        .get("/vg-override", vg_override_page)
         .post("/form", form_submit)
         .post("/register", register)
         .post("/login", login)
@@ -890,4 +904,27 @@ async fn security_headers_cover_pages_and_probes_and_session_cookie_is_hardened(
     let cookie = session_cookie.expect("세션 쿠키");
     assert!(cookie.contains("httponly"), "{cookie}");
     assert!(cookie.contains("samesite=strict"), "{cookie}");
+}
+
+/// 전역 뷰 값은 프로세스 공유라 이 테스트만 쓰는 키(`vg_test`, `site`)로 검증한다
+#[tokio::test]
+async fn view_globals_are_injected_and_overridable() {
+    use crate::view_globals;
+    let mut app = app!();
+    view_globals::set("vg_test", minijinja::Value::from("전역"));
+    view_globals::set("site", minijinja::Value::from_serialize(json!({ "x": 1 })));
+    // 프레임워크 값(flash)은 전역 값으로 덮을 수 없다
+    view_globals::set("flash", minijinja::Value::from("가짜"));
+
+    let res = app.client.get("/vg").await;
+    assert_eq!(res.text(), "전역|1||tok");
+    // 컨트롤러가 넘긴 값이 전역 값을 이긴다
+    let res = app.client.get("/vg-override").await;
+    assert_eq!(res.text(), "컨트롤러|1||tok");
+
+    view_globals::remove("vg_test");
+    view_globals::remove("site");
+    view_globals::remove("flash");
+    let res = app.client.get("/vg").await;
+    assert_eq!(res.text(), "|||tok");
 }

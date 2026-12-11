@@ -244,3 +244,8 @@ Themes swap templates and static assets at runtime without a restart. The overla
 - `ThemeSyncFilter::with_db(app.db_handle())` is a global filter that re-syncs at most every 5 s (2 s timeout, skips `/public/`, failure only warns) so other instances follow an activation.
 - Tests that change the overlay must hold the exclusive `APP_LOCK` write guard (the overlay is global); other DB tests take the read guard.
 
+### ⑫ App-registered view globals (`crates/aileno/src/view_globals.rs`, AINoto issue #153)
+
+- `view_globals::set(name, minijinja::Value)`, `remove(name)` and `all()` keep process-global values that `Ctx::view` merges into every render (also the overlay-free fallback render). Order: `app_name` default → globals → framework values (`errors`, `flash`, `csrf_*`, `old`) → controller data. So a global can replace `app_name`, but not framework values, and a controller still wins.
+- State is per process; with several instances the app must re-sync from its own store (AINoto: `services::site` + `SiteSyncFilter`, same pattern as the theme overlay).
+- Tests that set globals touch shared state: take the exclusive `APP_LOCK` write guard and clear the globals afterwards.

@@ -394,7 +394,7 @@ impl Ctx {
 
     // ── 응답 ──
 
-    /// MiniJinja 뷰 렌더링. `errors`, `old()`, `flash`, `csrf_field()`, `csrf_token()`, `app_name`이 자동 주입된다.
+    /// MiniJinja 뷰 렌더링. `errors`, `old()`, `flash`, `csrf_field()`, `csrf_token()`, `app_name`, 앱이 `view_globals::set` 으로 등록한 전역 값이 자동 주입된다.
     pub fn view<S: Serialize>(&self, template: &str, data: S) -> AppResult {
         let sh = &self.shared;
         let (t1, t2) = (sh.csrf.clone(), sh.csrf.clone());
@@ -405,6 +405,10 @@ impl Ctx {
             "app_name".into(),
             Value::from(AppConfig::get().app_name.clone()),
         );
+        // 앱이 등록한 전역 값. 아래 프레임워크 값(errors·flash·csrf_*·old)이 이 값을 덮는다
+        for (name, value) in crate::view_globals::all() {
+            vars.insert(name, value);
+        }
         vars.insert("errors".into(), Value::from_serialize(&sh.errors));
         vars.insert(
             "flash".into(),
