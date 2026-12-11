@@ -13,7 +13,7 @@ use crate::{
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
     session_file::FileSessionStore,
     session_redis::RedisSessionStore,
-    session_store::MySqlSessionStore,
+    session_store::DbSessionStore,
     upload::UploadedFile,
     validation::Validator,
     worker::{spawn_worker, Job, JobQueue, Scheduler},
@@ -34,7 +34,7 @@ use axum::{
 use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
-use sqlx::mysql::MySqlPoolOptions;
+use sqlx::pool::PoolOptions;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -764,9 +764,11 @@ pub struct App {
 
 impl App {
     pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
-        let db = MySqlPoolOptions::new()
+        let url = config.require_database_url();
+        crate::dialect::check_url_scheme(url).map_err(|e| sqlx::Error::Configuration(e.into()))?;
+        let db = PoolOptions::<crate::db::Db>::new()
             .max_connections(config.db_max_connections)
-            .connect(config.require_database_url())
+            .connect(url)
             .await?;
 
         if config.auto_migrate {
@@ -1037,12 +1039,12 @@ impl App {
                 self.into_router_with_store(MemoryStore::default())
             }
             SessionDriver::Mysql => {
-                let store = MySqlSessionStore::new(self.state.db.clone());
+                let store = DbSessionStore::new(self.state.db.clone());
                 if let Err(e) = store.ensure_table().await {
                     tracing::error!(error = %e, "sessions 테이블 준비 실패");
                     std::process::exit(1);
                 }
-                tracing::info!("세션 저장소: mysql (sessions 테이블)");
+                tracing::info!("세션 저장소: database (sessions 테이블)");
                 let cleanup = store.clone();
                 spawn_session_cleanup(move || {
                     let store = cleanup.clone();
@@ -1121,7 +1123,7 @@ mod route_list_tests {
 
     #[tokio::test]
     async fn lists_routes_with_prefixes_and_filters_in_run_order() {
-        let db = DbPool::connect_lazy("mysql://localhost/unused").unwrap();
+        let db = DbPool::connect_lazy(&crate::dialect::dummy_url("unused")).unwrap();
         let app = App::with_pool(AppConfig::init(), db)
             .get("/", page)
             .group("/admin", &[Outer::boxed()], |g| {

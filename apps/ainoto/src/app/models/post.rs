@@ -12,6 +12,8 @@ pub struct Post {
     /// sanitize 된 HTML
     pub content: String,
     pub summary: String,
+    /// 글별 검색·공유용 설명. `None`/빈 값이면 `summary` 로 대체한다
+    pub meta_description: Option<String>,
     pub thumbnail_file_id: Option<i64>,
     pub view_count: i32,
     pub comment_count: i32,
@@ -21,6 +23,8 @@ pub struct Post {
     pub is_secret: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 휴지통에 들어간 시각. `None` 이면 활성 글
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 impl Model for Post {

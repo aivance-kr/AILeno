@@ -1,13 +1,14 @@
 //! 게시글 글쓰기·수정·삭제 (이슈 #76, TRD §6.4·§6.5).
 //! 권한 판정은 `policy` 로만 한다: 글쓰기 `can_write`, 수정·삭제 `can_edit`(작성자·운영자).
 
-use super::board::{load_board, NOT_FOUND_POST};
+use super::board::{load_board, not_found_counted, NOT_FOUND_POST};
+use crate::app::jobs::index_now::{self, IndexNowJob};
 use crate::app::models::{board::Board, post::Post};
 use crate::app::services::{
     board_url::ListQuery,
     policy::{self, Viewer},
     post_write::{self, PostInput},
-    upload,
+    seo, spam, upload,
 };
 use crate::framework::core::{AppError, AppResult, Ctx};
 use crate::framework::db::Model;
@@ -17,20 +18,26 @@ struct FormValues {
     title: String,
     content: String,
     tags: String,
+    meta_description: String,
     is_notice: bool,
     is_secret: bool,
 }
 
 async fn load_post(ctx: &Ctx, board: &Board) -> Result<Post, AppError> {
-    let id: i64 = ctx
+    let id = ctx
         .param("id")
-        .and_then(|v| v.parse().ok())
-        .filter(|id| *id > 0)
-        .ok_or(NOT_FOUND_POST)?;
-    Ok(Post::find(&ctx.db, id)
-        .await?
-        .filter(|p| p.board_id == board.id)
-        .ok_or(NOT_FOUND_POST)?)
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|id| *id > 0);
+    let post = match id {
+        Some(id) => Post::find(&ctx.db, id)
+            .await?
+            .filter(|p| p.board_id == board.id && p.deleted_at.is_none()),
+        None => None,
+    };
+    match post {
+        Some(p) => Ok(p),
+        None => Err(not_found_counted(ctx, NOT_FOUND_POST).await),
+    }
 }
 
 async fn render_form(
@@ -42,7 +49,13 @@ async fn render_form(
     v: FormValues,
     error: Option<String>,
 ) -> AppResult {
-    let is_admin = matches!(policy::viewer(ctx).await, Viewer::Admin(_));
+    let viewer = policy::viewer(ctx).await;
+    let is_admin = matches!(viewer, Viewer::Admin(_));
+    let captcha_question = if spam::needs_captcha(ctx, viewer).await? {
+        Some(spam::issue_captcha(ctx).await?)
+    } else {
+        None
+    };
     let attachment_count = match post_id {
         Some(id) => upload::attachment_count(&ctx.db, id).await?,
         None => 0,
@@ -57,9 +70,11 @@ async fn render_form(
             title => v.title,
             content => v.content,
             tags => v.tags,
+            meta_description => v.meta_description,
             is_notice => v.is_notice,
             is_secret => v.is_secret,
             is_admin,
+            captcha_question,
             attachment_count,
             form_error => error,
             cancel_url => format!("/b/{}{}", board.slug, lq.to_query()),
@@ -73,6 +88,7 @@ fn form_values(ctx: &Ctx) -> FormValues {
         title: get("title"),
         content: get("content"),
         tags: get("tags"),
+        meta_description: get("meta_description"),
         is_notice: ctx.post("is_notice").is_some(),
         is_secret: ctx.post("is_secret").is_some(),
     }
@@ -80,18 +96,23 @@ fn form_values(ctx: &Ctx) -> FormValues {
 
 /// 폼 입력 → 저장할 값. 실패하면 사용자에게 보일 메시지.
 /// 공지 체크박스는 운영자 입력만 반영한다(`is_admin`). 그 외에는 `None` 으로 기존 값을 유지한다.
-fn build_input(ctx: &Ctx, is_admin: bool) -> Result<PostInput, (String, FormValues)> {
+fn build_input(ctx: &Ctx, is_admin: bool) -> Result<PostInput, Box<(String, FormValues)>> {
     let get = |k: &str| ctx.post(k).map(String::as_str).unwrap_or("");
     let values = || FormValues {
         title: get("title").to_string(),
         content: get("content").to_string(),
         tags: get("tags").to_string(),
+        meta_description: get("meta_description").to_string(),
         is_notice: ctx.post("is_notice").is_some(),
         is_secret: ctx.post("is_secret").is_some(),
     };
-    let tags = post_write::parse_tags(get("tags")).map_err(|e| (e, values()))?;
-    let mut input =
-        PostInput::build(get("title"), get("content"), tags).map_err(|e| (e, values()))?;
+    let tags = post_write::parse_tags(get("tags")).map_err(|e| Box::new((e, values())))?;
+    let meta = post_write::parse_meta_description(get("meta_description"))
+        .map_err(|e| Box::new((e, values())))?;
+    let mut input = PostInput::build(get("title"), get("content"), tags)
+        .map_err(|e| Box::new((e, values())))?;
+    // 업로드 테마의 write.html 에 검색 설명 항목이 없으면 키 자체가 오지 않는다. 그때는 기존 값을 유지한다.
+    input.meta_description = ctx.post("meta_description").is_some().then_some(meta);
     // 비밀글은 운영자 전용이 아니다. 호출 전에 `can_write`/`can_edit` 를 통과한 사용자면 설정한다.
     // 업로드 테마의 write.html 에는 비밀글 항목이 없을 수 있다. 그때 `false` 로 읽으면 비밀글이 공개되므로,
     // 항목이 있는 폼(`secret_field`)이거나 체크된 값이 온 경우에만 반영하고 아니면 기존 값을 유지한다.
@@ -137,6 +158,23 @@ async fn save_attachments(ctx: &Ctx, post_id: i64, user_id: i64) {
     }
 }
 
+/// 공개 글이면 IndexNow 제출 작업을 큐에 넣는다(이슈 #132). 키 미설정·비공개 글은 건너뛰며,
+/// 큐 저장 실패는 `dispatch` 가 로그만 남겨 글 저장을 막지 않는다.
+async fn submit_index_now(ctx: &Ctx, board: &Board, post_id: i64) {
+    if board.perm_read != "all" || index_now::key().is_none() {
+        return;
+    }
+    match Post::find(&ctx.db, post_id).await {
+        Ok(Some(post)) if index_now::is_public(board, &post) => {
+            ctx.dispatch(IndexNowJob { post_id }).await
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, post_id, "IndexNow 대상 글 조회 실패"),
+    }
+}
+
+const CAPTCHA_ERROR: &str = "자동가입 방지 답이 올바르지 않습니다.";
+
 pub async fn write_form(ctx: Ctx) -> AppResult {
     let board = load_board(&ctx).await?;
     let viewer = policy::viewer(&ctx).await;
@@ -152,6 +190,7 @@ pub async fn write_form(ctx: Ctx) -> AppResult {
         title: String::new(),
         content: String::new(),
         tags: String::new(),
+        meta_description: String::new(),
         is_notice: false,
         is_secret: false,
     };
@@ -169,9 +208,31 @@ pub async fn store(ctx: Ctx) -> AppResult {
     let (Viewer::Member(uid) | Viewer::Admin(uid)) = viewer else {
         return Err(policy::denied(viewer, &action));
     };
+    // 허니팟: 봇에게 알려 주지 않도록 성공한 것처럼 돌려보낸다
+    if spam::honeypot_tripped(&ctx) {
+        ctx.session
+            .set_flashdata("success", "글을 등록했습니다.")
+            .await?;
+        return ctx.redirect(&format!("/b/{}{}", board.slug, lq.with_page(1).to_query()));
+    }
+    if spam::needs_captcha(&ctx, viewer).await? && !spam::verify_captcha(&ctx).await? {
+        return render_form(
+            &ctx,
+            &board,
+            &lq,
+            &action,
+            None,
+            form_values(&ctx),
+            Some(CAPTCHA_ERROR.into()),
+        )
+        .await;
+    }
     let input = match build_input(&ctx, matches!(viewer, Viewer::Admin(_))) {
         Ok(i) => i,
-        Err((msg, v)) => return render_form(&ctx, &board, &lq, &action, None, v, Some(msg)).await,
+        Err(boxed) => {
+            let (msg, v) = *boxed;
+            return render_form(&ctx, &board, &lq, &action, None, v, Some(msg)).await;
+        }
     };
     if let Some(msg) = notice_limit_error(&ctx, &board, None, &input).await? {
         return render_form(
@@ -199,6 +260,8 @@ pub async fn store(ctx: Ctx) -> AppResult {
     }
     let post_id = post_write::create_post(&ctx.db, board.id, uid, &input).await?;
     save_attachments(&ctx, post_id, uid).await;
+    seo::forget_caches(&ctx).await;
+    submit_index_now(&ctx, &board, post_id).await;
     ctx.session
         .set_flashdata("success", "글을 등록했습니다.")
         .await?;
@@ -215,7 +278,7 @@ pub async fn edit_form(ctx: Ctx) -> AppResult {
     if !policy::can_edit(&post, viewer) {
         return Err(policy::denied(viewer, &action));
     }
-    let tags: Vec<String> = sqlx::query_scalar(
+    let tags: Vec<String> = crate::framework::dialect::query_scalar(
         "SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id \
          WHERE pt.post_id = ? ORDER BY t.name",
     )
@@ -226,6 +289,7 @@ pub async fn edit_form(ctx: Ctx) -> AppResult {
         title: post.title.clone(),
         content: post.content.clone(),
         tags: tags.join(", "),
+        meta_description: post.meta_description.clone().unwrap_or_default(),
         is_notice: post.is_notice,
         is_secret: post.is_secret,
     };
@@ -241,10 +305,29 @@ pub async fn update(ctx: Ctx) -> AppResult {
     if !policy::can_edit(&post, viewer) {
         return Err(policy::denied(viewer, &action));
     }
+    if spam::honeypot_tripped(&ctx) {
+        ctx.session
+            .set_flashdata("success", "글을 수정했습니다.")
+            .await?;
+        return ctx.redirect(&format!("/b/{}/{}{}", board.slug, post.id, lq.to_query()));
+    }
+    if spam::needs_captcha(&ctx, viewer).await? && !spam::verify_captcha(&ctx).await? {
+        return render_form(
+            &ctx,
+            &board,
+            &lq,
+            &action,
+            Some(post.id),
+            form_values(&ctx),
+            Some(CAPTCHA_ERROR.into()),
+        )
+        .await;
+    }
     let input = match build_input(&ctx, matches!(viewer, Viewer::Admin(_))) {
         Ok(i) => i,
-        Err((msg, v)) => {
-            return render_form(&ctx, &board, &lq, &action, Some(post.id), v, Some(msg)).await
+        Err(boxed) => {
+            let (msg, v) = *boxed;
+            return render_form(&ctx, &board, &lq, &action, Some(post.id), v, Some(msg)).await;
         }
     };
     if let Some(msg) = notice_limit_error(&ctx, &board, Some(post.id), &input).await? {
@@ -275,6 +358,8 @@ pub async fn update(ctx: Ctx) -> AppResult {
     // 이미지 연결은 글 작성자 기준(운영자가 고쳐도 작성자 파일만 연결)
     post_write::update_post(&ctx.db, post.id, post.user_id, &input).await?;
     save_attachments(&ctx, post.id, post.user_id).await;
+    seo::forget_caches(&ctx).await;
+    submit_index_now(&ctx, &board, post.id).await;
     ctx.session
         .set_flashdata("success", "글을 수정했습니다.")
         .await?;
@@ -293,9 +378,10 @@ pub async fn delete(ctx: Ctx) -> AppResult {
             &format!("/b/{}/{}{}", board.slug, post.id, lq.to_query()),
         ));
     }
-    post_write::delete_post(&ctx.db, post.id).await?;
+    post_write::trash_post(&ctx.db, post.id).await?;
+    seo::forget_caches(&ctx).await;
     ctx.session
-        .set_flashdata("success", "글을 삭제했습니다.")
+        .set_flashdata("success", "휴지통으로 이동했습니다.")
         .await?;
     ctx.redirect(&format!("/b/{}{}", board.slug, lq.to_query()))
 }

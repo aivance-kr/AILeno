@@ -8,7 +8,8 @@ mod resources;
 pub use aileno as framework;
 
 use app::filters::{
-    admin_filter::AdminFilter, auth_filter::AuthFilter, theme_sync::ThemeSyncFilter,
+    admin_filter::AdminFilter, admin_log::AdminLogFilter, auth_filter::AuthFilter,
+    ip_block::IpBlockFilter, theme_sync::ThemeSyncFilter,
 };
 use framework::{
     config::AppConfig,
@@ -20,12 +21,19 @@ use framework::{
 };
 
 /// 라우트·전역 필터 등록. 서버와 `cargo spark routes`가 함께 사용하므로 부수효과를 두지 않는다.
-fn routes(app: App, _config: &AppConfig) -> App {
+fn routes(app: App, config: &AppConfig) -> App {
     let auth = AuthFilter::with_db(app.db_handle());
     let admin = AdminFilter::with_db(app.db_handle());
+    let admin_log = AdminLogFilter::with_db(app.db_handle());
+    let ip_block =
+        IpBlockFilter::with_db_cache(app.db_handle(), app.cache_handle(), config.trust_proxy);
     let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
     let theme_sync = ThemeSyncFilter::with_db(app.db_handle());
-    app.register_job::<app::jobs::send_mail::SendMailJob>()
+    let app = app
+        .register_job::<app::jobs::send_mail::SendMailJob>()
+        .register_job::<app::jobs::index_now::IndexNowJob>()
+        // 차단 IP·스캐너 경로는 속도 제한보다 먼저 막는다(이슈 #125)
+        .global_filter(ip_block)
         .global_filter(rate_limit)
         .global_filter(CsrfFilter::boxed())
         // 다른 인스턴스가 바꾼 활성 테마를 최대 5초 안에 따라간다(이슈 #116)
@@ -57,15 +65,37 @@ fn routes(app: App, _config: &AppConfig) -> App {
                 .post("/withdraw", m::withdraw)
         })
         // 운영자 로그인·대시보드 (이슈 #79). `/admin/login` 은 AdminFilter 가 통과시킨다
-        .group("/admin", &[admin], |g| {
+        // 로그 필터는 AdminFilter 뒤라 인증을 통과한 요청만 기록한다(이슈 #123)
+        .group("/admin", &[admin, admin_log], |g| {
             use app::controllers::{
-                admin as a, admin_auth as aa, admin_board as ab, admin_member as am,
-                admin_plugin as ap, admin_theme as at,
+                admin as a, admin_auth as aa, admin_blocked_ip as abi, admin_board as ab,
+                admin_comment as ac, admin_log as al, admin_member as am, admin_plugin as ap,
+                admin_post as apo, admin_theme as at, admin_totp as at2, admin_trash as atr,
+                admin_word as aw,
             };
             g.get("/", a::index)
                 .get("/login", aa::login_form)
                 .post("/login", aa::login)
                 .post("/logout", aa::logout)
+                // 2단계 인증 (이슈 #124). `/login/totp` 는 AdminFilter 가 통과시킨다
+                .get("/login/totp", at2::login_form)
+                .post("/login/totp", at2::login_verify)
+                .get("/totp/setup", at2::setup_form)
+                .post("/totp/setup", at2::setup_confirm)
+                .post("/totp/recovery-codes", at2::regenerate_codes)
+                .post("/totp/disable", at2::disable)
+                // 댓글 승인 (이슈 #122)
+                .get("/comments", ac::index)
+                .post("/comments/:id/approve", ac::approve)
+                .post("/comments/:id/reject", ac::reject)
+                // IP 차단 (이슈 #125)
+                .get("/blocked-ips", abi::index)
+                .post("/blocked-ips", abi::store)
+                .post("/blocked-ips/:id/delete", abi::delete)
+                // 댓글 금칙어 관리 (이슈 #122 후속)
+                .get("/words", aw::index)
+                .post("/words", aw::store)
+                .post("/words/:id/delete", aw::delete)
                 // 게시판 관리 (이슈 #80). 정적 경로(/boards/new)가 `:id` 보다 우선한다
                 .get("/boards", ab::index)
                 .get("/boards/new", ab::create_form)
@@ -74,6 +104,9 @@ fn routes(app: App, _config: &AppConfig) -> App {
                 .post("/boards/:id", ab::update)
                 .get("/boards/:id/delete", ab::delete_form)
                 .post("/boards/:id/delete", ab::delete)
+                // 전체 게시물 통합 조회·강제 삭제 (이슈 #126)
+                .get("/posts", apo::index)
+                .post("/posts/:id/delete", apo::delete)
                 // 회원 관리 (이슈 #81)
                 .get("/members", am::index)
                 .get("/members/:id", am::show)
@@ -95,8 +128,22 @@ fn routes(app: App, _config: &AppConfig) -> App {
                 .post("/themes", at::upload)
                 .post("/themes/:id/activate", at::activate)
                 .post("/themes/:id/delete", at::delete)
+                // 휴지통 (이슈 #121)
+                .get("/trash", atr::index)
+                .post("/trash/posts/:id/restore", atr::restore_post)
+                .post("/trash/posts/:id/delete", atr::delete_post)
+                .post("/trash/comments/:id/restore", atr::restore_comment)
+                .post("/trash/comments/:id/delete", atr::delete_comment)
+                // 활동 로그 (이슈 #123). 읽기 전용
+                .get("/logs", al::index)
         })
         // 게시판 목록·상세 (이슈 #75). 정적 경로(/b/:slug/write 등)가 `:id` 보다 우선한다
+        // 검색엔진·구독용 (이슈 #130). 공개 글만 낸다
+        .get("/sitemap.xml", app::controllers::seo::sitemap)
+        .get("/robots.txt", app::controllers::seo::robots)
+        .get("/feed", app::controllers::seo::feed)
+        .get("/llms.txt", app::controllers::seo::llms)
+        .get("/og/:file", app::controllers::seo::og_image)
         .get("/b/:slug", app::controllers::board::index)
         // 글쓰기·수정·삭제 (이슈 #76). 권한(로그인 포함)은 컨트롤러가 policy 로 판정한다
         .get("/b/:slug/write", app::controllers::board_write::write_form)
@@ -118,15 +165,25 @@ fn routes(app: App, _config: &AppConfig) -> App {
         .post("/upload/image", app::controllers::upload::image)
         .get("/files/:id", app::controllers::upload::download)
         .get("/img/:id", app::controllers::upload::image_show)
-        // ci4-board 핵심 읽기 API (이슈 #62)
-        .group("/api/v1", &[], |g| {
-            use app::controllers::board_api as b;
-            g.get("/boards", b::boards)
-                .get("/boards/:slug", b::board_show)
-                .get("/boards/:slug/articles", b::articles)
-                .get("/boards/:slug/articles/:id", b::article_show)
-                .get("/boards/:slug/articles/:id/comments", b::comments)
-        })
+        // 어떤 라우트에도 맞지 않는 요청도 전역 필터(IP 차단)를 거치게 한다(이슈 #125). 정적 경로가 항상 우선한다
+        .get("/*path", app::controllers::not_found::index)
+        .post("/*path", app::controllers::not_found::index);
+    // IndexNow 키 파일 `/{INDEXNOW_KEY}.txt` (이슈 #132). 키가 설정·유효할 때만 등록한다
+    let app = match app::jobs::index_now::key() {
+        Some(key) => app.get(&format!("/{key}.txt"), app::controllers::seo::indexnow_key),
+        None => app,
+    };
+    // ci4-board 핵심 읽기 API (이슈 #62). 레거시 CI4 `tb_*` MySQL 테이블 전용이라 PostgreSQL 빌드에서는 뺀다.
+    #[cfg(feature = "mysql")]
+    let app = app.group("/api/v1", &[], |g| {
+        use app::controllers::board_api as b;
+        g.get("/boards", b::boards)
+            .get("/boards/:slug", b::board_show)
+            .get("/boards/:slug/articles", b::articles)
+            .get("/boards/:slug/articles/:id", b::article_show)
+            .get("/boards/:slug/articles/:id/comments", b::comments)
+    });
+    app
 }
 
 #[tokio::main]
@@ -146,6 +203,11 @@ async fn main() {
             app::services::view_count::check_salt(is_prod, &app::services::view_count::salt())
         {
             tracing::error!(error = %e, "조회수 salt 설정 오류");
+            std::process::exit(1);
+        }
+        // TOTP 시크릿 암호화 키: production 에서 없거나 32바이트가 아니면 부팅 거부
+        if let Err(e) = app::services::admin_totp::check_key(is_prod) {
+            tracing::error!(error = %e, "TOTP 암호화 키 설정 오류");
             std::process::exit(1);
         }
         // 업로드된 Wasm 플러그인 로드(feature 가 꺼져 있으면 내장 플러그인만). routes() 는 부수효과 금지라 여기서 한다
@@ -179,6 +241,20 @@ async fn main() {
                 match app::services::upload::purge_orphan_files(&state.db).await {
                     Ok(n) => tracing::info!(deleted = n, "미연결 파일 정리 완료"),
                     Err(e) => tracing::warn!(error = %e, "미연결 파일 정리 실패"),
+                }
+            })
+            .cron("purge_trash", "0 0 5 * * *", |state| async move {
+                match app::services::trash_admin::purge_trash(&state.db).await {
+                    Ok((posts, comments)) => {
+                        tracing::info!(posts, comments, "휴지통 자동 비움 완료")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "휴지통 자동 비움 실패"),
+                }
+            })
+            .cron("purge_admin_logs", "0 15 5 * * *", |state| async move {
+                match app::services::admin_log::purge_old(&state.db).await {
+                    Ok(n) => tracing::info!(deleted = n, "관리자 활동 로그 정리 완료"),
+                    Err(e) => tracing::warn!(error = %e, "관리자 활동 로그 정리 실패"),
                 }
             });
         routes(app, config)

@@ -384,7 +384,7 @@ mod tests {
 
     async fn limited_app(max: u32) -> crate::testing::TestClient {
         use crate::core::{App, AppResult, Ctx};
-        use sqlx::mysql::MySqlPoolOptions;
+        use sqlx::pool::PoolOptions;
 
         async fn ok(ctx: Ctx) -> AppResult {
             ctx.api_ok(serde_json::json!({}), "ok")
@@ -393,8 +393,10 @@ mod tests {
             Ok("page".into_response())
         }
         // DB를 쓰지 않으므로 연결하지 않는 lazy 풀로 충분하다
-        let pool = MySqlPoolOptions::new()
-            .connect_lazy("mysql://u:p@127.0.0.1:1/none")
+        let pool = PoolOptions::<crate::db::Db>::new()
+            .connect_lazy(
+                &crate::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
+            )
             .unwrap();
         let app = App::with_pool(AppConfig::get(), pool);
         let filter = RateLimitFilter::build(app.cache_handle(), "t", max, 1, false, true);

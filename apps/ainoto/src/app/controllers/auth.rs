@@ -6,8 +6,8 @@ use crate::app::services::email_verification as ev;
 use crate::app::services::policy::{viewer, Viewer};
 
 use crate::app::services::password_reset as pr;
+use crate::app::services::spam;
 use crate::framework::{
-    config::env,
     core::{AppError, AppResult, Ctx},
     rate_limit::LoginThrottle,
 };
@@ -34,7 +34,7 @@ pub(super) async fn within_limit(ctx: &Ctx, key: &str, max: i64, window: u64) ->
 }
 
 fn base_url() -> String {
-    env("APP_BASE_URL", "http://127.0.0.1:3000")
+    crate::app::services::seo::site_base_url()
 }
 
 async fn send_verify_mail(ctx: &Ctx, to: &str, nickname: &str, raw: &str) {
@@ -48,7 +48,11 @@ async fn send_verify_mail(ctx: &Ctx, to: &str, nickname: &str, raw: &str) {
 }
 
 pub async fn register_form(ctx: Ctx) -> AppResult {
-    ctx.view("auth/register.html", minijinja::context! {})
+    let captcha_question = spam::issue_captcha(&ctx).await?;
+    ctx.view(
+        "auth/register.html",
+        minijinja::context! { captcha_question },
+    )
 }
 
 pub async fn register(ctx: Ctx) -> AppResult {
@@ -63,6 +67,26 @@ pub async fn register(ctx: Ctx) -> AppResult {
         ctx.session
             .set_flashdata("error", "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.")
             .await?;
+        return ctx.redirect_back();
+    }
+    if spam::honeypot_tripped(&ctx) {
+        ctx.session
+            .set_flashdata("error", "가입 요청을 처리할 수 없습니다.")
+            .await?;
+        return ctx.redirect_back();
+    }
+    if !spam::verify_captcha(&ctx).await? {
+        // `validate_or_back` 과 같은 키로 넘겨 폼 에러·입력값(비밀번호 제외)을 되살린다
+        let errors = std::collections::HashMap::from([(
+            "captcha_answer",
+            "자동가입 방지 답이 올바르지 않습니다.",
+        )]);
+        let old: std::collections::HashMap<_, _> = ["email", "nickname"]
+            .into_iter()
+            .filter_map(|k| ctx.post(k).map(|v| (k, v.clone())))
+            .collect();
+        ctx.session.set_flashdata("_errors", &errors).await?;
+        ctx.session.set_flashdata("_old_input", &old).await?;
         return ctx.redirect_back();
     }
 
@@ -166,10 +190,13 @@ pub async fn resend(ctx: Ctx) -> AppResult {
     }
 
     if let Some(raw) = ev::resend_token(&ctx.db, &email).await? {
-        let nickname: String = sqlx::query_scalar("SELECT nickname FROM users WHERE email = ?")
-            .bind(&email)
-            .fetch_one(&ctx.db)
-            .await?;
+        let nickname: String = crate::framework::dialect::query_scalar(&format!(
+            "SELECT nickname FROM users WHERE {}",
+            crate::framework::dialect::eq_ci("email")
+        ))
+        .bind(&email)
+        .fetch_one(&ctx.db)
+        .await?;
         send_verify_mail(&ctx, &email, &nickname, &raw).await;
     }
     ctx.session
@@ -247,11 +274,13 @@ pub async fn login(ctx: Ctx) -> AppResult {
         return login_view(&ctx, &next, &email, Some(&msg), false);
     }
 
-    let row: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, password_hash, status FROM users WHERE email = ?")
-            .bind(&email)
-            .fetch_optional(&ctx.db)
-            .await?;
+    let row: Option<(i64, String, String)> = crate::framework::dialect::query_as(&format!(
+        "SELECT id, password_hash, status FROM users WHERE {}",
+        crate::framework::dialect::eq_ci("email")
+    ))
+    .bind(&email)
+    .fetch_optional(&ctx.db)
+    .await?;
     let stored = row.as_ref().map(|(_, h, _)| h.clone());
     let ok = tokio::task::spawn_blocking(move || verify_password(&password, stored.as_deref()))
         .await

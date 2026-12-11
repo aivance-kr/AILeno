@@ -37,7 +37,7 @@ fn is_dev_env(app_env: &str) -> bool {
 const MIN_PROD_JWT_SECRET_LEN: usize = 32;
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
 
-/// 세션 저장소 종류 (`SESSION_DRIVER=memory|mysql|redis|file`)
+/// 세션 저장소 종류 (`SESSION_DRIVER=memory|database|redis|file` (`mysql` 은 `database` 의 옛 이름))
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionDriver {
     Memory,
@@ -50,7 +50,8 @@ impl SessionDriver {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "memory" => Some(Self::Memory),
-            "mysql" => Some(Self::Mysql),
+            // `mysql` 은 옛 이름이다. MariaDB·PostgreSQL 에서도 DB 세션을 뜻한다.
+            "database" | "mysql" => Some(Self::Mysql),
             "redis" => Some(Self::Redis),
             "file" => Some(Self::File),
             _ => None,
@@ -166,11 +167,11 @@ impl AppConfig {
                 std::process::exit(1);
             }
 
-            // 기본값은 mysql(영속). 개발 중 DB 없이 쓰려면 SESSION_DRIVER=memory
-            let driver_raw = env("SESSION_DRIVER", "mysql");
+            // 기본값은 database(영속). 개발 중 DB 없이 쓰려면 SESSION_DRIVER=memory
+            let driver_raw = env("SESSION_DRIVER", "database");
             let Some(session_driver) = SessionDriver::parse(&driver_raw) else {
                 eprintln!(
-                    "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | mysql | redis | file)"
+                    "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | database | redis | file; mysql 도 database 로 받음)"
                 );
                 std::process::exit(1);
             };
@@ -285,7 +286,10 @@ impl AppConfig {
     pub fn require_database_url(&self) -> &str {
         if self.database_url.is_empty() {
             eprintln!("❌ .env 또는 환경변수에 'DATABASE_URL'이 설정되지 않았습니다.");
-            eprintln!("   예: DATABASE_URL=mysql://root:password@127.0.0.1:3306/aileno");
+            eprintln!(
+                "   예: DATABASE_URL={}://root:password@127.0.0.1/aileno",
+                crate::dialect::URL_SCHEMES[0]
+            );
             std::process::exit(1);
         }
         &self.database_url

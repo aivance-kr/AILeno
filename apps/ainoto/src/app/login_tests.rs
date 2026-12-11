@@ -5,16 +5,19 @@ use crate::app::filters::auth_filter::AuthFilter;
 use crate::app::schema_tests::{with_schema, MIGRATOR};
 use crate::app::services::{auth::percent_encode, email_verification as ev};
 use crate::framework::db::DbPool;
+use crate::framework::dialect::interval;
 use crate::framework::{
     config::AppConfig,
     core::{App, AppResult, Ctx},
 };
 use axum::{
     body::{to_bytes, Body},
+    extract::ConnectInfo,
     http::{header, Method, Request, StatusCode},
     Router,
 };
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use tower::ServiceExt;
 
 async fn protected(ctx: Ctx) -> AppResult {
@@ -40,6 +43,8 @@ impl Res {
 pub(super) struct Client {
     router: Router,
     cookies: BTreeMap<String, String>,
+    /// 소켓 주소(`ConnectInfo`). 없으면 앱이 IP 를 "unknown" 으로 본다.
+    peer: Option<SocketAddr>,
 }
 
 impl Client {
@@ -48,7 +53,14 @@ impl Client {
         Client {
             router: self.router.clone(),
             cookies: BTreeMap::new(),
+            peer: self.peer,
         }
+    }
+
+    /// 이후 요청의 클라이언트 IP 를 바꾼다(IP 차단 테스트용).
+    pub(super) fn with_ip(mut self, ip: &str) -> Client {
+        self.peer = Some(SocketAddr::new(ip.parse().unwrap(), 40000));
+        self
     }
 
     async fn send(
@@ -99,12 +111,11 @@ impl Client {
             b = b.header(header::CONTENT_TYPE, ct);
         }
         let body = Body::from(raw);
-        let res = self
-            .router
-            .clone()
-            .oneshot(b.body(body).unwrap())
-            .await
-            .unwrap();
+        let mut req = b.body(body).unwrap();
+        if let Some(peer) = self.peer {
+            req.extensions_mut().insert(ConnectInfo(peer));
+        }
+        let res = self.router.clone().oneshot(req).await.unwrap();
         let (parts, body) = res.into_parts();
         for v in parts.headers.get_all(header::SET_COOKIE) {
             let raw = v.to_str().unwrap();
@@ -156,7 +167,8 @@ impl Client {
     }
 
     pub(super) async fn csrf(&mut self) -> String {
-        let html = self.get("/register").await.body;
+        // `/register` 는 캡차 정답을 새로 써서 쓰지 않는다
+        let html = self.get("/password/forgot").await.body;
         let marker = "name=\"_csrf_token\" value=\"";
         let s = html.find(marker).expect("CSRF 토큰 없음") + marker.len();
         html[s..s + html[s..].find('"').unwrap()].to_string()
@@ -307,17 +319,41 @@ where
         let client = Client {
             router: app.into_router(),
             cookies: BTreeMap::new(),
+            peer: None,
         };
         body(client, pool).await;
     })
     .await;
 }
 
+/// 화면의 "a + b = ?" 를 풀어 답을 돌려준다.
+pub(super) fn solve_captcha(html: &str) -> String {
+    let question = html
+        .split("자동가입 방지: ")
+        .nth(1)
+        .and_then(|s| s.split(" = ?").next())
+        .expect("캡차 없음");
+    question
+        .split(" + ")
+        .map(|n| n.trim().parse::<u32>().unwrap())
+        .sum::<u32>()
+        .to_string()
+}
+
 pub(super) async fn add_user(pool: &DbPool, email: &str, status: &str) -> i64 {
     let h = ev::hash_password("password123").unwrap();
     let id = ev::register_user(pool, email, &h, "tester").await.unwrap();
+    // 신규회원 캡차 대상이 아니게 가입일을 앞당긴다
+    crate::framework::dialect::query(&format!(
+        "UPDATE users SET created_at = created_at - {iv0} WHERE id = ?",
+        iv0 = interval("8", "DAY")
+    ))
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
     if status != "pending" {
-        sqlx::query("UPDATE users SET status = ? WHERE id = ?")
+        crate::framework::dialect::query("UPDATE users SET status = ? WHERE id = ?")
             .bind(status)
             .bind(id)
             .execute(pool)
@@ -578,14 +614,14 @@ async fn auth_filter_rejects_session_of_withdrawn_account() {
         .await;
         assert_eq!(c.get("/my/page").await.location(), Some("/"));
         // 로그인 후 탈퇴 처리되면 기존 세션은 더 이상 통과하지 못한다
-        sqlx::query("UPDATE users SET status = 'withdrawn'")
+        crate::framework::dialect::query("UPDATE users SET status = 'withdrawn'")
             .execute(&pool)
             .await
             .unwrap();
         let r = c.get("/my/page").await;
         assert!(r.location().unwrap().starts_with("/login?next="));
         // 세션이 파기되어 계정을 되살려도 다시 로그인해야 한다
-        sqlx::query("UPDATE users SET status = 'active'")
+        crate::framework::dialect::query("UPDATE users SET status = 'active'")
             .execute(&pool)
             .await
             .unwrap();

@@ -1,5 +1,6 @@
 use crate::core::{AppError, Ctx};
 use crate::db_value::DbValue;
+use crate::dialect;
 use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
@@ -7,7 +8,10 @@ use sqlx::{migrate::Migrator, FromRow, QueryBuilder};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 
 /// 이 빌드가 쓰는 DB 드라이버. 앱·스텁은 sqlx 의 DB 별 타입 대신 아래 별칭을 쓴다.
+#[cfg(feature = "mysql")]
 pub type Db = sqlx::MySql;
+#[cfg(feature = "postgres")]
+pub type Db = sqlx::Postgres;
 /// 커넥션 풀 (`ctx.db`).
 pub type DbPool = sqlx::Pool<Db>;
 /// 조회 결과 행.
@@ -16,7 +20,7 @@ pub type DbRow = <Db as sqlx::Database>::Row;
 /// 가장 최근에 적용된 마이그레이션 1건만 되돌린다. 되돌린 버전을 반환하고, 적용된 것이 없으면 `None`.
 pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
     let versions: Vec<i64> = sqlx::query_scalar(
-        "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version DESC LIMIT 2",
+        "SELECT version FROM _sqlx_migrations WHERE success = TRUE ORDER BY version DESC LIMIT 2",
     )
     .fetch_all(db)
     .await?;
@@ -28,6 +32,18 @@ pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<
     migrator.undo(db, target).await?;
     Ok(Some(latest))
 }
+
+/// `LIKE` 연산자. MySQL 의 기본 콜레이션처럼 대소문자를 무시하도록 PostgreSQL 은 `ILIKE`.
+#[cfg(feature = "mysql")]
+const LIKE_OP: &str = "LIKE";
+#[cfg(feature = "postgres")]
+const LIKE_OP: &str = "ILIKE";
+
+/// 대소문자 무시 일치. MySQL 은 콜레이션이 이미 무시하므로 `=`, PostgreSQL 은 `lower()` 비교.
+#[cfg(feature = "mysql")]
+const CI_EQ_OP: &str = "=";
+#[cfg(feature = "postgres")]
+const CI_EQ_OP: &str = "=ci";
 
 /// 컬럼/테이블 식별자 검증 (SQL 인젝션 방지). 영숫자, `_`, `.`만 허용.
 fn check_ident(s: &str) -> Result<(), AppError> {
@@ -58,7 +74,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
             Self::TABLE,
             Self::PRIMARY_KEY
         );
-        Ok(sqlx::query_as::<_, Self>(&sql)
+        Ok(sqlx::query_as::<_, Self>(&dialect::sql(&sql))
             .bind(id)
             .fetch_optional(db)
             .await?)
@@ -92,7 +108,16 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
             v.clone().into().push(&mut b);
         }
         b.push(")");
-        Ok(b.build().execute(db).await?.last_insert_id())
+        #[cfg(feature = "mysql")]
+        {
+            Ok(b.build().execute(db).await?.last_insert_id())
+        }
+        #[cfg(feature = "postgres")]
+        {
+            b.push(format!(" RETURNING {}", Self::PRIMARY_KEY));
+            let id: i64 = b.build_query_scalar().fetch_one(db).await?;
+            Ok(id.max(0) as u64)
+        }
     }
 
     async fn update<V: Into<DbValue> + Clone + Send + Sync>(
@@ -123,7 +148,7 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
             Self::TABLE,
             Self::PRIMARY_KEY
         );
-        Ok(sqlx::query(&sql)
+        Ok(sqlx::query(&dialect::sql(&sql))
             .bind(id)
             .execute(db)
             .await?
@@ -182,9 +207,15 @@ where
         self.push_where(col, "<", val.into())
     }
 
+    /// 대소문자를 무시하는 일치 검색. MySQL·MariaDB 의 기본 콜레이션과 같게 PostgreSQL 도
+    /// `lower()` 로 비교한다(이메일·태그·slug 용).
+    pub fn where_eq_ci(self, col: &str, val: impl Display) -> Self {
+        self.push_where(col, CI_EQ_OP, DbValue::Text(val.to_string()))
+    }
+
     /// `LIKE` 검색 (`%`는 직접 포함: `where_like("title", "%공지%")`)
     pub fn where_like(self, col: &str, pattern: impl Display) -> Self {
-        self.push_where(col, "LIKE", DbValue::Text(pattern.to_string()))
+        self.push_where(col, LIKE_OP, DbValue::Text(pattern.to_string()))
     }
 
     /// `dir`은 ASC/DESC만 허용 (그 외는 오류)
@@ -221,6 +252,11 @@ where
                 }
                 ("<>", DbValue::Null) => {
                     b.push(format!("{col} IS NOT NULL"));
+                }
+                ("=ci", _) => {
+                    b.push(format!("lower(CAST({col} AS TEXT)) = lower("));
+                    val.clone().push(b);
+                    b.push(")");
                 }
                 _ => {
                     b.push(format!("{col} {op} "));
@@ -441,10 +477,21 @@ mod tests {
             .order_by("id", "desc")
             .limit(10)
             .offset(20);
-        assert_eq!(
-            b.build_select().sql(),
-            "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20"
-        );
+        #[cfg(feature = "mysql")]
+        let expected = "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20";
+        #[cfg(feature = "postgres")]
+        let expected = "SELECT * FROM posts WHERE status = $1 AND title ILIKE $2 ORDER BY id DESC LIMIT 10 OFFSET 20";
+        assert_eq!(b.build_select().sql(), expected);
+    }
+
+    #[test]
+    fn case_insensitive_eq_follows_dialect() {
+        let b = builder().where_eq_ci("email", "A@B.co");
+        #[cfg(feature = "mysql")]
+        let expected = "SELECT * FROM posts WHERE email = ?";
+        #[cfg(feature = "postgres")]
+        let expected = "SELECT * FROM posts WHERE lower(CAST(email AS TEXT)) = lower($1)";
+        assert_eq!(b.build_select().sql(), expected);
     }
 
     #[test]

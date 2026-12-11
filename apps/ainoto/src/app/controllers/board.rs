@@ -5,9 +5,9 @@ use crate::app::services::{
     auth::percent_encode,
     board_search::{self, seoul_datetime},
     board_url::ListQuery,
-    html_sanitizer,
+    html_sanitizer, ip_block,
     policy::{self, Viewer},
-    view_count,
+    seo, spam, view_count,
 };
 use crate::framework::core::{AppResult, Ctx};
 use crate::framework::db::Model;
@@ -28,14 +28,27 @@ pub(super) fn valid_slug(s: &str) -> bool {
 
 pub(super) async fn load_board(ctx: &Ctx) -> Result<Board, crate::framework::core::AppError> {
     let slug = ctx.param("slug").map(String::as_str).unwrap_or("");
-    if !valid_slug(slug) {
-        return Err(NOT_FOUND_BOARD.into());
+    let board = if valid_slug(slug) {
+        Board::query()
+            .where_eq_ci("slug", slug)
+            .first(&ctx.db)
+            .await?
+    } else {
+        None
+    };
+    match board {
+        Some(b) => Ok(b),
+        None => Err(not_found_counted(ctx, NOT_FOUND_BOARD).await),
     }
-    Ok(Board::query()
-        .where_eq("slug", slug)
-        .first(&ctx.db)
-        .await?
-        .ok_or(NOT_FOUND_BOARD)?)
+}
+
+/// 앱 코드가 내는 404 를 IP 별로 센다(1시간 내 3회면 자동 차단, 이슈 #125). 응답은 그대로 404 다.
+pub(super) async fn not_found_counted(
+    ctx: &Ctx,
+    err: (StatusCode, &'static str),
+) -> crate::framework::core::AppError {
+    ip_block::record_not_found(&ctx.cache, &ctx.db, &ctx.ip).await;
+    err.into()
 }
 
 /// 스킨 템플릿 경로. DB 값을 그대로 경로에 쓰지 않고 화이트리스트로만 고른다.
@@ -61,17 +74,28 @@ pub(crate) struct PageLink {
 
 /// 현재 페이지 주변 링크(검색어·필드 유지). 전체가 10페이지 이하면 모두 보여 준다.
 pub(crate) fn page_links(base: &str, q: &ListQuery, total_pages: u32) -> Vec<PageLink> {
+    page_links_with(q.page, total_pages, |n| {
+        format!("{base}{}", q.with_page(n).to_query())
+    })
+}
+
+/// `ListQuery` 밖의 쿼리 키를 유지해야 하는 목록(휴지통 `type`)용. 페이지 번호 → URL 을 직접 만든다.
+pub(crate) fn page_links_with(
+    page: u32,
+    total_pages: u32,
+    url: impl Fn(u32) -> String,
+) -> Vec<PageLink> {
     let (from, to) = if total_pages <= 10 {
         (1, total_pages)
     } else {
-        let from = q.page.saturating_sub(4).max(1);
+        let from = page.saturating_sub(4).max(1);
         (from, (from + 8).min(total_pages))
     };
     (from..=to)
         .map(|n| PageLink {
             n,
-            url: format!("{base}{}", q.with_page(n).to_query()),
-            current: n == q.page,
+            url: url(n),
+            current: n == page,
         })
         .collect()
 }
@@ -99,12 +123,14 @@ pub async fn index(ctx: Ctx) -> AppResult {
     let next_url =
         (lq.page < total_pages).then(|| format!("{base}{}", lq.with_page(lq.page + 1).to_query()));
     let list_query = lq.to_query();
+    let seo = seo::for_board(&board, &list_query, lq.has_search());
 
     ctx.view(
         skin_template(&board.skin),
         minijinja::context! {
             user => viewer != Viewer::Guest,
             can_write => policy::can_write(&board, viewer),
+            seo,
             board,
             posts,
             notices,
@@ -151,11 +177,13 @@ struct CommentRow {
 
 pub async fn show(ctx: Ctx) -> AppResult {
     let board = load_board(&ctx).await?;
-    let id: i64 = ctx
+    let Some(id) = ctx
         .param("id")
-        .and_then(|v| v.parse().ok())
+        .and_then(|v| v.parse::<i64>().ok())
         .filter(|id| *id > 0)
-        .ok_or(NOT_FOUND_POST)?;
+    else {
+        return Err(not_found_counted(&ctx, NOT_FOUND_POST).await);
+    };
     let viewer = policy::viewer(&ctx).await;
     let lq = ListQuery::from_ctx(&ctx);
     let base = format!("/b/{}", board.slug);
@@ -165,10 +193,12 @@ pub async fn show(ctx: Ctx) -> AppResult {
             &format!("{base}/{id}{}", lq.to_query()),
         ));
     }
-    let post = Post::find(&ctx.db, id)
+    let Some(post) = Post::find(&ctx.db, id)
         .await?
-        .filter(|p| p.board_id == board.id)
-        .ok_or(NOT_FOUND_POST)?;
+        .filter(|p| p.board_id == board.id && p.deleted_at.is_none())
+    else {
+        return Err(not_found_counted(&ctx, NOT_FOUND_POST).await);
+    };
     if !policy::can_read_post(&post, viewer) {
         return Err(policy::denied(
             viewer,
@@ -185,12 +215,13 @@ pub async fn show(ctx: Ctx) -> AppResult {
         Err(e) => tracing::warn!(error = %e, post_id = post.id, "조회수 기록 실패"),
     }
 
-    let nickname: String = sqlx::query_scalar("SELECT nickname FROM users WHERE id = ?")
-        .bind(post.user_id)
-        .fetch_optional(&ctx.db)
-        .await?
-        .unwrap_or_default();
-    let tag_names: Vec<String> = sqlx::query_scalar(
+    let nickname: String =
+        crate::framework::dialect::query_scalar("SELECT nickname FROM users WHERE id = ?")
+            .bind(post.user_id)
+            .fetch_optional(&ctx.db)
+            .await?
+            .unwrap_or_default();
+    let tag_names: Vec<String> = crate::framework::dialect::query_scalar(
         "SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id \
          WHERE pt.post_id = ? ORDER BY t.name",
     )
@@ -205,17 +236,17 @@ pub async fn show(ctx: Ctx) -> AppResult {
             name,
         })
         .collect();
-    let attachments: Vec<Attachment> = sqlx::query_as(
+    let attachments: Vec<Attachment> = crate::framework::dialect::query_as(
         "SELECT id, original_name, size FROM files \
          WHERE post_id = ? AND kind = 'attachment' ORDER BY id",
     )
     .bind(post.id)
     .fetch_all(&ctx.db)
     .await?;
-    let comment_rows: Vec<CommentRow> = sqlx::query_as(
+    let comment_rows: Vec<CommentRow> = crate::framework::dialect::query_as(
         "SELECT c.id, c.user_id, c.content, c.created_at, u.nickname \
          FROM comments c LEFT JOIN users u ON u.id = c.user_id \
-         WHERE c.post_id = ? ORDER BY c.id",
+         WHERE c.post_id = ? AND c.status = 'approved' AND c.deleted_at IS NULL ORDER BY c.id",
     )
     .bind(post.id)
     .fetch_all(&ctx.db)
@@ -231,9 +262,17 @@ pub async fn show(ctx: Ctx) -> AppResult {
         })
         .collect();
     let list_query = lq.to_query();
+    let can_comment = policy::can_comment(&board, viewer);
+    let captcha_question = if can_comment && spam::needs_captcha(&ctx, viewer).await? {
+        Some(spam::issue_captcha(&ctx).await?)
+    } else {
+        None
+    };
+    let seo = seo::for_post(&board, &post);
     ctx.view(
         "board/show.html",
         minijinja::context! {
+            seo,
             user => viewer != Viewer::Guest,
             can_edit => policy::can_edit(&post, viewer),
             id => post.id,
@@ -248,7 +287,8 @@ pub async fn show(ctx: Ctx) -> AppResult {
             tags,
             attachments,
             comments,
-            can_comment => policy::can_comment(&board, viewer),
+            can_comment,
+            captcha_question,
             board,
             list_url => format!("{base}{list_query}"),
             list_query,

@@ -1,9 +1,10 @@
-//! MySQL 기반 영속 세션 저장소 (`tower-sessions` `SessionStore` 구현)
+//! DB(MySQL·MariaDB·PostgreSQL) 기반 영속 세션 저장소 (`tower-sessions` `SessionStore` 구현)
 //!
 //! - 테이블 `sessions`는 부팅 시 `ensure_table()`이 멱등하게 생성한다(별도 마이그레이션 불필요).
 //! - 만료 세션은 `load`에서 즉시 무시하고, `delete_expired()`가 주기적으로 물리 삭제한다.
 
 use crate::db::DbPool;
+use crate::dialect;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use tower_sessions::{
@@ -12,15 +13,33 @@ use tower_sessions::{
     SessionStore,
 };
 
-const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS sessions (
+/// 방언별 DDL. PostgreSQL 은 준비된 구문 하나에 명령 여러 개를 넣을 수 없어 문장을 나눈다.
+#[cfg(feature = "mysql")]
+const CREATE_TABLE_SQL: &[&str] = &["CREATE TABLE IF NOT EXISTS sessions (
     id VARCHAR(40) NOT NULL PRIMARY KEY,
     data LONGBLOB NOT NULL,
     expiry_date BIGINT NOT NULL,
     INDEX idx_sessions_expiry_date (expiry_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"];
+#[cfg(feature = "postgres")]
+const CREATE_TABLE_SQL: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS sessions (
+    id VARCHAR(40) NOT NULL PRIMARY KEY,
+    data BYTEA NOT NULL,
+    expiry_date BIGINT NOT NULL
+)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_expiry_date ON sessions (expiry_date)",
+];
+
+#[cfg(feature = "mysql")]
+const UPSERT_SQL: &str = "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE data = VALUES(data), expiry_date = VALUES(expiry_date)";
+#[cfg(feature = "postgres")]
+const UPSERT_SQL: &str = "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expiry_date = EXCLUDED.expiry_date";
 
 #[derive(Debug, Clone)]
-pub struct MySqlSessionStore {
+pub struct DbSessionStore {
     pool: DbPool,
 }
 
@@ -42,20 +61,22 @@ fn backend(e: sqlx::Error) -> Error {
     Error::Backend(e.to_string())
 }
 
-impl MySqlSessionStore {
+impl DbSessionStore {
     pub fn new(pool: DbPool) -> Self {
         Self { pool }
     }
 
     /// `sessions` 테이블이 없으면 생성한다.
     pub async fn ensure_table(&self) -> std::result::Result<(), sqlx::Error> {
-        sqlx::query(CREATE_TABLE_SQL).execute(&self.pool).await?;
+        for stmt in CREATE_TABLE_SQL {
+            sqlx::query(stmt).execute(&self.pool).await?;
+        }
         Ok(())
     }
 
     /// 만료된 세션 물리 삭제. 삭제 건수를 반환한다.
     pub async fn delete_expired(&self) -> std::result::Result<u64, sqlx::Error> {
-        let res = sqlx::query("DELETE FROM sessions WHERE expiry_date < ?")
+        let res = sqlx::query(&dialect::sql("DELETE FROM sessions WHERE expiry_date < ?"))
             .bind(OffsetDateTime::now_utc().unix_timestamp())
             .execute(&self.pool)
             .await?;
@@ -64,34 +85,31 @@ impl MySqlSessionStore {
 
     async fn upsert(&self, record: &Record) -> Result<()> {
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
-        sqlx::query(
-            "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
-             ON DUPLICATE KEY UPDATE data = VALUES(data), expiry_date = VALUES(expiry_date)",
-        )
-        .bind(id_key(&record.id))
-        .bind(data)
-        .bind(expiry_to_ts(record.expiry_date))
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+        sqlx::query(&dialect::sql(UPSERT_SQL))
+            .bind(id_key(&record.id))
+            .bind(data)
+            .bind(expiry_to_ts(record.expiry_date))
+            .execute(&self.pool)
+            .await
+            .map_err(backend)?;
         Ok(())
     }
 }
 
 #[async_trait]
-impl SessionStore for MySqlSessionStore {
+impl SessionStore for DbSessionStore {
     /// ID 충돌 시 새 ID로 재시도한다 (INSERT가 중복 키로 실패하면 ID 재발급).
     async fn create(&self, record: &mut Record) -> Result<()> {
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
         loop {
-            let res =
-                sqlx::query("INSERT IGNORE INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)")
-                    .bind(id_key(&record.id))
-                    .bind(&data)
-                    .bind(expiry_to_ts(record.expiry_date))
-                    .execute(&self.pool)
-                    .await
-                    .map_err(backend)?;
+            let insert = dialect::insert_ignore("sessions", "id, data, expiry_date", "?, ?, ?");
+            let res = sqlx::query(&dialect::sql(&insert))
+                .bind(id_key(&record.id))
+                .bind(&data)
+                .bind(expiry_to_ts(record.expiry_date))
+                .execute(&self.pool)
+                .await
+                .map_err(backend)?;
             if res.rows_affected() == 1 {
                 return Ok(());
             }
@@ -104,9 +122,9 @@ impl SessionStore for MySqlSessionStore {
     }
 
     async fn load(&self, session_id: &Id) -> Result<Option<Record>> {
-        let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        let row: Option<(Vec<u8>, i64)> = sqlx::query_as(&dialect::sql(
             "SELECT data, expiry_date FROM sessions WHERE id = ? AND expiry_date >= ?",
-        )
+        ))
         .bind(id_key(session_id))
         .bind(OffsetDateTime::now_utc().unix_timestamp())
         .fetch_optional(&self.pool)
@@ -123,7 +141,7 @@ impl SessionStore for MySqlSessionStore {
     }
 
     async fn delete(&self, session_id: &Id) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE id = ?")
+        sqlx::query(&dialect::sql("DELETE FROM sessions WHERE id = ?"))
             .bind(id_key(session_id))
             .execute(&self.pool)
             .await
@@ -201,10 +219,10 @@ mod tests {
     }
 
     /// DB 테스트: `TEST_DATABASE_URL`이 있을 때만 실행 (없으면 건너뜀)
-    async fn test_store() -> Option<MySqlSessionStore> {
+    async fn test_store() -> Option<DbSessionStore> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
         let pool = DbPool::connect(&url).await.expect("테스트 DB 연결 실패");
-        let store = MySqlSessionStore::new(pool);
+        let store = DbSessionStore::new(pool);
         store.ensure_table().await.unwrap();
         Some(store)
     }

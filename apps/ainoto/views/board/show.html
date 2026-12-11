@@ -1,5 +1,6 @@
 {% extends "layouts/base.html" %}
 {% block title %}{{ title }} · {{ board.name }}{% endblock %}
+{% block head %}{% include "layouts/_seo.html" %}{% endblock %}
 {% block content %}
 <article class="post">
     <p class="muted"><a href="{{ list_url }}">{{ board.name }}</a></p>
@@ -34,6 +35,7 @@
     <form action="{{ base }}/{{ id }}/comments{{ list_query }}" method="POST">
         {{ csrf_field() | safe }}
         <textarea name="content" rows="3" maxlength="2000" required placeholder="댓글을 입력하세요 (최대 2000자)"></textarea>
+        {% include "_antispam.html" %}
         <button type="submit" class="btn">등록</button>
     </form>
     {% elif not user %}

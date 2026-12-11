@@ -44,7 +44,7 @@ paths:
   - `ctx.session.regenerate().await?;` (new session ID — **must be called right after successful login, before storing `user_id`**, to prevent session fixation; included in `make:auth`)
   - `ctx.session.destroy().await;` (destroy the session on logout)
   - Idle expiry: a session is saved only when it changes; read-only web requests refresh the expiry at most once every 60 seconds.
-  - Store: `SESSION_DRIVER=mysql` (default; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes), `redis` (uses `REDIS_URL`, shared across instances), `file` (`SESSION_FILE_PATH`, default `storage/sessions`; single server only) or `memory` (no DB, reset on restart, single instance only)
+  - Store: `SESSION_DRIVER=database` (default, any DB; old name `mysql` accepted; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes), `redis` (uses `REDIS_URL`, shared across instances), `file` (`SESSION_FILE_PATH`, default `storage/sessions`; single server only) or `memory` (no DB, reset on restart, single instance only)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (disappears after the next request)
 - **Responses (`AppResult`):**
   - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
@@ -125,13 +125,14 @@ paths:
 
 ### ⑦ Realtime, queue and cron
 - SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
-- **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the MySQL `queue_jobs` table (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
+- **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the `queue_jobs` table of the app's DB (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
 - **Cron:** `Scheduler::new().cron("name", "0 0 3 * * *", |state| async move {..})`, then `app.with_scheduler(s)`. Expressions have **6–7 fields including seconds**. A `(name, scheduled time)` lock in the `cron_locks` table (auto-created) runs each occurrence once even with multiple instances (if the lock or DB fails, that occurrence is skipped).
 
 ### ⑧ More on models and the builder
-- Builder: `where_eq` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
+- Builder: `where_eq` `where_eq_ci` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
 - `Model` provides `all`, `find`, `insert`, `update`, `delete`. `insert`/`update`/`where_eq/ne/gt/lt` take typed values (`Into<DbValue>`: strings, integers, `bool`, floats, `DateTime<Utc>`, `Option<T>`; `None` is SQL `NULL`). One slice holds **one type**; to mix types wrap each as `DbValue`: `&[("qty", 5.into()), ("label", "a".into())]` (`use crate::framework::db_value::DbValue;`). Bind a value of the column's type, not its string form.
-- Name DB types with the aliases `crate::framework::db::{Db, DbPool, DbRow}`, not `sqlx::MySql*`.
+- Name DB types with the aliases `crate::framework::db::{Db, DbPool, DbRow}`, not `sqlx::MySql*`/`sqlx::Pg*`.
+- **DB backends** (cargo feature `mysql` default, or `postgres`): write raw SQL with `?` placeholders and pass it through `crate::framework::dialect::sql(..)` (converted to `$n` on PostgreSQL); use `dialect` helpers (`EPOCH_NOW`, `insert_ignore`, `quote_ident`) instead of DB-only syntax. Case-insensitive equality (emails, tags): `where_eq_ci(col, val)`. PostgreSQL has no unsigned integers (use `i64`/`i32` in models) and needs `TIMESTAMPTZ` for `DateTime<Utc>` fields; `Model::insert` returns the new id on both.
 - Models need `Serialize` + `FromRow` derives. Map `TIMESTAMP` columns to `chrono::DateTime<chrono::Utc>` (do not use `NaiveDateTime`). Put `#[serde(skip_serializing)]` on password hash fields.
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 

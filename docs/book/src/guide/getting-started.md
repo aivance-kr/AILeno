@@ -3,7 +3,7 @@
 ## 요구사항
 
 - Rust 안정 버전 (`cargo`)
-- MySQL 8 (세션·큐·마이그레이션에 사용)
+- MySQL 8, MariaDB 10.6+ 또는 PostgreSQL 16 (세션·큐·마이그레이션에 사용. PostgreSQL 은 `--no-default-features --features postgres` 로 빌드)
 - (선택) Redis — 운영의 캐시·rate limit에 권장
 
 ## 실행

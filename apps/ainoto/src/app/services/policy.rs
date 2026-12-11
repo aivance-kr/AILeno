@@ -132,10 +132,12 @@ pub async fn viewer(ctx: &Ctx) -> Viewer {
     let Some(uid) = ctx.session.get::<i64>("user_id").await else {
         return Viewer::Guest;
     };
-    match sqlx::query_as::<_, (String, String)>("SELECT role, status FROM users WHERE id = ?")
-        .bind(uid)
-        .fetch_optional(&ctx.db)
-        .await
+    match crate::framework::dialect::query_as::<(String, String)>(
+        "SELECT role, status FROM users WHERE id = ?",
+    )
+    .bind(uid)
+    .fetch_optional(&ctx.db)
+    .await
     {
         Ok(Some((role, status))) => viewer_from_row(uid, &role, &status),
         Ok(None) => Viewer::Guest,
@@ -189,6 +191,7 @@ mod tests {
             title: "t".into(),
             content: String::new(),
             summary: String::new(),
+            meta_description: None,
             thumbnail_file_id: None,
             view_count: 0,
             comment_count: 0,
@@ -196,6 +199,7 @@ mod tests {
             is_secret: false,
             created_at: now,
             updated_at: now,
+            deleted_at: None,
         }
     }
 

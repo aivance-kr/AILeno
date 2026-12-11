@@ -1,14 +1,25 @@
 pub mod admin;
 pub mod admin_auth;
+pub mod admin_blocked_ip;
 pub mod admin_board;
+pub mod admin_comment;
+pub mod admin_log;
 pub mod admin_member;
 pub mod admin_plugin;
+pub mod admin_post;
 pub mod admin_theme;
+pub mod admin_totp;
+pub mod admin_trash;
+pub mod admin_word;
 pub mod auth;
 pub mod board;
+// 레거시 CI4 `tb_*` 읽기 API: MySQL 전용(이슈 #117 비목표)
+#[cfg(feature = "mysql")]
 pub mod board_api;
 pub mod board_write;
 pub mod comment;
 pub mod home;
 pub mod me;
+pub mod not_found;
+pub mod seo;
 pub mod upload;
