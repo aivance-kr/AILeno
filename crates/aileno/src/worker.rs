@@ -95,11 +95,19 @@ const CREATE_TABLES_SQL: &[&str] = &[
 ];
 
 /// 큐·크론 락 테이블이 없으면 만든다(멱등).
+///
+/// PostgreSQL 은 `CREATE TABLE IF NOT EXISTS` 를 동시에 실행하면 `pg_type` 유니크 위반(23505)이
+/// 날 수 있다(다중 인스턴스 동시 부팅). 트랜잭션 수준 advisory 락으로 DDL 을 직렬화한다.
 pub async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    #[cfg(feature = "postgres")]
+    sqlx::query("SELECT pg_advisory_xact_lock(7_351_022_001)")
+        .execute(&mut *tx)
+        .await?;
     for stmt in CREATE_TABLES_SQL {
-        sqlx::query(stmt).execute(db).await?;
+        sqlx::query(stmt).execute(&mut *tx).await?;
     }
-    Ok(())
+    tx.commit().await
 }
 
 /// 백그라운드 작업 인터페이스. 구현 후 `ctx.dispatch(job).await`로 큐에 투입한다.

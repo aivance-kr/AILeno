@@ -5,6 +5,7 @@
 <article class="post">
     <p class="muted"><a href="{{ list_url }}">{{ board.name }}</a></p>
     <h1>{{ title }}</h1>
+    {% if scheduled_label %}<div class="alert" role="status">예약 발행: {{ scheduled_label }}에 공개됩니다.</div>{% endif %}
     <p class="muted">{{ nickname }} · {{ created_at }} · 조회 {{ view_count }}{% if comment_count > 0 %} · 댓글 {{ comment_count }}{% endif %}</p>
     {% if tags %}<p class="tags">{% for t in tags %}<a class="tag" href="{{ t.url }}">#{{ t.name }}</a> {% endfor %}</p>{% endif %}
     <div class="post-content">{{ content | safe }}</div>
@@ -46,6 +47,7 @@
     <a class="btn btn-secondary" href="{{ list_url }}">목록</a>
     {% if can_edit %}
     <a class="btn btn-secondary" href="{{ base }}/{{ id }}/edit{{ list_query }}">수정</a>
+    <a class="btn btn-secondary" href="{{ base }}/{{ id }}/revisions{{ list_query }}">수정 이력</a>
     <form class="inline-form" action="{{ base }}/{{ id }}/delete{{ list_query }}" method="POST">
         {{ csrf_field() | safe }}
         <button type="submit" class="btn btn-danger" data-confirm="이 글을 삭제할까요?">삭제</button>

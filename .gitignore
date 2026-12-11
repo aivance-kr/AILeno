@@ -43,3 +43,6 @@ apps/*/public/uploads/*
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# pre-push 훅 DB 테스트 접속 정보 (비밀) — .example 만 커밋
+.githooks/test-db.env
