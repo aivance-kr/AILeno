@@ -17,6 +17,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
+  # 테스트·check 빌드의 debuginfo 를 생략해 컴파일·링크 시간과 target 크기를 줄인다(패닉의 파일:줄은 유지).
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   ci:
@@ -99,7 +101,25 @@ jobs:
           rm -f "$GIT_CONFIG_GLOBAL"
           rustup target add wasm32-wasip2
 
+      # 러너에 /cache 볼륨이 마운트돼 있으면 DB 매트릭스별 target 을 거기에 영구 보관한다
+      # (GitHub 캐시 복원·저장 없이 바뀐 crate 만 재빌드). 볼륨이 없으면 기존처럼 rust-cache 를 쓴다.
+      - name: Select build cache
+        id: buildcache
+        run: |
+          if [ -d /cache ] && [ -w /cache ]; then
+            T="/cache/target-${{ matrix.db.name }}"
+            # 오래된 산출물이 쌓이지 않게 20GB 를 넘으면 비운다
+            if [ -d "$T" ] && [ "$(du -sk "$T" | cut -f1)" -gt 20971520 ]; then
+              echo "target 이 20GB 를 넘어 비웁니다: $T"; rm -rf "$T"
+            fi
+            echo "CARGO_TARGET_DIR=$T" >> "$GITHUB_ENV"
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: Swatinem/rust-cache@v2
+        if: steps.buildcache.outputs.local != 'true'
 
       - name: cargo fmt --check
         if: matrix.db.full
