@@ -38,6 +38,19 @@ echo "[pre-push] feature off 에 wasmtime 없음"
 tree="$(cargo tree --locked -e normal,build)"
 if grep -q wasmtime <<<"$tree"; then echo "[pre-push] wasm feature 없이 wasmtime 이 포함됨" >&2; exit 1; fi
 
+# DB 통합 테스트용 접속 정보: 저장소 안 .githooks/test-db.env (gitignore, 예시는 test-db.env.example).
+# 워크트리에는 없으므로 메인 체크아웃 것도 찾는다. 없으면 DB 테스트가 조용히 건너뛰어지므로 푸시를 막는다.
+root="$(git rev-parse --show-toplevel)"
+main_root="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+for f in "$root/.githooks/test-db.env" "$main_root/.githooks/test-db.env"; do
+  [ -f "$f" ] && { set -a; . "$f"; set +a; break; }
+done
+if [ -z "${PG_TEST_DATABASE_URL:-}" ] || [ -z "${MYSQL_TEST_DATABASE_URL:-}" ]; then
+  echo "[pre-push] MYSQL_TEST_DATABASE_URL / PG_TEST_DATABASE_URL 미설정 → DB 테스트가 건너뛰어져 CI 와 달라집니다." >&2
+  echo "[pre-push] .githooks/test-db.env.example 을 복사해 .githooks/test-db.env 를 채우세요 (DB 이름은 _test 로 끝나야 함). 우회: SKIP_HOOKS=1" >&2
+  exit 1
+fi
+
 export RUSTFLAGS="-D warnings"
 echo "[pre-push] cargo check --release"
 cargo check --release
@@ -46,17 +59,19 @@ cargo check --release
 clippy_driver="$(rustup which clippy-driver)"
 if rustup target list --installed | grep -qx wasm32-wasip2; then
   echo "[pre-push] cargo test + clippy (wasm feature)"
-  RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+  TEST_DATABASE_URL="$MYSQL_TEST_DATABASE_URL" RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
 else
   echo "[pre-push] wasm32-wasip2 없음 → wasm 테스트 생략, clippy 만 (rustup target add wasm32-wasip2)"
   cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
   echo "[pre-push] cargo test + clippy"
-  RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --all-targets
+  TEST_DATABASE_URL="$MYSQL_TEST_DATABASE_URL" RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --all-targets
 fi
 
 # PostgreSQL 빌드(프레임워크 + aileno 앱 + AINoto)도 린트한다
 echo "[pre-push] cargo clippy (postgres feature)"
 cargo clippy -p aileno -p aileno-app -p ainoto --all-targets --no-default-features --features postgres
+echo "[pre-push] cargo test (postgres feature)"
+TEST_DATABASE_URL="$PG_TEST_DATABASE_URL" cargo test -p aileno -p aileno-app -p ainoto --all-targets --no-default-features --features postgres
 
 if command -v cargo-audit >/dev/null 2>&1; then
   echo "[pre-push] cargo audit"
