@@ -71,10 +71,17 @@ pub fn signature(secret: &str, body: &[u8]) -> String {
     format!("sha256={hex}")
 }
 
+/// Slack 이 특수 문자로 해석하는 `& < >` 를 이스케이프한다(`<!channel>`·`<url|text>` 주입 방지).
+fn escape_slack(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// Slack 호환 본문. `text` 가 있어야 Slack Incoming Webhook 이 받는다.
 pub fn body(event: &str, summary: &str, data: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
-        "text": format!("{event} 발생: {summary}"),
+        "text": format!("{event} 발생: {}", escape_slack(summary)),
         "event": event,
         "data": data,
         "occurred_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -153,6 +160,12 @@ mod tests {
             signature("Jefe", b"what do ya want for nothing?"),
             "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn text_escapes_slack_control_characters() {
+        let b = body("user.registered", "<!channel> a&b", serde_json::json!({}));
+        assert_eq!(b["text"], "user.registered 발생: &lt;!channel&gt; a&amp;b");
     }
 
     #[test]

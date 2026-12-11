@@ -41,7 +41,12 @@ impl Job for WebhookJob {
 /// 웹훅 1건에 본문을 POST 한다. 2xx 가 아니면 `Err` 로 재시도하게 한다.
 pub async fn deliver(hook: &Webhook, payload: &serde_json::Value) -> Result<(), String> {
     let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-    let mut req = reqwest::Client::new()
+    // 리다이렉트는 따라가지 않는다: 검증한 주소 밖(내부망 등)으로 새는 것을 막는다
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client
         .post(&hook.url)
         .timeout(std::time::Duration::from_secs(10))
         .header("Content-Type", "application/json")
