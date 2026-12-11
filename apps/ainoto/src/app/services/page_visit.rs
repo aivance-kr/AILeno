@@ -18,7 +18,8 @@ pub const DEFAULT_DAYS: i64 = 30;
 /// `page_visits.path`·`referrer` 컬럼 길이(문자 수).
 const MAX_CHARS: usize = 255;
 /// 수집하지 않는 경로 접두(정적 파일·운영 화면·API)와 인프라 프로브.
-const SKIP_PREFIXES: [&str; 3] = ["/public/", "/admin/", "/api/"];
+/// `/p/` 는 미리보기 공유 링크로 토큰이 경로에 있어(토큰이 곧 권한) 평문으로 저장하지 않는다.
+const SKIP_PREFIXES: [&str; 4] = ["/public/", "/admin/", "/api/", "/p/"];
 const SKIP_PATHS: [&str; 3] = ["/admin", "/healthz", "/readyz"];
 
 /// 수집 대상 경로인가.
@@ -197,6 +198,8 @@ mod tests {
         assert!(!is_tracked("/admin"));
         assert!(!is_tracked("/api/v1/boards"));
         assert!(!is_tracked("/healthz"));
+        assert!(!is_tracked("/p/abcdef0123456789"));
+        assert!(is_tracked("/popular"));
         // 접두 일치만 거른다(`/administrator` 같은 공개 경로는 수집)
         assert!(is_tracked("/administrator"));
     }
