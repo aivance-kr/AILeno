@@ -7,7 +7,7 @@ use crate::framework::config::AppConfig;
 use axum::http::StatusCode;
 
 /// 테스트가 패닉해도 전역 값을 지운다
-struct Reset;
+pub(super) struct Reset;
 impl Drop for Reset {
     fn drop(&mut self) {
         site::reset_for_tests();
@@ -161,7 +161,7 @@ use crate::framework::db::DbPool;
 
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
 
-async fn admin(base: &Client, pool: &DbPool) -> Client {
+pub(super) async fn admin(base: &Client, pool: &DbPool) -> Client {
     let id = add_user(pool, "root@test.dev", "active").await;
     crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
         .bind(id)

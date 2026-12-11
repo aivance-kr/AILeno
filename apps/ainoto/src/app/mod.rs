@@ -46,6 +46,8 @@ mod like_tests;
 mod login_tests;
 #[cfg(test)]
 mod me_tests;
+#[cfg(test)]
+mod menu_tests;
 pub mod models;
 #[cfg(test)]
 mod notice_tests;

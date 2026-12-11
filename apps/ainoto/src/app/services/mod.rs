@@ -19,6 +19,7 @@ pub mod like;
 pub mod mailer;
 pub mod media_admin;
 pub mod member_admin;
+pub mod menu;
 pub mod og;
 pub mod plugin;
 pub mod policy;

@@ -699,6 +699,7 @@ async fn admin_pages_are_accessible() {
         for (path, marker) in [
             ("/admin".to_string(), "최근 글"),
             ("/admin/settings".into(), "사이트명"),
+            ("/admin/menus".into(), "메뉴"),
             ("/admin/boards".into(), "게시판 관리"),
             ("/admin/boards/new".into(), "스킨"),
             (format!("/admin/boards/{}/edit", s.board), "스킨"),

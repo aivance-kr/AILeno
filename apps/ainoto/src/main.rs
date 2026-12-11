@@ -79,11 +79,17 @@ fn routes(app: App, config: &AppConfig) -> App {
             use app::controllers::{
                 admin as a, admin_auth as aa, admin_backup as abk, admin_blocked_ip as abi,
                 admin_board as ab, admin_comment as ac, admin_log as al, admin_media as amd,
-                admin_member as am, admin_plugin as ap, admin_post as apo, admin_redirect as ar,
-                admin_site as asi, admin_stats as ast, admin_theme as at, admin_totp as at2,
-                admin_trash as atr, admin_webhook as awh, admin_word as aw,
+                admin_member as am, admin_menu as amn, admin_plugin as ap, admin_post as apo,
+                admin_redirect as ar, admin_site as asi, admin_stats as ast, admin_theme as at,
+                admin_totp as at2, admin_trash as atr, admin_webhook as awh, admin_word as aw,
             };
             g.get("/", a::index)
+                // GNB 메뉴 (이슈 #153)
+                .get("/menus", amn::index)
+                .post("/menus", amn::store)
+                .get("/menus/:id/edit", amn::edit_form)
+                .post("/menus/:id", amn::update)
+                .post("/menus/:id/delete", amn::delete)
                 // 사이트 설정 (이슈 #153)
                 .get("/settings", asi::index)
                 .post("/settings", asi::update)
