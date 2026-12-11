@@ -163,12 +163,21 @@ fn routes(app: App, config: &AppConfig) -> App {
             "/b/:slug/:id/revisions/:rid/restore",
             app::controllers::revision::restore,
         )
+        // 미리보기 공유 링크 (이슈 #135). 발급·폐기는 작성자·운영자만, `/p/:token` 은 토큰이 곧 권한이다
+        .get("/p/:token", app::controllers::preview::show)
+        .post("/b/:slug/:id/preview", app::controllers::preview::issue)
+        .post(
+            "/b/:slug/:id/preview/:tid/revoke",
+            app::controllers::preview::revoke,
+        )
         // 댓글 (이슈 #78). 권한은 컨트롤러가 policy 로 판정한다
         .post("/b/:slug/:id/comments", app::controllers::comment::store)
         .post(
             "/b/:slug/:id/comments/:cid/delete",
             app::controllers::comment::delete,
         )
+        // 공감 토글 (이슈 #136). 회원만, 열람 가능한 글에만
+        .post("/b/:slug/:id/like", app::controllers::like::toggle)
         .post("/b/:slug/:id/delete", app::controllers::board_write::delete)
         .get("/b/:slug/:id", app::controllers::board::show)
         // 이미지·첨부 업로드/다운로드 (이슈 #77). 권한은 컨트롤러가 판정한다(fetch 용 JSON 응답)
