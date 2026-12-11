@@ -234,3 +234,26 @@ async fn publish_due_scans_new_window_and_is_idempotent() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn comments_on_scheduled_post_are_not_found_for_outsiders() {
+    with_app(|c, pool| async move {
+        let (bid, author) = setup(&pool).await;
+        let id = add_scheduled(&pool, bid, author, "예약", 3600).await;
+        let form = [("content", "댓글")];
+        let mut other = as_user(&c, "other@test.dev").await;
+        assert_eq!(
+            other
+                .post(&format!("/b/free/{id}/comments"), &form)
+                .await
+                .status,
+            404
+        );
+        let n: i64 = crate::framework::dialect::query_scalar("SELECT COUNT(*) FROM comments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+    })
+    .await;
+}
