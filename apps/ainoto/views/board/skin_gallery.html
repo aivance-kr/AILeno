@@ -26,7 +26,8 @@
         <a class="gallery-thumb{% if not p.thumbnail %} gallery-thumb-empty{% endif %}" href="{{ base }}/{{ p.id }}{{ list_query }}" tabindex="-1" aria-hidden="true">{% if p.thumbnail %}<img src="{{ p.thumbnail }}" alt="" loading="lazy">{% endif %}</a>
         <figcaption>
             <a href="{{ base }}/{{ p.id }}{{ list_query }}">{{ p.title }}</a>
-            <span class="muted">{{ p.nickname }} · {{ p.created_at }} · 조회 {{ p.view_count }}{% if p.comment_count > 0 %} · 댓글 {{ p.comment_count }}{% endif %} · 공감 {{ p.like_count }}</span>
+            <span class="muted">{{ p.nickname }} · {{ p.created_at }}</span>
+            <small class="muted gallery-stats">조회 {{ p.view_count }}{% if p.comment_count > 0 %} · 댓글 {{ p.comment_count }}{% endif %} · 공감 {{ p.like_count }}</small>
         </figcaption>
         {% endif %}
     </figure>
