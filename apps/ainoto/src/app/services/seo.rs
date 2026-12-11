@@ -16,7 +16,7 @@ pub fn site_base_url() -> String {
 }
 
 pub fn site_name() -> String {
-    crate::framework::config::AppConfig::get().app_name.clone()
+    crate::app::services::site::site_name()
 }
 
 /// `layouts/_seo.html` 이 그리는 값

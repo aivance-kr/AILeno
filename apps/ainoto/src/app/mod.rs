@@ -75,6 +75,8 @@ mod seo_tests;
 mod series_tests;
 pub mod services;
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod sitemap_tests;
 #[cfg(test)]
 mod theme_tests;

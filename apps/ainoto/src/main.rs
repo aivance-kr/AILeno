@@ -9,7 +9,8 @@ pub use aileno as framework;
 
 use app::filters::{
     admin_filter::AdminFilter, admin_log::AdminLogFilter, auth_filter::AuthFilter,
-    ip_block::IpBlockFilter, theme_sync::ThemeSyncFilter, visit_stats::VisitStatsFilter,
+    ip_block::IpBlockFilter, site_sync::SiteSyncFilter, theme_sync::ThemeSyncFilter,
+    visit_stats::VisitStatsFilter,
 };
 use framework::{
     config::AppConfig,
@@ -29,6 +30,7 @@ fn routes(app: App, config: &AppConfig) -> App {
         IpBlockFilter::with_db_cache(app.db_handle(), app.cache_handle(), config.trust_proxy);
     let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
     let theme_sync = ThemeSyncFilter::with_db(app.db_handle());
+    let site_sync = SiteSyncFilter::with_db(app.db_handle());
     let visit_stats = VisitStatsFilter::with_db(app.db_handle(), config.trust_proxy);
     let app = app
         .register_job::<app::jobs::send_mail::SendMailJob>()
@@ -43,6 +45,8 @@ fn routes(app: App, config: &AppConfig) -> App {
         .global_filter(CsrfFilter::boxed())
         // 다른 인스턴스가 바꾼 활성 테마를 최대 5초 안에 따라간다(이슈 #116)
         .global_filter(theme_sync)
+        // 사이트 설정·메뉴도 다른 인스턴스의 변경을 최대 5초 안에 따라간다(이슈 #153)
+        .global_filter(site_sync)
         // 홈
         .get("/", app::controllers::home::index)
         // 회원가입 + 이메일 인증 (이슈 #70)
@@ -287,6 +291,11 @@ async fn main() {
             tracing::warn!(error = %e, "부팅 시 활성 테마 적용 실패: 기본 테마로 시작");
         }
         app::filters::theme_sync::mark_synced();
+        // 사이트 설정·메뉴(이슈 #153)
+        if let Err(e) = app::services::site::refresh(&app.db_handle()).await {
+            tracing::warn!(error = %e, "사이트 설정 초기 로드 실패");
+        }
+        app::filters::site_sync::mark_synced();
         // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
         let scheduler = Scheduler::new()
             .cron(
