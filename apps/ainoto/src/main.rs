@@ -80,10 +80,13 @@ fn routes(app: App, config: &AppConfig) -> App {
                 admin as a, admin_auth as aa, admin_backup as abk, admin_blocked_ip as abi,
                 admin_board as ab, admin_comment as ac, admin_log as al, admin_media as amd,
                 admin_member as am, admin_plugin as ap, admin_post as apo, admin_redirect as ar,
-                admin_stats as ast, admin_theme as at, admin_totp as at2, admin_trash as atr,
-                admin_webhook as awh, admin_word as aw,
+                admin_site as asi, admin_stats as ast, admin_theme as at, admin_totp as at2,
+                admin_trash as atr, admin_webhook as awh, admin_word as aw,
             };
             g.get("/", a::index)
+                // 사이트 설정 (이슈 #153)
+                .get("/settings", asi::index)
+                .post("/settings", asi::update)
                 // 방문 통계 (이슈 #140)
                 .get("/stats", ast::index)
                 .get("/login", aa::login_form)

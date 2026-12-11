@@ -227,3 +227,22 @@ pub fn validate_sns(pairs: &[(String, String)]) -> Result<Vec<SnsLink>, &'static
     }
     Ok(out)
 }
+
+const LOGO_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+const LOGO_MIMES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+pub const MAX_LOGO_BYTES: usize = 1024 * 1024;
+
+/// 로고 업로드 검증: png·jpg·webp, 1MB 이하, 매직 바이트가 확장자와 맞아야 한다.
+pub fn validate_logo(f: &crate::framework::upload::UploadedFile) -> Result<(), String> {
+    let ext = f.extension();
+    if !LOGO_EXTS.contains(&ext.as_str()) || !f.is_valid_mime(&LOGO_MIMES) {
+        return Err("로고는 png, jpg, webp 이미지만 올릴 수 있습니다.".to_string());
+    }
+    if f.size() == 0 || f.size() > MAX_LOGO_BYTES {
+        return Err("로고는 1MB 이하만 올릴 수 있습니다.".to_string());
+    }
+    if !crate::app::services::upload::image_magic_ok(&ext, &f.bytes) {
+        return Err("이미지 파일이 올바르지 않습니다.".to_string());
+    }
+    Ok(())
+}
