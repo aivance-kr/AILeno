@@ -79,11 +79,19 @@ fn routes(app: App, config: &AppConfig) -> App {
             use app::controllers::{
                 admin as a, admin_auth as aa, admin_backup as abk, admin_blocked_ip as abi,
                 admin_board as ab, admin_comment as ac, admin_log as al, admin_media as amd,
-                admin_member as am, admin_menu as amn, admin_plugin as ap, admin_post as apo,
-                admin_redirect as ar, admin_site as asi, admin_stats as ast, admin_theme as at,
-                admin_totp as at2, admin_trash as atr, admin_webhook as awh, admin_word as aw,
+                admin_member as am, admin_menu as amn, admin_page as apg, admin_plugin as ap,
+                admin_post as apo, admin_redirect as ar, admin_site as asi, admin_stats as ast,
+                admin_theme as at, admin_totp as at2, admin_trash as atr, admin_webhook as awh,
+                admin_word as aw,
             };
             g.get("/", a::index)
+                // 동적 페이지 (이슈 #153). 정적 경로(/pages/new)가 `:id` 보다 우선한다
+                .get("/pages", apg::index)
+                .get("/pages/new", apg::create_form)
+                .post("/pages", apg::store)
+                .get("/pages/:id/edit", apg::edit_form)
+                .post("/pages/:id", apg::update)
+                .post("/pages/:id/delete", apg::delete)
                 // GNB 메뉴 (이슈 #153)
                 .get("/menus", amn::index)
                 .post("/menus", amn::store)
@@ -216,6 +224,8 @@ fn routes(app: App, config: &AppConfig) -> App {
             "/b/:slug/:id/revisions/:rid/restore",
             app::controllers::revision::restore,
         )
+        // 동적 페이지 (이슈 #153). 공개(활성)만
+        .get("/page/:slug", app::controllers::page::show)
         // 미리보기 공유 링크 (이슈 #135). 발급·폐기는 작성자·운영자만, `/p/:token` 은 토큰이 곧 권한이다
         .get("/p/:token", app::controllers::preview::show)
         .post("/b/:slug/:id/preview", app::controllers::preview::issue)

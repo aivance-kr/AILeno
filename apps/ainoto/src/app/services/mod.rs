@@ -39,5 +39,6 @@ pub mod upload;
 pub mod view_count;
 pub mod webhook;
 
+pub mod page;
 pub mod page_visit;
 pub mod password_reset;

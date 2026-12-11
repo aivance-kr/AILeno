@@ -27,7 +27,13 @@ pub async fn sitemap(ctx: Ctx) -> AppResult {
         .remember(seo::SITEMAP_KEY, seo::SITEMAP_TTL, || async {
             let boards = seo::sitemap_boards(&ctx.db).await?;
             let posts = seo::sitemap_posts(&ctx.db, seo::SITEMAP_POST_LIMIT).await?;
-            Ok::<_, AppError>(seo::build_sitemap(&seo::site_base_url(), &boards, &posts))
+            let pages = seo::sitemap_pages(&ctx.db).await?;
+            Ok::<_, AppError>(seo::build_sitemap(
+                &seo::site_base_url(),
+                &boards,
+                &posts,
+                &pages,
+            ))
         })
         .await?;
     Ok(respond(
