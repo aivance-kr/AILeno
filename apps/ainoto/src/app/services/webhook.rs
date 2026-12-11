@@ -62,12 +62,10 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(v4));
             }
-            let first = v.segments()[0];
-            !(v.is_loopback()
-                || v.is_unspecified()
-                || v.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80)
+            // 전역 유니캐스트(2000::/3)만 허용한다. 6to4(2002::/16)·Teredo(2001::/32)는 IPv4 주소를
+            // 품어 내부망으로 우회할 수 있어 거부하고, NAT64(64:ff9b::)·IPv4 호환(::/96)은 범위 밖이라 거부된다
+            let seg = v.segments();
+            (seg[0] & 0xe000) == 0x2000 && seg[0] != 0x2002 && !(seg[0] == 0x2001 && seg[1] == 0)
         }
     }
 }
@@ -180,6 +178,10 @@ mod tests {
             "fe80::1",
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
         ] {
             assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
         }
