@@ -617,7 +617,7 @@ async fn anonymous_pages_are_accessible() {
         exec(
             &pool,
             "INSERT INTO pages (slug, title, content, enabled) \
-             VALUES ('about', '회사소개', '<h2>소개</h2><p>본문 내용</p>', 1)",
+             VALUES ('about', '회사소개', '<h2>소개</h2><p>본문 내용</p>', TRUE)",
         )
         .await;
         report.get(&mut c, "/page/about", "본문 내용").await;
