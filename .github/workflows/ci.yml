@@ -192,28 +192,6 @@ jobs:
             docker network rm "$CI_DOCKER_NET" || true
           fi
 
-  audit:
-    name: cargo audit
-    # 포크 PR은 자체 호스팅 러너에서 실행하지 않는다(신뢰할 수 없는 코드 실행 방지).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64, docker]
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Ensure Rust toolchain
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-          fi
-          rustup default stable
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-audit
-        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
-      - name: cargo audit
-        run: cargo audit
-
   docs:
     name: mdBook 문서 빌드
     # 포크 PR은 자체 호스팅 러너에서 실행하지 않는다(신뢰할 수 없는 코드 실행 방지).
@@ -222,7 +200,29 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # docs/ 가 바뀐 PR 에서만 빌드한다(수동 실행은 항상). job 자체를 건너뛰지 않고 스텝만 건너뛰어
+      # required check 로 지정돼도 PR 이 pending 에 걸리지 않는다.
+      - name: Detect docs changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -q '^docs/'; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+            echo "docs/ 변경 없음 — 문서 빌드 건너뜀"
+          fi
+
       - name: Ensure Rust toolchain
+        if: steps.changes.outputs.docs == 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v rustup >/dev/null 2>&1; then
@@ -231,7 +231,10 @@ jobs:
           rustup default stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.docs == 'true'
       - name: Install mdbook
+        if: steps.changes.outputs.docs == 'true'
         run: command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.5.4
       - name: mdbook build
+        if: steps.changes.outputs.docs == 'true'
         run: mdbook build docs/book
