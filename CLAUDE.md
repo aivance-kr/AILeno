@@ -120,4 +120,5 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
 - Enable once per clone: `git config core.hooksPath .githooks`
   - `pre-commit`: formats staged `*.rs` with `cargo fmt` and re-stages
   - `pre-push`: `fmt --check` → confirms wasmtime is not included without the `wasm` feature → `check --release` → tests with the `wasm` features, linted by clippy in the same build (`RUSTC_WORKSPACE_WRAPPER=clippy-driver`, `-D warnings`; without the `wasm32-wasip2` target: `wasm` clippy, then tests without the feature) → `audit` (if installed). Blocks direct pushes to `main`; skipped for docs-only changes
+  - DB integration tests: the hook needs `MYSQL_TEST_DATABASE_URL` and `PG_TEST_DATABASE_URL` from `.githooks/test-db.env` (copy `.githooks/test-db.env.example`; gitignored; a worktree falls back to the main checkout's file; DB names end in `_test`). Without them DB tests would be skipped silently, so the push is blocked. It runs the MySQL tests and the `postgres` feature tests, as CI does
   - Emergency bypass: `SKIP_HOOKS=1 git push ...`
