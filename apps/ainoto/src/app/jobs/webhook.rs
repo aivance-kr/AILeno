@@ -1,5 +1,5 @@
 use crate::app::models::webhook::Webhook;
-use crate::app::services::webhook::{signature, subscribes};
+use crate::app::services::webhook::{is_public_ip, signature, subscribes};
 use crate::framework::{core::AppState, db::Model, worker::Job};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -42,10 +42,25 @@ impl Job for WebhookJob {
 pub async fn deliver(hook: &Webhook, payload: &serde_json::Value) -> Result<(), String> {
     let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     // 리다이렉트는 따라가지 않는다: 검증한 주소 밖(내부망 등)으로 새는 것을 막는다
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    // 운영에서는 전송 직전에 호스트를 풀어 내부 주소를 거부하고, 검사한 IP 로만 연결한다(DNS 리바인딩 방지).
+    // 개발 환경은 localhost 수신 서버를 쓸 수 있도록 허용한다.
+    if !crate::framework::config::AppConfig::get().is_dev() {
+        let url = reqwest::Url::parse(&hook.url).map_err(|_| "웹훅 주소 형식 오류".to_string())?;
+        if let Some(host) = url.host_str().map(String::from) {
+            let port = url.port_or_known_default().unwrap_or(443);
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map_err(|_| "웹훅 호스트를 찾을 수 없습니다".to_string())?
+                .collect();
+            if addrs.is_empty() || addrs.iter().any(|a| !is_public_ip(a.ip())) {
+                // 재시도해도 소용없는 설정 오류지만 큐 규칙상 Err 로 남겨 dead 로 확인하게 한다
+                return Err("웹훅 호스트가 내부 주소입니다".into());
+            }
+            builder = builder.resolve_to_addrs(&host, &addrs);
+        }
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
     let mut req = client
         .post(&hook.url)
         .timeout(std::time::Duration::from_secs(10))

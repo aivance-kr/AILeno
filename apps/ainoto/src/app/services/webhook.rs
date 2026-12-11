@@ -41,6 +41,37 @@ pub fn validate_url(url: &str, allow_http: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 공개 인터넷 주소인가. loopback·사설·link-local(클라우드 메타데이터 포함)·고유 로컬·공유(CGNAT)·
+/// 멀티캐스트·미지정 주소는 `false`. IPv4 로 매핑된 IPv6 는 IPv4 규칙으로 본다.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                || v.is_unspecified()
+                || v.is_broadcast()
+                || v.is_multicast()
+                || v.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1])))
+        }
+        IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let first = v.segments()[0];
+            !(v.is_loopback()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
 /// 쉼표로 구분한 구독 목록에 이벤트가 들어 있는가.
 pub fn subscribes(events: &str, event: &str) -> bool {
     events.split(',').any(|e| e.trim() == event)
@@ -132,6 +163,29 @@ mod tests {
         assert!(validate_url("https://", false).is_err());
         assert!(validate_url("https:///path", false).is_err());
         assert!(validate_url("https://a.com/a b", false).is_err());
+    }
+
+    #[test]
+    fn internal_addresses_are_not_public() {
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.3.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "93.184.216.34", "2606:4700::1111"] {
+            assert!(is_public_ip(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]
