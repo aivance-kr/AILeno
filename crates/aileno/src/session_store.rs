@@ -67,11 +67,19 @@ impl DbSessionStore {
     }
 
     /// `sessions` 테이블이 없으면 생성한다.
+    ///
+    /// PostgreSQL 은 `CREATE TABLE IF NOT EXISTS` 동시 실행 시 `pg_type` 유니크 위반(23505)이
+    /// 날 수 있어(다중 인스턴스 동시 부팅), 트랜잭션 수준 advisory 락으로 DDL 을 직렬화한다.
     pub async fn ensure_table(&self) -> std::result::Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        #[cfg(feature = "postgres")]
+        sqlx::query("SELECT pg_advisory_xact_lock(7_351_022_002)")
+            .execute(&mut *tx)
+            .await?;
         for stmt in CREATE_TABLE_SQL {
-            sqlx::query(stmt).execute(&self.pool).await?;
+            sqlx::query(stmt).execute(&mut *tx).await?;
         }
-        Ok(())
+        tx.commit().await
     }
 
     /// 만료된 세션 물리 삭제. 삭제 건수를 반환한다.
