@@ -8,8 +8,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// 앱 crate 폴더 (`.env.example` 위치)
+///
+/// 컴파일 시점 경로(`env!`)는 다른 체크아웃에서 만든 캐시 산출물에 박혀 있을 수 있어(CI 러너 공용 target 캐시),
+/// cargo 가 테스트 실행 때 주는 런타임 값을 먼저 쓴다.
 fn app_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
 /// 워크스페이스 루트 (`docs/`, `README.md` 위치)
