@@ -1,5 +1,4 @@
 //! 소셜 로그인 OAuth 흐름: `state`·PKCE·토큰 교환·프로필 조회 (#145, spec 5.7).
-#![allow(dead_code)] // 컨트롤러 연결(Task 6) 전까지 미사용. 연결 후 제거한다.
 
 use super::social_config::{redirect_uri, Provider, ProviderConfig};
 use super::social_profile::{parse_profile, ProfileError, SocialProfile};

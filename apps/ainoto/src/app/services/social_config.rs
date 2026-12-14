@@ -1,5 +1,4 @@
 //! 소셜 로그인 제공자 설정(환경변수 기반, #145).
-#![allow(dead_code)] // 컨트롤러 연결(후속 태스크) 전까지 미사용. 연결 후 제거한다.
 
 use std::fmt;
 
@@ -36,6 +35,10 @@ impl Provider {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Task 7(로그인 화면 버튼)에서 연결")
+    )]
     pub fn all() -> [Provider; 3] {
         [Provider::Google, Provider::Naver, Provider::Kakao]
     }
@@ -114,6 +117,10 @@ pub fn config(p: Provider) -> Option<ProviderConfig> {
     })
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task 7(로그인 화면 버튼)에서 연결")
+)]
 pub fn enabled_providers() -> Vec<Provider> {
     Provider::all()
         .into_iter()

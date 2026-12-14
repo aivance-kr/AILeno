@@ -241,7 +241,13 @@ fn resolve_next(ctx: &Ctx, requested: Option<&str>) -> String {
         .unwrap_or_else(|| "/".to_string())
 }
 
-fn login_view(ctx: &Ctx, next: &str, email: &str, error: Option<&str>, pending: bool) -> AppResult {
+pub(super) fn login_view(
+    ctx: &Ctx,
+    next: &str,
+    email: &str,
+    error: Option<&str>,
+    pending: bool,
+) -> AppResult {
     ctx.view(
         "auth/login.html",
         minijinja::context! { next, email, login_error => error, pending },

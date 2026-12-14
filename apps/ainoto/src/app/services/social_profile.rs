@@ -1,5 +1,4 @@
 //! 소셜 제공자 프로필 응답 → 내부 프로필 매핑(순수 로직, #145).
-#![allow(dead_code)] // 컨트롤러 연결(후속 태스크) 전까지 미사용. 연결 후 제거한다.
 
 use super::email_verification as ev;
 use super::social_config::Provider;

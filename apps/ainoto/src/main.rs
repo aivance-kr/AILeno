@@ -59,6 +59,12 @@ fn routes(app: App, config: &AppConfig) -> App {
         .get("/login", app::controllers::auth::login_form)
         .post("/login", app::controllers::auth::login)
         .post("/logout", app::controllers::auth::logout)
+        // 소셜 로그인 시작·콜백 (이슈 #145). 미설정·미지원 제공자는 404
+        .get("/auth/:provider", app::controllers::social_auth::start)
+        .get(
+            "/auth/:provider/callback",
+            app::controllers::social_auth::callback,
+        )
         // 비밀번호 찾기 · 재설정 (이슈 #72)
         .get("/password/forgot", app::controllers::auth::forgot_form)
         .post("/password/forgot", app::controllers::auth::forgot)

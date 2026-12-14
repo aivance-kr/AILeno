@@ -1,6 +1,7 @@
 //! 소셜 로그인 테스트 (이슈 #145). DB 필요: login_tests.rs 와 같은 환경.
 
-use crate::app::login_tests::{add_user, with_app};
+use crate::app::controllers::social_auth::CLOCK_OFFSET;
+use crate::app::login_tests::{add_user, with_app, with_app_exclusive, Client};
 use crate::app::services::account;
 use crate::app::services::email_verification as ev;
 use crate::app::services::social_auth::{
@@ -8,8 +9,11 @@ use crate::app::services::social_auth::{
     UnlinkResult,
 };
 use crate::app::services::social_config::Provider;
-use crate::app::services::social_profile::SocialProfile;
+use crate::app::services::social_flow::{set_fake_profile, FetchError};
+use crate::app::services::social_profile::{ProfileError, SocialProfile};
 use crate::framework::db::DbPool;
+use axum::http::StatusCode;
+use std::sync::atomic::Ordering;
 
 /// 탈퇴하면 소셜 연동 행이 함께 지워진다
 #[tokio::test]
@@ -408,6 +412,431 @@ async fn same_email_member_with_other_account_of_provider_rejected() {
         assert_eq!(
             count(&pool, "SELECT COUNT(*) FROM users WHERE id <> ?", uid).await,
             0
+        );
+    })
+    .await;
+}
+
+// ───────────────────────── 컨트롤러 · 라우트 (Task 6) ─────────────────────────
+
+const SOCIAL_FAIL: &str = "소셜 로그인에 실패했습니다. 다시 시도해 주세요.";
+const NO_EMAIL_MSG: &str = "이메일 제공에 동의해야 소셜 로그인을 쓸 수 있습니다.";
+const UNVERIFIED_MSG: &str = "제공자에서 이메일 인증이 확인되지 않아 소셜 가입을 할 수 없습니다";
+
+/// Google 만 설정하고 가짜 프로필을 비운다. drop 시 환경변수·가짜 프로필·시계를 되돌린다.
+/// 프로세스 전역 상태를 바꾸므로 `with_app_exclusive` 안에서만 쓴다.
+struct SocialEnv;
+
+impl SocialEnv {
+    fn google() -> SocialEnv {
+        std::env::set_var("SOCIAL_GOOGLE_CLIENT_ID", "gid");
+        std::env::set_var("SOCIAL_GOOGLE_CLIENT_SECRET", "gsecret");
+        std::env::remove_var("SOCIAL_NAVER_CLIENT_ID");
+        std::env::remove_var("SOCIAL_NAVER_CLIENT_SECRET");
+        set_fake_profile(None);
+        CLOCK_OFFSET.store(0, Ordering::SeqCst);
+        SocialEnv
+    }
+
+    fn profile(&self, id: &str, email: &str) {
+        set_fake_profile(Some(Ok(profile(id, email))));
+    }
+
+    fn fail(&self, e: FetchError) {
+        set_fake_profile(Some(Err(e)));
+    }
+}
+
+impl Drop for SocialEnv {
+    fn drop(&mut self) {
+        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_ID");
+        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_SECRET");
+        set_fake_profile(None);
+        CLOCK_OFFSET.store(0, Ordering::SeqCst);
+    }
+}
+
+/// 시작 요청을 보내 제공자로 가는 `Location` 의 `state` 를 돌려준다.
+async fn begin(c: &mut Client, query: &str) -> String {
+    let r = c.get(&format!("/auth/google{query}")).await;
+    let loc = r.location().expect("제공자로 리다이렉트").to_string();
+    assert!(loc.starts_with("https://accounts.google.com/"), "{loc}");
+    loc.split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("state="))
+        .expect("state 없음")
+        .to_string()
+}
+
+async fn finish(c: &mut Client, state: &str) -> crate::app::login_tests::Res {
+    c.get(&format!(
+        "/auth/google/callback?code=test-code-123&state={state}"
+    ))
+    .await
+}
+
+async fn is_logged_in(c: &mut Client) -> bool {
+    c.get("/my/page").await.location() == Some("/")
+}
+
+async fn user_id_by_email(pool: &DbPool, email: &str) -> Option<i64> {
+    crate::framework::dialect::query_scalar("SELECT id FROM users WHERE email = ?")
+        .bind(email)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+/// 미설정·미지원 제공자는 시작·콜백 모두 404
+#[tokio::test]
+async fn unconfigured_provider_start_and_callback_are_404() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let _env = SocialEnv::google();
+        assert_eq!(c.get("/auth/naver").await.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            c.get("/auth/naver/callback?code=a&state=b").await.status,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(c.get("/auth/github").await.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            c.get("/auth/github/callback").await.status,
+            StatusCode::NOT_FOUND
+        );
+    })
+    .await;
+}
+
+/// 시작은 PKCE·state 를 붙여 제공자로 보내고 흐름을 세션에 남긴다
+#[tokio::test]
+async fn start_redirects_to_provider_and_stores_flow() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let _env = SocialEnv::google();
+        let r = c.get("/auth/google?next=/board").await;
+        assert!(r.status.is_redirection(), "{}", r.status);
+        let loc = r.location().unwrap();
+        assert!(loc.contains("state="));
+        assert!(loc.contains("code_challenge_method=S256"));
+        assert!(!loc.contains("gsecret"));
+        assert!(c.sid().is_some(), "흐름이 세션에 저장되어야 함");
+    })
+    .await;
+}
+
+/// 위조된 state 와 시작 없는 콜백은 거부하고 로그인·가입하지 않는다
+#[tokio::test]
+async fn callback_with_forged_state_is_rejected_without_session() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        // 시작 없이 콜백
+        let r = finish(&mut c, "forged").await;
+        assert_eq!(r.location(), Some("/login"));
+        // 시작 후 다른 state
+        begin(&mut c, "").await;
+        let r = finish(&mut c, "forged").await;
+        assert_eq!(r.location(), Some("/login"));
+        assert!(c.get("/login").await.body.contains(SOCIAL_FAIL));
+        assert!(!is_logged_in(&mut c).await);
+        assert_eq!(user_id_by_email(&pool, "new@x.com").await, None);
+    })
+    .await;
+}
+
+/// state 는 1회용: 한 번 쓰이거나 틀린 값으로 소비되면 다시 쓸 수 없다
+#[tokio::test]
+async fn callback_state_is_single_use() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        // 틀린 state 로 소비된 흐름은 올바른 state 로도 못 쓴다
+        let state = begin(&mut c, "").await;
+        finish(&mut c, "wrong").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+        assert!(!is_logged_in(&mut c).await);
+        // 성공한 콜백의 재전송(다른 브라우저 세션)도 거부
+        let state = begin(&mut c, "").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/"));
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+    })
+    .await;
+}
+
+/// 만료(10분) 후 콜백은 거부
+#[tokio::test]
+async fn callback_after_expiry_is_rejected() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        let state = begin(&mut c, "").await;
+        CLOCK_OFFSET.store(601, Ordering::SeqCst);
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+        assert!(!is_logged_in(&mut c).await);
+    })
+    .await;
+}
+
+/// 신규 가입: 세션 ID 를 새로 발급하고 로그인시키며 연동 행을 만든다
+#[tokio::test]
+async fn callback_success_creates_session_and_regenerates() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        let state = begin(&mut c, "?next=/my/page").await;
+        let before = c.sid().unwrap();
+        let r = finish(&mut c, &state).await;
+        assert_eq!(r.location(), Some("/my/page"));
+        assert_ne!(c.sid().unwrap(), before, "세션 고정 방지");
+        assert!(is_logged_in(&mut c).await);
+        let uid = user_id_by_email(&pool, "new@x.com").await.unwrap();
+        assert_eq!(user_row(&pool, uid).await.0, "active");
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                uid
+            )
+            .await,
+            1
+        );
+    })
+    .await;
+}
+
+/// 같은 이메일의 active 회원은 연동 후 그 계정으로 로그인
+#[tokio::test]
+async fn callback_links_existing_member_by_email() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        env.profile("g-9", "a@x.com");
+        let state = begin(&mut c, "").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/"));
+        assert!(is_logged_in(&mut c).await);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                uid
+            )
+            .await,
+            1
+        );
+    })
+    .await;
+}
+
+/// pending 계정은 연동과 함께 active 로 바뀌고 로그인
+#[tokio::test]
+async fn callback_activates_pending_account() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let uid = add_user(&pool, "p@x.com", "pending").await;
+        env.profile("g-2", "p@x.com");
+        let state = begin(&mut c, "").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/"));
+        assert!(is_logged_in(&mut c).await);
+        let (status, hash, _) = user_row(&pool, uid).await;
+        assert_eq!(status, "active");
+        assert_eq!(hash, "");
+    })
+    .await;
+}
+
+/// 운영자 이메일은 공통 실패 문구로 거부
+#[tokio::test]
+async fn callback_for_admin_email_is_rejected() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let uid = add_user(&pool, "admin@x.com", "active").await;
+        crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
+            .bind(uid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        env.profile("g-3", "admin@x.com");
+        let state = begin(&mut c, "").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+        assert!(c.get("/login").await.body.contains(SOCIAL_FAIL));
+        assert!(!is_logged_in(&mut c).await);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                uid
+            )
+            .await,
+            0
+        );
+    })
+    .await;
+}
+
+/// 검증 안 된 이메일·이메일 미제공은 각자의 안내 문구
+#[tokio::test]
+async fn callback_unverified_email_shows_specific_message() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.fail(FetchError::Profile(ProfileError::EmailUnverified));
+        let state = begin(&mut c, "").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+        let body = c.get("/login").await.body;
+        assert!(body.contains(UNVERIFIED_MSG), "{body}");
+        assert!(!body.contains(SOCIAL_FAIL));
+
+        env.fail(FetchError::Profile(ProfileError::NoEmail));
+        let state = begin(&mut c, "").await;
+        finish(&mut c, &state).await;
+        assert!(c.get("/login").await.body.contains(NO_EMAIL_MSG));
+
+        env.fail(FetchError::Network);
+        let state = begin(&mut c, "").await;
+        finish(&mut c, &state).await;
+        assert!(c.get("/login").await.body.contains(SOCIAL_FAIL));
+    })
+    .await;
+}
+
+/// 제공자 동의 취소(`error`) 는 공통 문구, 흐름도 소비된다
+#[tokio::test]
+async fn callback_provider_error_param_shows_generic_message() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        let state = begin(&mut c, "").await;
+        let r = c
+            .get(&format!(
+                "/auth/google/callback?error=access_denied&state={state}"
+            ))
+            .await;
+        assert_eq!(r.location(), Some("/login"));
+        assert!(c.get("/login").await.body.contains(SOCIAL_FAIL));
+        // code 가 없어도 실패
+        let state = begin(&mut c, "").await;
+        let r = c.get(&format!("/auth/google/callback?state={state}")).await;
+        assert_eq!(r.location(), Some("/login"));
+        assert!(!is_logged_in(&mut c).await);
+    })
+    .await;
+}
+
+/// `next` 는 내부 경로만 허용(외부 주소는 `/`)
+#[tokio::test]
+async fn callback_next_is_validated() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        let state = begin(&mut c, "?next=//evil.com").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/"));
+    })
+    .await;
+}
+
+/// 실패 안내·화면에 code·state 값이 남지 않는다
+#[tokio::test]
+async fn no_token_or_code_in_flash_or_logs() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        env.fail(FetchError::Network);
+        let state = begin(&mut c, "").await;
+        let r = c
+            .get(&format!(
+                "/auth/google/callback?code=SECRETCODE987&state={state}"
+            ))
+            .await;
+        assert!(!r.body.contains("SECRETCODE987"));
+        let body = c.get("/login").await.body;
+        assert!(body.contains(SOCIAL_FAIL));
+        assert!(!body.contains("SECRETCODE987"));
+        assert!(!body.contains(&state));
+    })
+    .await;
+}
+
+/// 시작·콜백은 IP 당 한도를 넘으면 막는다
+#[tokio::test]
+async fn start_is_rate_limited_per_ip() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let _env = SocialEnv::google();
+        for _ in 0..30 {
+            assert!(c.get("/auth/google").await.status.is_redirection());
+        }
+        let r = c.get("/auth/google").await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert!(r.body.contains("요청이 너무 많습니다"));
+    })
+    .await;
+}
+
+/// 이미 로그인한 회원의 일반 시작은 제공자로 보내지 않고 `next` 로 이동
+#[tokio::test]
+async fn start_when_logged_in_goes_to_next() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        add_user(&pool, "a@x.com", "active").await;
+        c.post(
+            "/login",
+            &[("email", "a@x.com"), ("password", "password123")],
+        )
+        .await;
+        assert_eq!(
+            c.get("/auth/google?next=/board").await.location(),
+            Some("/board")
+        );
+    })
+    .await;
+}
+
+/// 연동 모드: 비로그인은 로그인으로, 로그인 회원은 다른 이메일의 제공자 계정도 연동
+#[tokio::test]
+async fn link_mode_requires_login_and_links_account() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let r = c.get("/auth/google?mode=link").await;
+        assert!(r.location().unwrap().starts_with("/login"), "{:?}", r.location());
+
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        c.post("/login", &[("email", "a@x.com"), ("password", "password123")])
+            .await;
+        env.profile("g-7", "other@gmail.com");
+        let state = begin(&mut c, "?mode=link").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/me/social"));
+        assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+        assert_eq!(user_id_by_email(&pool, "other@gmail.com").await, None);
+
+        // 같은 제공자 계정을 다른 회원이 연동하려 하면 거부
+        let mut d = c.fresh();
+        add_user(&pool, "b@x.com", "active").await;
+        d.post("/login", &[("email", "b@x.com"), ("password", "password123")])
+            .await;
+        let state = begin(&mut d, "?mode=link").await;
+        assert_eq!(finish(&mut d, &state).await.location(), Some("/me/social"));
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM social_accounts WHERE provider_user_id = 'g-7' AND user_id = ?", uid).await,
+            1
+        );
+    })
+    .await;
+}
+
+/// 운영자는 연동 모드를 시작할 수 없다
+#[tokio::test]
+async fn link_mode_rejects_admin() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        let uid = add_user(&pool, "admin@x.com", "active").await;
+        crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
+            .bind(uid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        c.post(
+            "/login",
+            &[("email", "admin@x.com"), ("password", "password123")],
+        )
+        .await;
+        let r = c.get("/auth/google?mode=link").await;
+        assert!(
+            !r.location().unwrap_or("").starts_with("https://"),
+            "운영자는 제공자로 보내지 않음"
         );
     })
     .await;

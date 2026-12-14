@@ -1,7 +1,6 @@
 //! 소셜 로그인 가입·연동 판정(#145, spec §5.2·§5.9).
 //! 연동 기준은 `(provider, provider_user_id)`. 같은 이메일 자동 연동은 제공자가 이메일을 검증했기 때문에만 허용한다.
 //! 운영자(`admin`) 계정은 어떤 경로로도 연동·로그인하지 않는다.
-#![allow(dead_code)] // 컨트롤러 연결(후속 태스크) 전까지 미사용. 연결 후 제거한다.
 
 use super::email_verification as ev;
 use super::social_config::Provider;
@@ -30,6 +29,7 @@ pub enum LinkResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub enum UnlinkResult {
     Unlinked,
     NotLinked,
@@ -293,6 +293,7 @@ async fn classify_conflict(
 }
 
 /// 연동 해제(spec §5.9). 연동이 1개뿐이고 비밀번호가 없으면 거부한다.
+#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub async fn unlink_account(
     pool: &DbPool,
     user_id: i64,
@@ -332,6 +333,7 @@ pub async fn unlink_account(
 }
 
 /// 회원이 연동한 제공자 slug 목록(연동 순).
+#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub async fn linked_providers(pool: &DbPool, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
     let rows: Vec<(String,)> =
         query_as("SELECT provider FROM social_accounts WHERE user_id = ? ORDER BY id")
