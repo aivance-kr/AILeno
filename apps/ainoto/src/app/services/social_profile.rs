@@ -34,11 +34,11 @@ pub fn parse_profile(p: Provider, body: &Value) -> Result<SocialProfile, Profile
                 .get("response")
                 .filter(|v| v.is_object())
                 .ok_or(ProfileError::Malformed)?;
-            // 네이버 이메일은 계정 기반이라 검증된 것으로 취급(spec 5.1)
+            // 네이버는 검증 플래그가 없다. 네이버 계정 기반인 @naver.com 주소만 검증된 것으로 취급(spec 5.1)
             (
                 id_string(r.get("id")),
                 str_at(r, "/email"),
-                true,
+                str_at(r, "/email").is_some_and(|e| is_naver_address(&ev::normalize_email(&e))),
                 str_at(r, "/nickname").or_else(|| str_at(r, "/name")),
             )
         }
@@ -56,7 +56,7 @@ pub fn parse_profile(p: Provider, body: &Value) -> Result<SocialProfile, Profile
     let provider_user_id = id.ok_or(ProfileError::Malformed)?;
     let email = email
         .map(|e| ev::normalize_email(&e))
-        .filter(|e| !e.is_empty());
+        .filter(|e| e.contains('@'));
     let email = email.ok_or(ProfileError::NoEmail)?;
     if !verified {
         return Err(ProfileError::EmailUnverified);
@@ -66,6 +66,12 @@ pub fn parse_profile(p: Provider, body: &Value) -> Result<SocialProfile, Profile
         email,
         nickname: sanitize_nickname(nick.as_deref().unwrap_or("")),
     })
+}
+
+/// 정규화된 주소가 정확히 `<로컬>@naver.com` 인지 (유사 도메인 배제).
+fn is_naver_address(e: &str) -> bool {
+    e.strip_suffix("@naver.com")
+        .is_some_and(|local| !local.is_empty() && !local.contains('@'))
 }
 
 fn str_at(v: &Value, ptr: &str) -> Option<String> {
@@ -82,9 +88,16 @@ fn id_string(v: Option<&Value>) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{FEFF}' | '\u{3164}')
+}
+
 /// 제어문자 제거 + 앞뒤 공백 제거 + 20자 절단. 2자 미만이면 `회원`+난수 4자리 (spec 5.4).
 pub fn sanitize_nickname(raw: &str) -> String {
-    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !is_invisible(*c))
+        .collect();
     let cut: String = cleaned.trim().chars().take(20).collect();
     let cut = cut.trim().to_string();
     if cut.chars().count() < 2 {
@@ -138,10 +151,10 @@ mod tests {
 
     #[test]
     fn naver_ok_and_malformed() {
-        let b = json!({"resultcode":"00","response":{"id":"n1","email":"a@x.com","nickname":"닉"}});
+        let b = json!({"resultcode":"00","response":{"id":"n1","email":"A@Naver.com ","nickname":"닉"}});
         let p = parse_profile(Provider::Naver, &b).unwrap();
         assert_eq!(p.provider_user_id, "n1");
-        assert_eq!(p.email, "a@x.com");
+        assert_eq!(p.email, "a@naver.com");
         assert!(is_fallback(&p.nickname)); // 1자 → 2자 미만이라 대체
         let b = json!({"resultcode":"00"});
         assert_eq!(
@@ -149,6 +162,29 @@ mod tests {
             Err(ProfileError::Malformed)
         );
         let b = json!({"response":{"id":"n1"}});
+        assert_eq!(
+            parse_profile(Provider::Naver, &b),
+            Err(ProfileError::NoEmail)
+        );
+    }
+
+    #[test]
+    fn naver_only_naver_domain_verified() {
+        for e in [
+            "a@gmail.com",
+            "a@evil-naver.com",
+            "a@naver.com.evil.com",
+            "@naver.com",
+            "x@y@naver.com",
+        ] {
+            let b = json!({"response":{"id":"n1","email":e}});
+            assert_eq!(
+                parse_profile(Provider::Naver, &b),
+                Err(ProfileError::EmailUnverified),
+                "{e}"
+            );
+        }
+        let b = json!({"response":{"id":"n1","email":"noat"}});
         assert_eq!(
             parse_profile(Provider::Naver, &b),
             Err(ProfileError::NoEmail)
@@ -191,5 +227,10 @@ mod tests {
         assert_eq!(sanitize_nickname(&"가".repeat(25)).chars().count(), 20);
         assert_eq!(sanitize_nickname("  \u{0}홍\u{7}길동\n "), "홍길동");
         assert_eq!(sanitize_nickname("ab"), "ab");
+        assert_eq!(
+            sanitize_nickname("\u{200B}홍\u{202E}길\u{FEFF}동\u{3164}"),
+            "홍길동"
+        );
+        assert!(is_fallback(&sanitize_nickname("\u{3164}\u{200B}\u{3164}")));
     }
 }
