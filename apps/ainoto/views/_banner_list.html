@@ -1,0 +1,13 @@
+{# 위치별 배너 목록(#154). 호출 전에 banner_items 변수로 넘긴다 #}
+{% if banner_items %}
+<section class="banner-list" aria-label="공지 배너">
+{% for b in banner_items %}
+    <div class="banner">
+        {% if b.link_url %}<a class="banner-link" href="{{ b.link_url }}"{% if b.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{% endif %}
+        {% if b.image_path %}<img class="banner-image" src="{{ b.image_path }}" alt="{{ b.title }}">{% else %}<strong class="banner-title">{{ b.title }}</strong>{% endif %}
+        {% if b.link_url %}{% if b.external %}<span class="sr-only"> (새 창)</span>{% endif %}</a>{% endif %}
+        {% if b.html %}<div class="banner-body">{{ b.html | safe }}</div>{% endif %}
+    </div>
+{% endfor %}
+</section>
+{% endif %}

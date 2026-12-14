@@ -27,6 +27,7 @@
     <main class="container" id="main-content" tabindex="-1">
         {% if flash.success %}<div class="alert alert-success" role="status">{{ flash.success }}</div>{% endif %}
         {% if flash.error %}<div class="alert alert-error" role="alert">{{ flash.error }}</div>{% endif %}
+        {% if site is defined and site.banners %}{% set banner_items = site.banners.top %}{% include "_banner_list.html" %}{% endif %}
         {% block content %}{% endblock %}
     </main>
 
@@ -37,6 +38,7 @@
         </div>
     </footer>
     <script src="/public/js/confirm.js"></script>
+    {% include "_popup.html" %}
     {% block scripts %}{% endblock %}
 </body>
 </html>

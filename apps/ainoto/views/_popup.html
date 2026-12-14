@@ -1,0 +1,18 @@
+{# 팝업(#154). 후보를 숨겨 두고 public/js/popup.js 가 "오늘 하루 보지 않기"로 숨기지 않은 첫 번째만 띄운다 #}
+{% if site is defined and site.banners and site.banners.popups %}
+<div class="popup-layer" data-popup-layer hidden>
+{% for p in site.banners.popups %}
+    <div class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title-{{ p.id }}" data-popup-id="{{ p.id }}" tabindex="-1" hidden>
+        <h2 id="popup-title-{{ p.id }}">{{ p.title }}</h2>
+        {% if p.image_path %}<img class="popup-image" src="{{ p.image_path }}" alt="">{% endif %}
+        {% if p.html %}<div class="popup-body">{{ p.html | safe }}</div>{% endif %}
+        {% if p.link_url %}<p><a class="btn" href="{{ p.link_url }}"{% if p.external %} target="_blank" rel="noopener noreferrer"{% endif %}>자세히 보기{% if p.external %}<span class="sr-only"> (새 창)</span>{% endif %}</a></p>{% endif %}
+        <div class="popup-actions">
+            <button type="button" class="btn" data-popup-today>오늘 하루 보지 않기</button>
+            <button type="button" class="btn" data-popup-close>닫기</button>
+        </div>
+    </div>
+{% endfor %}
+</div>
+<script src="/public/js/popup.js" defer></script>
+{% endif %}

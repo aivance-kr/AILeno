@@ -3,6 +3,7 @@
 {% block head %}{% include "layouts/_seo.html" %}{% endblock %}
 {% block content %}
 <h1>{{ app_name }}</h1>
+{% if site is defined and site.banners %}{% set banner_items = site.banners.home_top %}{% include "_banner_list.html" %}{% endif %}
 {% set frags = slots.home_top %}{% include "plugins/_slot.html" %}
 <h2>게시판</h2>
 {% if boards %}
@@ -16,4 +17,5 @@
 {% endif %}
 {% set frags = slots.home_main %}{% include "plugins/_slot.html" %}
 {% set frags = slots.home_bottom %}{% include "plugins/_slot.html" %}
+{% if site is defined and site.banners %}{% set banner_items = site.banners.home_bottom %}{% include "_banner_list.html" %}{% endif %}
 {% endblock %}
