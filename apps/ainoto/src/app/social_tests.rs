@@ -913,3 +913,44 @@ async fn link_flow_is_bound_to_initiating_member() {
     })
     .await;
 }
+
+/// 제공자가 하나도 설정되지 않으면 로그인 화면에 소셜 링크가 없다
+#[tokio::test]
+async fn buttons_hidden_when_no_provider_configured() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let env = SocialEnv::google();
+        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_ID");
+        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_SECRET");
+        let body = c.get("/login").await.body;
+        assert!(!body.contains("/auth/"), "{body}");
+        drop(env);
+    })
+    .await;
+}
+
+/// 설정된 제공자 버튼만 보이고 next 가 보존된다
+#[tokio::test]
+async fn only_configured_provider_button_shown() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let _env = SocialEnv::google();
+        let body = c.get("/login?next=/board%3Fa%3D1").await.body;
+        assert!(
+            body.contains("/auth/google?next=%2Fboard%3Fa%3D1"),
+            "{body}"
+        );
+        assert!(!body.contains("/auth/naver"), "{body}");
+        assert!(!body.contains("/auth/kakao"), "{body}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn register_page_also_shows_buttons() {
+    with_app_exclusive(|mut c, _pool| async move {
+        let _env = SocialEnv::google();
+        let body = c.get("/register").await.body;
+        assert!(body.contains("/auth/google?next="), "{body}");
+        assert!(!body.contains("/auth/naver"), "{body}");
+    })
+    .await;
+}

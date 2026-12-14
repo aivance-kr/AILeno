@@ -35,10 +35,6 @@ impl Provider {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Task 7(로그인 화면 버튼)에서 연결")
-    )]
     pub fn all() -> [Provider; 3] {
         [Provider::Google, Provider::Naver, Provider::Kakao]
     }
@@ -117,10 +113,6 @@ pub fn config(p: Provider) -> Option<ProviderConfig> {
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Task 7(로그인 화면 버튼)에서 연결")
-)]
 pub fn enabled_providers() -> Vec<Provider> {
     Provider::all()
         .into_iter()
