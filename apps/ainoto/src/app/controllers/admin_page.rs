@@ -21,6 +21,29 @@ async fn load(ctx: &Ctx) -> Result<Page, AppError> {
     Ok(page::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?)
 }
 
+const TAKEN: &str = "이미 사용 중인 슬러그입니다.";
+
+/// 저장에 실패해도 작성한 본문을 잃지 않도록, 입력값을 그대로 담아 폼을 다시 그린다.
+fn retry(ctx: &Ctx, id: Option<i64>, error: &str) -> AppResult {
+    let get = |k: &str| ctx.post(k).map_or("", |s| s.as_str());
+    let mut res = ctx.view(
+        "admin/pages/edit.html",
+        minijinja::context! {
+            id,
+            error,
+            base => BASE,
+            p => minijinja::context! {
+                slug => get("slug"),
+                title => get("title"),
+                content => get("content"),
+                enabled => !get("enabled").is_empty(),
+            },
+        },
+    )?;
+    *res.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+    Ok(res)
+}
+
 /// 폼 검증. 통과하면 (슬러그, 제목, 정화된 본문, 공개 여부).
 async fn parse(
     ctx: &Ctx,
@@ -40,7 +63,7 @@ async fn parse(
         Err(m) => return Ok(Err(m.to_string())),
     };
     if page::slug_taken(&ctx.db, &slug, except_id).await? {
-        return Ok(Err("이미 사용 중인 슬러그입니다.".to_string()));
+        return Ok(Err(TAKEN.to_string()));
     }
     Ok(Ok((slug, title, content, !get("enabled").is_empty())))
 }
@@ -63,12 +86,12 @@ pub async fn create_form(ctx: Ctx) -> AppResult {
 pub async fn store(ctx: Ctx) -> AppResult {
     let (slug, title, content, enabled) = match parse(&ctx, 0).await? {
         Ok(v) => v,
-        Err(m) => return flash(&ctx, "error", &m).await,
+        Err(m) => return retry(&ctx, None, &m),
     };
     if let Err(e) = page::insert(&ctx.db, &slug, &title, &content, enabled).await {
         // 사전 검증 뒤 동시 등록 경쟁(UNIQUE 위반)
         if page::slug_taken(&ctx.db, &slug, 0).await.unwrap_or(false) {
-            return flash(&ctx, "error", "이미 사용 중인 슬러그입니다.").await;
+            return retry(&ctx, None, TAKEN);
         }
         return Err(e.into());
     }
@@ -80,7 +103,7 @@ pub async fn edit_form(ctx: Ctx) -> AppResult {
     let p = load(&ctx).await?;
     ctx.view(
         "admin/pages/edit.html",
-        minijinja::context! { p, base => BASE },
+        minijinja::context! { id => p.id, p, base => BASE },
     )
 }
 
@@ -88,14 +111,14 @@ pub async fn update(ctx: Ctx) -> AppResult {
     let p = load(&ctx).await?;
     let (slug, title, content, enabled) = match parse(&ctx, p.id).await? {
         Ok(v) => v,
-        Err(m) => return flash(&ctx, "error", &m).await,
+        Err(m) => return retry(&ctx, Some(p.id), &m),
     };
     if let Err(e) = page::update(&ctx.db, p.id, &slug, &title, &content, enabled).await {
         if page::slug_taken(&ctx.db, &slug, p.id)
             .await
             .unwrap_or(false)
         {
-            return flash(&ctx, "error", "이미 사용 중인 슬러그입니다.").await;
+            return retry(&ctx, Some(p.id), TAKEN);
         }
         return Err(e.into());
     }

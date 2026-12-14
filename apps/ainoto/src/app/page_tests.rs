@@ -207,3 +207,42 @@ async fn admin_page_screens_require_admin_and_editor_hides_images() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn validation_error_keeps_what_the_operator_typed() {
+    with_app_exclusive(|c, pool| async move {
+        let _reset = Reset;
+        let mut a = admin(&c, &pool).await;
+        a.post(BASE, &fields("about", "소개", "<p>a</p>")).await;
+        // 새 페이지: 슬러그 중복이어도 폼이 입력값과 오류를 그대로 보여준다
+        let r = a
+            .post(BASE, &fields("about", "긴 제목", "<p>오래 쓴 본문</p>"))
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+        for want in [
+            "이미 사용 중인 슬러그입니다.",
+            "긴 제목",
+            "오래 쓴 본문",
+            r#"value="about""#,
+            r#"action="/admin/pages""#,
+        ] {
+            assert!(r.body.contains(want), "{want}: {}", r.body);
+        }
+        // 수정: 같은 주소로 다시 저장할 수 있고 저장분은 그대로다
+        let id: i64 = crate::framework::dialect::query_scalar("SELECT id FROM pages")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let r = a
+            .post(
+                &format!("{BASE}/{id}"),
+                &fields("new", "바꾼 제목", "<p>고친 본문</p>"),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(r.body.contains("고친 본문"), "{}", r.body);
+        assert!(r.body.contains(&format!(r#"action="/admin/pages/{id}""#)));
+        assert_eq!(count(&pool).await, 1);
+    })
+    .await;
+}
