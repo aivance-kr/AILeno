@@ -1188,3 +1188,66 @@ async fn flow_with_mismatched_mode_and_link_user_is_rejected() {
     )
     .await;
 }
+
+/// 소셜 전용 계정(빈 비밀번호)도 비밀번호 찾기로 비밀번호를 설정하면 비밀번호 로그인이 된다 (spec §5.5)
+#[tokio::test]
+async fn social_only_account_can_reset_password_then_login_with_password() {
+    use crate::app::services::auth::verify_password;
+    use crate::app::services::password_reset as pr;
+    with_app(|_c, pool| async move {
+        let uid = logged_in(
+            resolve_login(&pool, Provider::Google, &profile("g-pw", "pw@x.com"))
+                .await
+                .unwrap(),
+        );
+        // 빈 해시로는 어떤 비밀번호도 통과하지 못한다
+        assert!(!verify_password("newpassword99", Some("")));
+
+        let target = pr::find_active(&pool, "pw@x.com").await.unwrap().unwrap();
+        assert_eq!(target.id, uid);
+        let raw = pr::issue_reset_token(&pool, uid).await.unwrap();
+        let hash = ev::hash_password("newpassword99").unwrap();
+        assert!(pr::reset_password(&pool, &raw, &hash).await.unwrap());
+
+        let (_, stored, _) = user_row(&pool, uid).await;
+        assert!(verify_password("newpassword99", Some(&stored)));
+        // 연동은 그대로 남는다
+        assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+    })
+    .await;
+}
+
+/// 소셜로 만든 계정은 정책상 일반 회원(Member)이다
+#[tokio::test]
+async fn social_user_is_treated_as_normal_member() {
+    use crate::app::services::policy::{viewer_from_row, Viewer};
+    with_app(|_c, pool| async move {
+        let uid = logged_in(
+            resolve_login(&pool, Provider::Kakao, &profile("k-1", "m@x.com"))
+                .await
+                .unwrap(),
+        );
+        let (role, status): (String, String) =
+            crate::framework::dialect::query_as("SELECT role, status FROM users WHERE id = ?")
+                .bind(uid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(matches!(viewer_from_row(uid, &role, &status), Viewer::Member(id) if id == uid));
+    })
+    .await;
+}
+
+/// 소셜 계정도 탈퇴할 수 있고, 탈퇴하면 연동이 사라져 같은 제공자 계정으로 새 가입이 된다
+#[tokio::test]
+async fn social_user_can_withdraw() {
+    with_app(|_c, pool| async move {
+        let p = profile("n-1", "w@naver.com");
+        let uid = logged_in(resolve_login(&pool, Provider::Naver, &p).await.unwrap());
+        assert!(account::withdraw_user(&pool, uid).await.unwrap());
+        assert!(linked_providers(&pool, uid).await.unwrap().is_empty());
+        let again = logged_in(resolve_login(&pool, Provider::Naver, &p).await.unwrap());
+        assert_ne!(again, uid);
+    })
+    .await;
+}
