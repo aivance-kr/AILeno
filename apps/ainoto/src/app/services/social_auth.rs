@@ -29,7 +29,6 @@ pub enum LinkResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub enum UnlinkResult {
     Unlinked,
     NotLinked,
@@ -293,7 +292,6 @@ async fn classify_conflict(
 }
 
 /// 연동 해제(spec §5.9). 연동이 1개뿐이고 비밀번호가 없으면 거부한다.
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub async fn unlink_account(
     pool: &DbPool,
     user_id: i64,
@@ -333,7 +331,6 @@ pub async fn unlink_account(
 }
 
 /// 회원이 연동한 제공자 slug 목록(연동 순).
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 8(/me/social)에서 연결"))]
 pub async fn linked_providers(pool: &DbPool, user_id: i64) -> Result<Vec<String>, sqlx::Error> {
     let rows: Vec<(String,)> =
         query_as("SELECT provider FROM social_accounts WHERE user_id = ? ORDER BY id")

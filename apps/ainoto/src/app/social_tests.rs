@@ -954,3 +954,237 @@ async fn register_page_also_shows_buttons() {
     })
     .await;
 }
+
+// ───────────────────────── 연동 관리 /me/social (Task 8) ─────────────────────────
+
+const PW_FIRST_HINT: &str = "비밀번호를 먼저 설정하세요";
+
+async fn login_as(c: &mut Client, email: &str) {
+    c.post("/login", &[("email", email), ("password", "password123")])
+        .await;
+}
+
+async fn make_admin(pool: &DbPool, uid: i64) {
+    crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
+        .bind(uid)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// 목록: 연동된 제공자(미설정이어도)는 해제 버튼, 설정됐지만 미연동인 제공자는 연동 링크
+#[tokio::test]
+async fn social_page_lists_linked_and_connectable() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        assert!(c
+            .get("/me/social")
+            .await
+            .location()
+            .unwrap()
+            .starts_with("/login"));
+
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        link_row(&pool, uid, "naver", "n-1").await;
+        login_as(&mut c, "a@x.com").await;
+        let r = c.get("/me/social").await;
+        assert_eq!(r.status, StatusCode::OK);
+        let body = r.body;
+        // Naver 는 설정이 빠졌어도 연동돼 있으므로 해제할 수 있다
+        assert!(
+            body.contains("action=\"/me/social/naver/unlink\""),
+            "{body}"
+        );
+        assert!(body.contains("name=\"_csrf_token\""), "{body}");
+        assert!(body.contains("/auth/google?mode=link"), "{body}");
+        assert!(!body.contains("/auth/naver?mode=link"), "{body}");
+        assert!(!body.contains("/me/social/google/unlink"), "{body}");
+        // 내 정보 화면에서 연동 관리로 갈 수 있다
+        assert!(c.get("/me").await.body.contains("href=\"/me/social\""));
+    })
+    .await;
+}
+
+/// 해제는 로그인·CSRF 가 필요하고, 실패하면 행이 남는다
+#[tokio::test]
+async fn unlink_requires_login_and_csrf() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        link_row(&pool, uid, "google", "g-1").await;
+
+        let r = c.post("/me/social/google/unlink", &[]).await;
+        assert!(
+            r.location().unwrap().starts_with("/login"),
+            "{:?}",
+            r.location()
+        );
+
+        login_as(&mut c, "a@x.com").await;
+        let r = c.post_no_csrf("/me/social/google/unlink").await;
+        assert!(
+            r.status.is_client_error(),
+            "CSRF 없는 해제는 거부: {}",
+            r.status
+        );
+        assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+
+        // 미지원 제공자는 404
+        assert_eq!(
+            c.post("/me/social/github/unlink", &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+    })
+    .await;
+}
+
+/// 소셜 전용 계정의 마지막 연동은 해제하지 않고 비밀번호 설정을 안내한다
+#[tokio::test]
+async fn unlink_last_method_shows_password_hint() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        env.profile("g-1", "new@x.com");
+        let state = begin(&mut c, "").await;
+        finish(&mut c, &state).await;
+        let uid = user_id_by_email(&pool, "new@x.com").await.unwrap();
+        assert!(user_row(&pool, uid).await.1.is_empty(), "소셜 전용 계정");
+
+        let r = c.post("/me/social/google/unlink", &[]).await;
+        assert_eq!(r.location(), Some("/me/social"));
+        let body = c.get("/me/social").await.body;
+        assert!(body.contains(PW_FIRST_HINT), "{body}");
+        assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+    })
+    .await;
+}
+
+/// 해제 성공은 안내 문구를 보이고 행을 지운다. 연동되지 않은 제공자는 아무것도 바꾸지 않는다
+#[tokio::test]
+async fn unlink_success_flashes() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        link_row(&pool, uid, "google", "g-1").await;
+        let other = add_user(&pool, "b@x.com", "active").await;
+        link_row(&pool, other, "naver", "n-9").await;
+        login_as(&mut c, "a@x.com").await;
+
+        let r = c.post("/me/social/google/unlink", &[]).await;
+        assert_eq!(r.location(), Some("/me/social"));
+        assert!(c
+            .get("/me/social")
+            .await
+            .body
+            .contains("Google 연동을 해제했습니다."));
+        assert!(linked_providers(&pool, uid).await.unwrap().is_empty());
+
+        // 다른 회원의 연동은 건드리지 못한다
+        let r = c.post("/me/social/naver/unlink", &[]).await;
+        assert_eq!(r.location(), Some("/me/social"));
+        assert!(c
+            .get("/me/social")
+            .await
+            .body
+            .contains("연동되지 않은 계정입니다."));
+        assert_eq!(linked_providers(&pool, other).await.unwrap(), vec!["naver"]);
+    })
+    .await;
+}
+
+/// 운영자는 연동 관리 화면에서 연동 링크를 보지 못하고 해제도 할 수 없다
+#[tokio::test]
+async fn social_page_admin_cannot_link_or_unlink() {
+    with_app_exclusive(|mut c, pool| async move {
+        let _env = SocialEnv::google();
+        let uid = add_user(&pool, "admin@x.com", "active").await;
+        make_admin(&pool, uid).await;
+        // 정책상 생기지 않지만, 있더라도 운영자 화면에서 바꾸지 않는다
+        link_row(&pool, uid, "google", "g-1").await;
+        login_as(&mut c, "admin@x.com").await;
+
+        let body = c.get("/me/social").await.body;
+        assert!(
+            body.contains("운영자 계정은 소셜 연동을 쓸 수 없습니다."),
+            "{body}"
+        );
+        assert!(!body.contains("mode=link"), "{body}");
+        assert!(!body.contains("/unlink"), "{body}");
+
+        let r = c.post("/me/social/google/unlink", &[]).await;
+        assert_eq!(r.location(), Some("/me/social"));
+        assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+    })
+    .await;
+}
+
+/// 연동 모드 콜백: 로그인 회원에게 제공자 계정을 붙인다(제공자 이메일이 달라도)
+#[tokio::test]
+async fn link_mode_attaches_provider_to_logged_in_user() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let uid = add_user(&pool, "a@x.com", "active").await;
+        login_as(&mut c, "a@x.com").await;
+        env.profile("g-42", "different@gmail.com");
+        let state = begin(&mut c, "?mode=link").await;
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/me/social"));
+
+        let (owner, pid): (i64, String) = crate::framework::dialect::query_as(
+            "SELECT user_id, provider_user_id FROM social_accounts WHERE provider = 'google'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((owner, pid.as_str()), (uid, "g-42"));
+        assert_eq!(user_id_by_email(&pool, "different@gmail.com").await, None);
+        // 같은 세션 그대로 로그인 상태이고, 목록에 해제 버튼이 보인다
+        let body = c.get("/me/social").await.body;
+        assert!(body.contains("Google 계정을 연동했습니다."), "{body}");
+        assert!(body.contains("/me/social/google/unlink"), "{body}");
+    })
+    .await;
+}
+
+/// 테스트 전용: 세션에 저장된 흐름의 모드·연동 회원 ID 짝을 깨뜨린다
+async fn tamper_flow(ctx: crate::framework::core::Ctx) -> crate::framework::core::AppResult {
+    use crate::app::services::social_flow::{Flow, FlowMode, FLOW_SESSION_KEY};
+    let mut flow: Flow = ctx.session.get(FLOW_SESSION_KEY).await.expect("흐름 없음");
+    match flow.mode {
+        // 연동 흐름에서 회원 ID 를 지운다
+        FlowMode::Link => flow.link_user_id = None,
+        // 로그인 흐름에 회원 ID 를 붙인다
+        FlowMode::Login => flow.link_user_id = Some(1),
+    }
+    ctx.session.set(FLOW_SESSION_KEY, &flow).await?;
+    ctx.redirect("/")
+}
+
+fn with_tamper_route(app: crate::framework::core::App) -> crate::framework::core::App {
+    app.get("/__test/tamper-flow", tamper_flow)
+}
+
+/// 모드와 연동 회원 ID 가 짝이 맞지 않는 흐름은 공통 실패로 거부하고 아무것도 연동·가입하지 않는다
+#[tokio::test]
+async fn flow_with_mismatched_mode_and_link_user_is_rejected() {
+    crate::app::login_tests::with_app_exclusive_extra(
+        with_tamper_route,
+        |mut c, pool| async move {
+            let env = SocialEnv::google();
+            let uid = add_user(&pool, "a@x.com", "active").await;
+            login_as(&mut c, "a@x.com").await;
+            env.profile("g-50", "x@gmail.com");
+            let state = begin(&mut c, "?mode=link").await;
+            c.get("/__test/tamper-flow").await;
+            assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
+            assert!(c.get("/").await.body.contains(SOCIAL_FAIL));
+            assert!(linked_providers(&pool, uid).await.unwrap().is_empty());
+
+            // 로그인 흐름에 회원 ID 가 붙은 경우도 거부(가입하지 않음)
+            let mut d = c.fresh();
+            let state = begin(&mut d, "").await;
+            d.get("/__test/tamper-flow").await;
+            assert_eq!(finish(&mut d, &state).await.location(), Some("/login"));
+            assert_eq!(user_id_by_email(&pool, "x@gmail.com").await, None);
+        },
+    )
+    .await;
+}

@@ -78,6 +78,9 @@ fn routes(app: App, config: &AppConfig) -> App {
                 .post("/password", m::change_password)
                 .get("/withdraw", m::withdraw_form)
                 .post("/withdraw", m::withdraw)
+                // 소셜 연동 관리 (이슈 #145)
+                .get("/social", m::social)
+                .post("/social/:provider/unlink", m::social_unlink)
         })
         // 운영자 로그인·대시보드 (이슈 #79). `/admin/login` 은 AdminFilter 가 통과시킨다
         // 로그 필터는 AdminFilter 뒤라 인증을 통과한 요청만 기록한다(이슈 #123)
