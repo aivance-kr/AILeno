@@ -1,7 +1,8 @@
-//! 사이트 설정·메뉴 스냅샷 (이슈 #153). DB 값을 읽어 전역 뷰 값(`site`, `app_name`)으로 등록한다.
+//! 사이트 설정·메뉴·배너 스냅샷 (이슈 #153, #154). DB 값을 읽어 전역 뷰 값(`site`, `app_name`)으로 등록한다.
 //! 다중 인스턴스는 `SiteSyncFilter` 가 주기적으로 다시 읽는다(테마 오버레이와 같은 방식).
 
 use crate::app::models::menu::Menu;
+use crate::app::services::banner::{self, ActiveBanners};
 use crate::app::services::redirect;
 use crate::framework::db::DbPool;
 use crate::framework::view_globals;
@@ -40,6 +41,8 @@ pub struct SiteSnapshot {
     pub footer_text: Option<String>,
     pub sns: Vec<SnsLink>,
     pub menus: Vec<MenuLink>,
+    /// 지금 보여줄 배너·팝업(이슈 #154). 기간 판정은 `load` 시점 기준이다.
+    pub banners: ActiveBanners,
 }
 
 static SNAPSHOT: RwLock<Option<SiteSnapshot>> = RwLock::new(None);
@@ -75,7 +78,9 @@ pub async fn load(pool: &DbPool) -> Result<SiteSnapshot, sqlx::Error> {
     .bind(true)
     .fetch_all(pool)
     .await?;
+    let banners = banner::load_active(pool, chrono::Utc::now()).await?;
     Ok(SiteSnapshot {
+        banners,
         site_name: get(KEY_SITE_NAME),
         logo_url: get(KEY_LOGO),
         footer_text: get(KEY_FOOTER),
@@ -100,6 +105,7 @@ pub fn publish(s: &SiteSnapshot) {
             "footer_text": s.footer_text,
             "sns": s.sns,
             "menus": s.menus,
+            "banners": s.banners,
         })),
     );
     match &s.site_name {
