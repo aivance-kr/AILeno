@@ -50,7 +50,7 @@
 - 제공자가 **이메일 검증 완료**를 알려주는 경우에만 생략한다: 신규 소셜 가입자는 바로 `status='active'`, `email_verified_at = now`.
   - Google: 프로필 `email_verified == true`.
   - Kakao: `kakao_account.is_email_valid && is_email_verified`.
-  - Naver: 네이버가 제공하는 이메일은 네이버 계정 아이디 기반이라 검증된 것으로 취급한다.
+  - Naver: 프로필 API는 검증 여부 필드를 주지 않고 `email`이 외부 도메인 연락처일 수 있다. 정규화한 주소가 정확히 `@naver.com`으로 끝날 때만 검증된 것으로 취급하고, 그 외 도메인은 `EmailUnverified`로 거부한다(보안 리뷰 지적 반영).
 - 검증 표시가 없거나 `false`면 소셜 가입을 거부하고 일반 가입 안내를 보인다.
 
 ### 5.2 신규 가입 vs 기존 계정 판정 (프로필 이메일 = 정규화 후 비교)
