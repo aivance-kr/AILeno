@@ -33,6 +33,7 @@ pub mod scheduled_publish;
 pub mod seo;
 pub mod series;
 pub mod site;
+pub mod social_config;
 pub mod spam;
 pub mod theme;
 pub mod trash_admin;
