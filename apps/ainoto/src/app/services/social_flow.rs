@@ -37,6 +37,9 @@ pub struct Flow {
     pub pkce_verifier: String,
     pub next: String,
     pub mode: FlowMode,
+    /// 연동 모드를 시작한 회원 ID. 콜백 시점 회원과 같아야 연동한다(로그인 모드는 `None`).
+    #[serde(default)]
+    pub link_user_id: Option<i64>,
     pub expires_at: i64,
 }
 
@@ -48,6 +51,7 @@ impl fmt::Debug for Flow {
             .field("pkce_verifier", &"***")
             .field("next", &self.next)
             .field("mode", &self.mode)
+            .field("link_user_id", &self.link_user_id)
             .field("expires_at", &self.expires_at)
             .finish()
     }
@@ -122,11 +126,13 @@ fn base_client(p: Provider, cfg: &ProviderConfig) -> FlowClient {
 }
 
 /// 인가 URL 과 세션에 저장할 흐름을 만든다(PKCE S256, `state` 난수).
+/// `link_user_id` 는 연동 모드에서만 쓰며, 로그인 모드면 무시하고 `None` 으로 저장한다.
 pub fn start(
     p: Provider,
     cfg: &ProviderConfig,
     next: String,
     mode: FlowMode,
+    link_user_id: Option<i64>,
     now: i64,
 ) -> (String, Flow) {
     let auth_url = AuthUrl::new(cfg.auth_url.to_string()).expect("고정된 제공자 인가 URL");
@@ -143,6 +149,10 @@ pub fn start(
         pkce_verifier: verifier.secret().clone(),
         next,
         mode,
+        link_user_id: match mode {
+            FlowMode::Link => link_user_id,
+            FlowMode::Login => None,
+        },
         expires_at: now + FLOW_TTL_SECS,
     };
     (url.to_string(), flow)
@@ -276,6 +286,7 @@ mod tests {
             &cfg(),
             "/board".into(),
             FlowMode::Login,
+            Some(9),
             now,
         )
         .1
@@ -288,6 +299,7 @@ mod tests {
             &cfg(),
             "/me".into(),
             FlowMode::Link,
+            Some(42),
             1_000,
         );
         assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
@@ -307,6 +319,9 @@ mod tests {
         assert_eq!(flow.provider, "google");
         assert_eq!(flow.next, "/me");
         assert_eq!(flow.mode, FlowMode::Link);
+        assert_eq!(flow.link_user_id, Some(42));
+        // 로그인 모드는 회원 ID 를 받아도 저장하지 않는다
+        assert_eq!(sample(1_000).link_user_id, None);
         assert_eq!(flow.expires_at, 1_000 + FLOW_TTL_SECS);
         assert!(flow.state.len() >= 16);
         assert!(flow.pkce_verifier.len() >= 43);
@@ -319,6 +334,12 @@ mod tests {
         assert!(json.contains("\"mode\":\"link\""));
         let back: Flow = serde_json::from_str(&json).unwrap();
         assert_eq!(back.state, flow.state);
+        assert_eq!(back.link_user_id, Some(42));
+        // 필드가 없던 이전 형식도 읽힌다
+        let legacy = json.replace(",\"link_user_id\":42", "");
+        assert_ne!(legacy, json);
+        let old: Flow = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(old.link_user_id, None);
     }
 
     #[test]

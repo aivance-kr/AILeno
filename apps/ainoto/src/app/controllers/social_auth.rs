@@ -78,12 +78,13 @@ pub async fn start(ctx: Ctx) -> AppResult {
         return login_view(&ctx, &next, "", Some(LIMIT_MSG), false);
     }
 
-    let next = match (mode, viewer(&ctx).await) {
-        (FlowMode::Login, Viewer::Guest) => next,
+    let (next, link_user_id) = match (mode, viewer(&ctx).await) {
+        (FlowMode::Login, Viewer::Guest) => (next, None),
         // 이미 로그인한 상태의 일반 시작은 제공자로 보내지 않는다
         (FlowMode::Login, _) => return ctx.redirect(&next),
         // 연동은 로그인한 일반 회원만. 결과는 연동 관리 화면에서 보여 준다
-        (FlowMode::Link, Viewer::Member(_)) => LINK_PAGE.to_string(),
+        // 흐름을 시작한 회원에게 묶는다(콜백 시점 회원과 비교)
+        (FlowMode::Link, Viewer::Member(id)) => (LINK_PAGE.to_string(), Some(id)),
         (FlowMode::Link, Viewer::Guest) => return ctx.redirect("/login?next=%2Fme%2Fsocial"),
         // 운영자 계정은 소셜 연동 불가(spec §5.2)
         (FlowMode::Link, Viewer::Admin(_)) => {
@@ -91,7 +92,7 @@ pub async fn start(ctx: Ctx) -> AppResult {
         }
     };
 
-    let (url, flow) = social_flow::start(p, &cfg, next, mode, now());
+    let (url, flow) = social_flow::start(p, &cfg, next, mode, link_user_id, now());
     // 한 번에 하나: 새 시작은 이전 흐름을 덮어쓴다
     ctx.session.set(FLOW_SESSION_KEY, &flow).await?;
     ctx.redirect(&url)
@@ -100,7 +101,9 @@ pub async fn start(ctx: Ctx) -> AppResult {
 /// GET /auth/:provider/callback — 흐름을 꺼내며 삭제(1회용)하고 검증 → 프로필 조회 → 로그인·연동.
 pub async fn callback(ctx: Ctx) -> AppResult {
     let (p, cfg) = provider(&ctx)?;
-    // 어떤 결과든 흐름은 한 번만 쓴다: 검증 전에 먼저 지운다
+    // 어떤 결과든 흐름은 한 번만 쓴다: 검증 전에 먼저 지운다.
+    // 읽기·삭제는 원자적이지 않아 같은 세션의 병렬 콜백 두 건이 같은 흐름을 볼 수는 있다.
+    // 제공자의 인가 코드가 1회용이라 토큰 교환은 한 건만 성공하므로 위험은 낮다.
     let flow: Option<Flow> = ctx.session.get(FLOW_SESSION_KEY).await;
     ctx.session.remove(FLOW_SESSION_KEY).await?;
 
@@ -123,7 +126,14 @@ pub async fn callback(ctx: Ctx) -> AppResult {
     if code.is_empty() || state.is_empty() {
         return fail(&ctx, p, "missing_param", FAIL_MSG, "/login").await;
     }
-    let Some(flow) = flow.filter(|f| validate_flow(f, p, state, now())) else {
+    // 모드와 연동 회원 ID 는 함께 다닌다(로그인 흐름을 연동으로, 그 반대로 쓰지 못하게)
+    let Some(flow) = flow.filter(|f| {
+        validate_flow(f, p, state, now())
+            && match f.mode {
+                FlowMode::Login => f.link_user_id.is_none(),
+                FlowMode::Link => f.link_user_id.is_some(),
+            }
+    }) else {
         return fail(&ctx, p, "invalid_flow", FAIL_MSG, "/login").await;
     };
     // 연동 모드의 실패는 연동 관리 화면으로 돌려보낸다
@@ -160,9 +170,13 @@ pub async fn callback(ctx: Ctx) -> AppResult {
             LoginOutcome::Rejected => fail(&ctx, p, "login_rejected", FAIL_MSG, "/login").await,
         },
         FlowMode::Link => {
-            // 시작 이후 로그아웃·계정 전환이 있었을 수 있으므로 다시 확인한다
-            let Viewer::Member(user_id) = viewer(&ctx).await else {
-                return fail(&ctx, p, "link_not_member", FAIL_MSG, "/login").await;
+            // 시작한 회원과 지금 회원이 같아야 한다(시작 이후 로그아웃·계정 전환 시 거부)
+            let user_id = match viewer(&ctx).await {
+                Viewer::Member(id) if Some(id) == flow.link_user_id => id,
+                Viewer::Member(_) => {
+                    return fail(&ctx, p, "link_user_mismatch", FAIL_MSG, LINK_PAGE).await;
+                }
+                _ => return fail(&ctx, p, "link_not_member", FAIL_MSG, "/login").await,
             };
             let msg = match link_account(&ctx.db, user_id, p, &profile).await? {
                 LinkResult::Linked => {

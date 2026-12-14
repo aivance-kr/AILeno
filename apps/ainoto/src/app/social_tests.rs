@@ -423,19 +423,33 @@ const SOCIAL_FAIL: &str = "소셜 로그인에 실패했습니다. 다시 시도
 const NO_EMAIL_MSG: &str = "이메일 제공에 동의해야 소셜 로그인을 쓸 수 있습니다.";
 const UNVERIFIED_MSG: &str = "제공자에서 이메일 인증이 확인되지 않아 소셜 가입을 할 수 없습니다";
 
-/// Google 만 설정하고 가짜 프로필을 비운다. drop 시 환경변수·가짜 프로필·시계를 되돌린다.
+/// 테스트가 바꾸는 제공자 환경변수(Kakao 는 `social_config` 단위 테스트가 잠금 없이 쓰므로 건드리지 않는다).
+const SOCIAL_ENV_KEYS: [&str; 4] = [
+    "SOCIAL_GOOGLE_CLIENT_ID",
+    "SOCIAL_GOOGLE_CLIENT_SECRET",
+    "SOCIAL_NAVER_CLIENT_ID",
+    "SOCIAL_NAVER_CLIENT_SECRET",
+];
+
+/// Google 만 설정하고 가짜 프로필을 비운다. drop 시 환경변수(이전 값)·가짜 프로필·시계를 되돌린다.
 /// 프로세스 전역 상태를 바꾸므로 `with_app_exclusive` 안에서만 쓴다.
-struct SocialEnv;
+struct SocialEnv {
+    saved: Vec<(&'static str, Option<String>)>,
+}
 
 impl SocialEnv {
     fn google() -> SocialEnv {
+        let saved = SOCIAL_ENV_KEYS
+            .iter()
+            .map(|k| (*k, std::env::var(k).ok()))
+            .collect();
         std::env::set_var("SOCIAL_GOOGLE_CLIENT_ID", "gid");
         std::env::set_var("SOCIAL_GOOGLE_CLIENT_SECRET", "gsecret");
         std::env::remove_var("SOCIAL_NAVER_CLIENT_ID");
         std::env::remove_var("SOCIAL_NAVER_CLIENT_SECRET");
         set_fake_profile(None);
         CLOCK_OFFSET.store(0, Ordering::SeqCst);
-        SocialEnv
+        SocialEnv { saved }
     }
 
     fn profile(&self, id: &str, email: &str) {
@@ -449,8 +463,12 @@ impl SocialEnv {
 
 impl Drop for SocialEnv {
     fn drop(&mut self) {
-        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_ID");
-        std::env::remove_var("SOCIAL_GOOGLE_CLIENT_SECRET");
+        for (k, v) in &self.saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
         set_fake_profile(None);
         CLOCK_OFFSET.store(0, Ordering::SeqCst);
     }
@@ -552,7 +570,7 @@ async fn callback_state_is_single_use() {
         finish(&mut c, "wrong").await;
         assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
         assert!(!is_logged_in(&mut c).await);
-        // 성공한 콜백의 재전송(다른 브라우저 세션)도 거부
+        // 성공한 콜백을 같은 세션에서 다시 보내도 거부(흐름이 이미 소비됨)
         let state = begin(&mut c, "").await;
         assert_eq!(finish(&mut c, &state).await.location(), Some("/"));
         assert_eq!(finish(&mut c, &state).await.location(), Some("/login"));
@@ -809,6 +827,11 @@ async fn link_mode_requires_login_and_links_account() {
             .await;
         let state = begin(&mut d, "?mode=link").await;
         assert_eq!(finish(&mut d, &state).await.location(), Some("/me/social"));
+        assert!(d
+            .get("/")
+            .await
+            .body
+            .contains("이미 다른 회원에게 연동된 Google 계정입니다."));
         assert_eq!(
             count(&pool, "SELECT COUNT(*) FROM social_accounts WHERE provider_user_id = 'g-7' AND user_id = ?", uid).await,
             1
@@ -817,11 +840,11 @@ async fn link_mode_requires_login_and_links_account() {
     .await;
 }
 
-/// 운영자는 연동 모드를 시작할 수 없다
+/// 운영자는 연동 모드를 시작할 수 없다: `/` 로 공통 실패, 흐름도 저장하지 않는다
 #[tokio::test]
 async fn link_mode_rejects_admin() {
     with_app_exclusive(|mut c, pool| async move {
-        let _env = SocialEnv::google();
+        let env = SocialEnv::google();
         let uid = add_user(&pool, "admin@x.com", "active").await;
         crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
             .bind(uid)
@@ -834,10 +857,59 @@ async fn link_mode_rejects_admin() {
         )
         .await;
         let r = c.get("/auth/google?mode=link").await;
-        assert!(
-            !r.location().unwrap_or("").starts_with("https://"),
-            "운영자는 제공자로 보내지 않음"
+        assert_eq!(r.location(), Some("/"));
+        assert!(c.get("/").await.body.contains(SOCIAL_FAIL));
+
+        // 저장된 흐름이 없으므로 어떤 state 로도 콜백이 통과하지 않는다
+        env.profile("g-5", "admin-other@gmail.com");
+        assert_eq!(finish(&mut c, "any").await.location(), Some("/login"));
+        assert!(c.get("/").await.body.contains(SOCIAL_FAIL));
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                uid
+            )
+            .await,
+            0
         );
+    })
+    .await;
+}
+
+/// 연동 흐름은 시작한 회원에게 묶인다: 같은 브라우저에서 다른 회원으로 바뀌면 거부
+#[tokio::test]
+async fn link_flow_is_bound_to_initiating_member() {
+    with_app_exclusive(|mut c, pool| async move {
+        let env = SocialEnv::google();
+        let a = add_user(&pool, "a@x.com", "active").await;
+        let b = add_user(&pool, "b@x.com", "active").await;
+        c.post(
+            "/login",
+            &[("email", "a@x.com"), ("password", "password123")],
+        )
+        .await;
+        let state = begin(&mut c, "?mode=link").await;
+        // 흐름이 남은 세션에서 B 로 로그인
+        c.post(
+            "/login",
+            &[("email", "b@x.com"), ("password", "password123")],
+        )
+        .await;
+        env.profile("g-8", "attacker@gmail.com");
+        assert_eq!(finish(&mut c, &state).await.location(), Some("/me/social"));
+        assert!(c.get("/").await.body.contains(SOCIAL_FAIL));
+        for uid in [a, b] {
+            assert_eq!(
+                count(
+                    &pool,
+                    "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                    uid
+                )
+                .await,
+                0
+            );
+        }
     })
     .await;
 }
