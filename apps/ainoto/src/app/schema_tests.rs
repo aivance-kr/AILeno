@@ -122,6 +122,7 @@ async fn migrations_apply_and_roll_back() {
             "admin_recovery_codes",
             "admin_totp",
             "backups",
+            "banners",
             "blocked_ips",
             "blocked_words",
             "boards",
@@ -253,6 +254,13 @@ fn layouts_render_with_child_blocks() {
     env.add_template(
         "layouts/admin.html",
         include_str!("../../views/layouts/admin.html"),
+    )
+    .unwrap();
+    env.add_template("_popup.html", include_str!("../../views/_popup.html"))
+        .unwrap();
+    env.add_template(
+        "_banner_list.html",
+        include_str!("../../views/_banner_list.html"),
     )
     .unwrap();
     env.add_template(

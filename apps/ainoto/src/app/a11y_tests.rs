@@ -707,6 +707,8 @@ async fn admin_pages_are_accessible() {
             ("/admin".to_string(), "최근 글"),
             ("/admin/settings".into(), "사이트명"),
             ("/admin/menus".into(), "메뉴"),
+            ("/admin/banners".into(), "배너·팝업"),
+            ("/admin/banners/new".into(), "시작 일시"),
             ("/admin/pages".into(), "페이지"),
             ("/admin/pages/new".into(), "슬러그"),
             ("/admin/boards".into(), "게시판 관리"),
