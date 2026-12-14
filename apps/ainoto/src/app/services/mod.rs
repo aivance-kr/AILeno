@@ -34,6 +34,7 @@ pub mod seo;
 pub mod series;
 pub mod site;
 pub mod social_config;
+pub mod social_profile;
 pub mod spam;
 pub mod theme;
 pub mod trash_admin;
