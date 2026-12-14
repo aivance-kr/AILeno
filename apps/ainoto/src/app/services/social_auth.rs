@@ -107,26 +107,37 @@ async fn link_existing(
     profile: &SocialProfile,
 ) -> Result<Attempt, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row: Option<(String, String)> =
-        query_as("SELECT role, status FROM users WHERE id = ? FOR UPDATE")
+    let row: Option<(String, String, String)> =
+        query_as("SELECT email, role, status FROM users WHERE id = ? FOR UPDATE")
             .bind(uid)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((role, status)) = row else {
+    let Some((stored_email, role, status)) = row else {
         // 판정 사이에 사라졌다 → 처음부터 다시
         tx.rollback().await?;
         return Ok(Attempt::Retry);
     };
+    // DB 의 대소문자 무시 비교(MySQL _ci 콜레이션)는 악센트·유사 문자도 같게 볼 수 있다.
+    // 자동 연동은 정규화한 이메일이 바이트 단위로 같을 때만 허용한다(계정 탈취 방지).
+    if ev::normalize_email(&stored_email) != ev::normalize_email(&profile.email) {
+        tx.rollback().await?;
+        tracing::warn!(
+            provider = p.slug(),
+            "소셜 로그인 거부: 이메일 정확 비교 불일치"
+        );
+        return Ok(Attempt::Done(LoginOutcome::Rejected));
+    }
     if role != "member" || (status != "active" && status != "pending") {
         tx.rollback().await?;
         return Ok(Attempt::Done(LoginOutcome::Rejected));
     }
     if status == "pending" {
-        // 미인증 선점 계정: 활성화 + 선점자 비밀번호 무효화 + 인증 토큰 삭제(한 트랜잭션)
+        // 미인증 선점 계정: 활성화 + 선점자 비밀번호·닉네임 무효화 + 인증 토큰 삭제(한 트랜잭션)
         query(&format!(
-            "UPDATE users SET status = 'active', password_hash = '', email_verified_at = {UTC_NOW} \
-             WHERE id = ?"
+            "UPDATE users SET status = 'active', password_hash = '', nickname = ?, \
+             email_verified_at = {UTC_NOW} WHERE id = ?"
         ))
+        .bind(&profile.nickname)
         .bind(uid)
         .execute(&mut *tx)
         .await?;
@@ -138,9 +149,17 @@ async fn link_existing(
     match insert_link(&mut tx, uid, p, profile).await {
         Ok(()) => {}
         Err(e) if is_unique_violation(&e) => {
-            // 경쟁 또는 이 회원이 같은 제공자의 다른 계정을 이미 연동함 → 롤백 후 재판정
             tx.rollback().await?;
-            return Ok(Attempt::Retry);
+            // 그 제공자 계정이 방금 연동됐다면 경쟁 → 재판정
+            if provider_account_exists(pool, p, profile).await? {
+                return Ok(Attempt::Retry);
+            }
+            // 이 회원이 같은 제공자의 다른 계정을 이미 연동함 → 덮어쓰지 않고 거부
+            tracing::warn!(
+                provider = p.slug(),
+                "소셜 로그인 거부: 같은 제공자의 다른 계정이 이미 연동됨"
+            );
+            return Ok(Attempt::Done(LoginOutcome::Rejected));
         }
         Err(e) => return Err(e),
     }
@@ -166,6 +185,8 @@ async fn create_user(
     .await;
     let uid = match res {
         Ok(id) => id as i64,
+        // 이메일 UNIQUE 위반(경쟁 또는 콜레이션상 같은 이메일) → 재판정. 재판정은 기존 회원 경로의
+        // 정확 비교를 거치므로 다른 이메일의 계정에 연동되지 않고, 끝내 충돌하면 Rejected 다.
         Err(e) if is_unique_violation(&e) => {
             tx.rollback().await?;
             return Ok(Attempt::Retry);
@@ -182,6 +203,21 @@ async fn create_user(
     }
     tx.commit().await?;
     Ok(Attempt::Done(LoginOutcome::LoggedIn { user_id: uid }))
+}
+
+async fn provider_account_exists(
+    pool: &DbPool,
+    p: Provider,
+    profile: &SocialProfile,
+) -> Result<bool, sqlx::Error> {
+    let n: i64 = query_scalar(
+        "SELECT COUNT(*) FROM social_accounts WHERE provider = ? AND provider_user_id = ?",
+    )
+    .bind(p.slug())
+    .bind(&profile.provider_user_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(n > 0)
 }
 
 async fn insert_link(

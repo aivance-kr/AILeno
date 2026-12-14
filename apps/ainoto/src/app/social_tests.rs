@@ -141,6 +141,8 @@ async fn pending_account_is_activated_and_password_cleared() {
     with_app(|_c, pool| async move {
         let uid = add_user(&pool, "p@x.com", "pending").await;
         ev::issue_verify_token(&pool, uid).await.unwrap();
+        let other = add_user(&pool, "other@x.com", "pending").await;
+        ev::issue_verify_token(&pool, other).await.unwrap();
         let o = resolve_login(&pool, Provider::Google, &profile("g-2", "p@x.com"))
             .await
             .unwrap();
@@ -159,6 +161,24 @@ async fn pending_account_is_activated_and_password_cleared() {
             0
         );
         assert_eq!(linked_providers(&pool, uid).await.unwrap(), vec!["google"]);
+        // 선점자가 정한 닉네임은 제공자 닉네임으로 바뀐다
+        let nick: String =
+            crate::framework::dialect::query_scalar("SELECT nickname FROM users WHERE id = ?")
+                .bind(uid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(nick, "소셜회원");
+        // 다른 사용자의 토큰은 남는다
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM email_tokens WHERE user_id = ?",
+                other
+            )
+            .await,
+            1
+        );
     })
     .await;
 }
@@ -303,6 +323,92 @@ async fn unlink_allowed_when_password_set() {
             UnlinkResult::Unlinked
         );
         assert!(linked_providers(&pool, uid).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+/// 악센트·유사 문자 이메일은 DB 콜레이션상 같아도 기존 회원에 연동하지 않는다(계정 탈취 방지)
+#[tokio::test]
+async fn accented_email_variant_is_not_linked() {
+    with_app(|_c, pool| async move {
+        let victim = add_user(&pool, "victim@example.com", "active").await;
+        for (i, email) in ["víctim@example.com", "vıctim@example.com"]
+            .iter()
+            .enumerate()
+        {
+            let o = resolve_login(
+                &pool,
+                Provider::Google,
+                &profile(&format!("g-acc-{i}"), email),
+            )
+            .await
+            .unwrap();
+            if let LoginOutcome::LoggedIn { user_id } = o {
+                // 콜레이션이 구분하는 DB(PostgreSQL 등)에서는 별개의 신규 회원이 된다
+                assert_ne!(user_id, victim, "피해자 계정으로 로그인되면 안 된다");
+            }
+        }
+        assert!(linked_providers(&pool, victim).await.unwrap().is_empty());
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM social_accounts WHERE user_id = ?",
+                victim
+            )
+            .await,
+            0
+        );
+    })
+    .await;
+}
+
+/// 연동돼 있어도 운영자이거나 active 가 아니면 로그인하지 않는다
+#[tokio::test]
+async fn existing_link_to_admin_or_inactive_rejected() {
+    with_app(|_c, pool| async move {
+        let admin = add_user(&pool, "ad@x.com", "active").await;
+        link_row(&pool, admin, "google", "g-ad").await;
+        crate::framework::dialect::query("UPDATE users SET role = 'admin' WHERE id = ?")
+            .bind(admin)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let o = resolve_login(&pool, Provider::Google, &profile("g-ad", "ad@x.com"))
+            .await
+            .unwrap();
+        assert!(matches!(o, LoginOutcome::Rejected));
+
+        let pending = add_user(&pool, "pe@x.com", "pending").await;
+        link_row(&pool, pending, "kakao", "k-pe").await;
+        let o = resolve_login(&pool, Provider::Kakao, &profile("k-pe", "pe@x.com"))
+            .await
+            .unwrap();
+        assert!(matches!(o, LoginOutcome::Rejected));
+    })
+    .await;
+}
+
+/// 같은 이메일 회원이 같은 제공자의 다른 계정을 이미 연동했으면 덮어쓰지 않고 거부한다
+#[tokio::test]
+async fn same_email_member_with_other_account_of_provider_rejected() {
+    with_app(|_c, pool| async move {
+        let uid = add_user(&pool, "dup@x.com", "active").await;
+        link_row(&pool, uid, "naver", "n-old").await;
+        let o = resolve_login(&pool, Provider::Naver, &profile("n-new", "dup@x.com"))
+            .await
+            .unwrap();
+        assert!(matches!(o, LoginOutcome::Rejected));
+        let n: i64 = crate::framework::dialect::query_scalar(
+            "SELECT COUNT(*) FROM social_accounts WHERE provider_user_id = 'n-new'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(
+            count(&pool, "SELECT COUNT(*) FROM users WHERE id <> ?", uid).await,
+            0
+        );
     })
     .await;
 }
