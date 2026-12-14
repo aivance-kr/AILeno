@@ -14,6 +14,7 @@ Besides variables passed by the controller, templates can use these helpers.
 - `{{ errors.field_name }}` : validation error message for that field
 - `{{ flash.success }}` / `{{ flash.error }}` : one-time flash messages
 - `{{ pager.links() | safe }}` : renders previous/next and page-number HTML navigation
+- App-registered globals (`aileno::view_globals::set(name, value)`): injected into every `ctx.view` right after `app_name`, so the app can replace `app_name` or add values such as `site`. Framework values (`errors`, `flash`, `csrf_*`, `old`) are never overridden, and data the controller passes wins over a global. Guard globals that may be unset with `{% if name is defined %}` — reading an attribute of an undefined variable is a render error.
 
 ---
 
@@ -24,6 +25,7 @@ Besides variables passed by the controller, templates can use these helpers.
 - Theme ZIP spec (`services::theme::validate_zip`): top-level `views/` (only `.html`) and `public/` (`css png jpg jpeg gif webp woff woff2 ttf`). Required: `views/layouts/base.html` and `public/css/style.css`. Extensions must be lowercase; hidden names (`.html`), `..`, backslashes, symlinks and case-insensitive duplicates are rejected. Every template must compile in MiniJinja.
 - A theme that replaces `views/auth/register.html`, `views/board/show.html` or `views/board/write.html` must put `{% include "_antispam.html" %}` inside the form (honeypot and captcha, #122), or the upload is rejected. `views/_antispam.html` itself cannot be replaced.
 - Limits: ZIP 5 MB, 200 entries, 2 MB per file, 10 MB unpacked.
+- Site settings (AINoto #153): `layouts/base.html` of a theme can use `app_name` (the operator's site name, else `APP_NAME`) and the `site` global: `site.logo_url`, `site.footer_text`, `site.sns` (`label`, `url`) and `site.menus` (`label`, `url`, `external`). Always guard with `{% if site is defined and site.menus %}` — `site` is missing before the first sync and in isolated renders. A theme that ignores these variables still works but shows no menu, logo or footer text; the built-in themes (`views/themes/*`) show how to render them (external links need `target="_blank" rel="noopener noreferrer"`).
 
 ### Example 3: view template (`views/posts/create.html`)
 ```html
