@@ -171,6 +171,8 @@ static FAKE_PROFILE: std::sync::Mutex<Option<Result<SocialProfile, FetchError>>>
     std::sync::Mutex::new(None);
 
 /// 테스트 전용: 설정하면 `fetch_profile` 이 네트워크 없이 이 값을 돌려준다(`None` 으로 해제).
+/// 프로세스 전역 상태라 이 훅을 설정하는 테스트끼리는 직렬화해야 한다(예: `APP_LOCK` 쓰기 잠금)
+/// 그리고 drop 가드 등으로 반드시 해제한다.
 #[cfg(test)]
 pub fn set_fake_profile(v: Option<Result<SocialProfile, FetchError>>) {
     *FAKE_PROFILE.lock().unwrap_or_else(|e| e.into_inner()) = v;
@@ -342,6 +344,23 @@ mod tests {
     }
 
     #[test]
+    fn validate_flow_rejects_same_length_one_byte_flip() {
+        let f = sample(1_000);
+        let mut flipped = f.state.clone();
+        let last = flipped.pop().unwrap();
+        flipped.push(if last == 'A' { 'B' } else { 'A' });
+        assert_eq!(flipped.len(), f.state.len());
+        assert!(!validate_flow(&f, Provider::Google, &flipped, 1_001));
+    }
+
+    #[test]
+    fn validate_flow_rejects_empty_state() {
+        let mut f = sample(1_000);
+        f.state = String::new();
+        assert!(!validate_flow(&f, Provider::Google, "", 1_001));
+    }
+
+    #[test]
     fn validate_flow_rejects_expired() {
         let f = sample(1_000);
         assert!(!validate_flow(
@@ -387,10 +406,17 @@ mod tests {
             email: "a@example.com".into(),
             nickname: "닉네임".into(),
         };
+        // 패닉해도 전역 훅이 남지 않도록 drop 시 해제한다.
+        struct ClearFake;
+        impl Drop for ClearFake {
+            fn drop(&mut self) {
+                set_fake_profile(None);
+            }
+        }
+        let _guard = ClearFake;
         set_fake_profile(Some(Ok(fake.clone())));
         let f = sample(1_000);
         let got = fetch_profile(Provider::Google, &cfg(), "code", &f).await;
-        set_fake_profile(None);
         assert_eq!(got, Ok(fake));
     }
 }
