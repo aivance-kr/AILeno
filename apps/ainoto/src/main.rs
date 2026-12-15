@@ -35,6 +35,7 @@ fn routes(app: App, config: &AppConfig) -> App {
     let app = app
         .register_job::<app::jobs::send_mail::SendMailJob>()
         .register_job::<app::jobs::index_now::IndexNowJob>()
+        .register_job::<app::jobs::newsletter::NewsletterPostJob>()
         .register_job::<app::jobs::webhook::WebhookJob>()
         .register_job::<app::jobs::backup::BackupCreateJob>()
         // 차단 IP·스캐너 경로는 속도 제한보다 먼저 막는다(이슈 #125)
@@ -65,6 +66,17 @@ fn routes(app: App, config: &AppConfig) -> App {
             "/auth/:provider/callback",
             app::controllers::social_auth::callback,
         )
+        // 뉴스레터 구독·확인·해지 (이슈 #146)
+        .get("/newsletter", app::controllers::newsletter::form)
+        .post(
+            "/newsletter/subscribe",
+            app::controllers::newsletter::subscribe,
+        )
+        .get("/newsletter/confirm", app::controllers::newsletter::confirm)
+        .get(
+            "/newsletter/unsubscribe",
+            app::controllers::newsletter::unsubscribe,
+        )
         // 비밀번호 찾기 · 재설정 (이슈 #72)
         .get("/password/forgot", app::controllers::auth::forgot_form)
         .post("/password/forgot", app::controllers::auth::forgot)
@@ -88,10 +100,10 @@ fn routes(app: App, config: &AppConfig) -> App {
             use app::controllers::{
                 admin as a, admin_auth as aa, admin_backup as abk, admin_banner as abn,
                 admin_blocked_ip as abi, admin_board as ab, admin_comment as ac, admin_log as al,
-                admin_media as amd, admin_member as am, admin_menu as amn, admin_page as apg,
-                admin_plugin as ap, admin_post as apo, admin_redirect as ar, admin_site as asi,
-                admin_stats as ast, admin_theme as at, admin_totp as at2, admin_trash as atr,
-                admin_webhook as awh, admin_word as aw,
+                admin_media as amd, admin_member as am, admin_menu as amn, admin_newsletter as ann,
+                admin_page as apg, admin_plugin as ap, admin_post as apo, admin_redirect as ar,
+                admin_site as asi, admin_stats as ast, admin_theme as at, admin_totp as at2,
+                admin_trash as atr, admin_webhook as awh, admin_word as aw,
             };
             g.get("/", a::index)
                 // 동적 페이지 (이슈 #153). 정적 경로(/pages/new)가 `:id` 보다 우선한다
@@ -109,6 +121,10 @@ fn routes(app: App, config: &AppConfig) -> App {
                 .post("/banners/:id", abn::update)
                 .post("/banners/:id/toggle", abn::toggle)
                 .post("/banners/:id/delete", abn::delete)
+                // 뉴스레터 구독자 (이슈 #146)
+                .get("/newsletter", ann::index)
+                .get("/newsletter/export.csv", ann::export)
+                .post("/newsletter/:id/delete", ann::delete)
                 // GNB 메뉴 (이슈 #153)
                 .get("/menus", amn::index)
                 .post("/menus", amn::store)
@@ -261,6 +277,8 @@ fn routes(app: App, config: &AppConfig) -> App {
         .post("/b/:slug/:id/delete", app::controllers::board_write::delete)
         .get("/b/:slug/:id", app::controllers::board::show)
         // 이미지·첨부 업로드/다운로드 (이슈 #77). 권한은 컨트롤러가 판정한다(fetch 용 JSON 응답)
+        // AI 제안 (이슈 #151). 키 미설정이면 404
+        .post("/ai/suggest", app::controllers::ai_assist::suggest)
         .post("/upload/image", app::controllers::upload::image)
         .get("/files/:id", app::controllers::upload::download)
         .get("/img/:id", app::controllers::upload::image_show)
@@ -336,6 +354,8 @@ async fn main() {
             tracing::warn!(error = %e, "배너 초기 로드 실패");
         }
         app::filters::site_sync::mark_synced();
+        // 뷰 전역 번역 함수 t() (이슈 #147)
+        app::services::i18n::register();
         // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
         let scheduler = Scheduler::new()
             .cron(
@@ -349,6 +369,19 @@ async fn main() {
                     }
                 },
             )
+            .cron("newsletter_enqueue", "30 * * * * *", |state| async move {
+                match app::services::newsletter::claim_new_posts(&state.db).await {
+                    Ok(ids) => {
+                        for post_id in ids {
+                            state
+                                .queue
+                                .dispatch(app::jobs::newsletter::NewsletterPostJob { post_id })
+                                .await;
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "뉴스레터 발송 대상 조회 실패"),
+                }
+            })
             .cron("purge_post_views", "0 30 4 * * *", |state| async move {
                 let today = app::services::view_count::seoul_today(chrono::Utc::now());
                 match app::services::view_count::purge_old(&state.db, today).await {
