@@ -5,11 +5,12 @@ use super::board::{load_board, not_found_counted, NOT_FOUND_POST};
 use crate::app::jobs::index_now::{self, IndexNowJob};
 use crate::app::models::{board::Board, post::Post};
 use crate::app::services::{
-    board_search::seoul_datetime,
+    board_search::{self, seoul_datetime},
     board_url::ListQuery,
+    hooks,
     policy::{self, Viewer},
     post_write::{self, PostInput},
-    preview, scheduled_publish, seo, spam, upload,
+    preview, scheduled_publish, seo, series, spam, upload, webhook,
 };
 use crate::framework::core::{AppError, AppResult, Ctx};
 use crate::framework::db::Model;
@@ -19,6 +20,14 @@ use crate::framework::db::Model;
 struct PreviewLinkView {
     id: i64,
     expires_at: String,
+}
+
+/// 글쓰기 폼의 시리즈 체크박스 한 줄(이슈 #138)
+#[derive(serde::Serialize)]
+struct SeriesChoice {
+    id: i64,
+    title: String,
+    checked: bool,
 }
 
 /// 폼에 다시 채울 값
@@ -60,11 +69,6 @@ async fn render_form(
 ) -> AppResult {
     let viewer = policy::viewer(ctx).await;
     let is_admin = matches!(viewer, Viewer::Admin(_));
-    let captcha_question = if spam::needs_captcha(ctx, viewer).await? {
-        Some(spam::issue_captcha(ctx).await?)
-    } else {
-        None
-    };
     let attachment_count = match post_id {
         Some(id) => upload::attachment_count(&ctx.db, id).await?,
         None => 0,
@@ -84,12 +88,30 @@ async fn render_form(
         ),
         None => (Vec::new(), String::new()),
     };
+    // 시리즈 선택란(이슈 #138): 고를 수 있는 시리즈와 체크 상태. 다시 그리는 경우 제출한 체크를 유지한다
+    let checked: Vec<i64> = if ctx.post("series_field").is_some() {
+        series::parse_series_ids(ctx.post_data.keys())
+    } else if let Some(id) = post_id {
+        series::ids_of_post(&ctx.db, id).await?
+    } else {
+        Vec::new()
+    };
+    let series_choices: Vec<SeriesChoice> = series::selectable(&ctx.db, viewer)
+        .await?
+        .into_iter()
+        .map(|(id, title)| SeriesChoice {
+            checked: checked.contains(&id),
+            id,
+            title,
+        })
+        .collect();
     ctx.view(
         "board/write.html",
         minijinja::context! {
             user => true,
             board,
             action,
+            series_choices,
             preview_links,
             preview_base,
             is_edit => post_id.is_some(),
@@ -101,7 +123,6 @@ async fn render_form(
             is_notice => v.is_notice,
             is_secret => v.is_secret,
             is_admin,
-            captcha_question,
             attachment_count,
             form_error => error,
             cancel_url => format!("/b/{}{}", board.slug, lq.to_query()),
@@ -154,6 +175,12 @@ fn build_input(ctx: &Ctx, is_admin: bool) -> Result<PostInput, Box<(String, Form
     if is_admin {
         input.is_notice = Some(ctx.post("is_notice").is_some());
     }
+    // 시리즈 소속(이슈 #138). 항목이 있는 폼(`series_field`)일 때만 반영하고, 아니면 기존 소속을 유지한다.
+    // 체크박스마다 이름이 `series_<id>` 다(폼 값은 키당 하나). 관리 권한은 저장 트랜잭션이 다시 판정한다.
+    input.series_ids = ctx
+        .post("series_field")
+        .is_some()
+        .then(|| series::parse_series_ids(ctx.post_data.keys()));
     Ok(input)
 }
 
@@ -206,7 +233,43 @@ pub(super) async fn submit_index_now(ctx: &Ctx, board: &Board, post_id: i64) {
     }
 }
 
-const CAPTCHA_ERROR: &str = "자동가입 방지 답이 올바르지 않습니다.";
+/// 공개 글이면 웹훅 알림을 큐에 넣는다(이슈 #142). 비공개 게시판·비밀글·예약 글은 보내지 않는다.
+/// 페이로드에는 id·제목·URL 만 담는다(본문 제외).
+async fn notify_webhook(ctx: &Ctx, board: &Board, post_id: i64, event: &'static str) {
+    if board.perm_read != "all" {
+        return;
+    }
+    match Post::find(&ctx.db, post_id).await {
+        Ok(Some(post)) if index_now::is_public(board, &post) => {
+            let url = format!(
+                "{}/b/{}/{}",
+                crate::app::services::seo::site_base_url(),
+                board.slug,
+                post.id
+            );
+            hooks::emit(
+                ctx,
+                event,
+                &post.title,
+                serde_json::json!({ "id": post.id, "title": post.title, "url": url, "board": board.slug }),
+            )
+            .await;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, post_id, "웹훅 대상 글 조회 실패"),
+    }
+}
+
+/// 글 삭제 알림(이슈 #149). 삭제 전 공개 글만 보내고, id·제목·게시판만 담는다(본문 제외).
+async fn emit_post_deleted(ctx: &Ctx, board: &Board, post: &Post) {
+    hooks::emit(
+        ctx,
+        webhook::POST_DELETED,
+        &post.title,
+        serde_json::json!({ "id": post.id, "title": post.title, "board": board.slug }),
+    )
+    .await;
+}
 
 pub async fn write_form(ctx: Ctx) -> AppResult {
     let board = load_board(&ctx).await?;
@@ -249,18 +312,6 @@ pub async fn store(ctx: Ctx) -> AppResult {
             .await?;
         return ctx.redirect(&format!("/b/{}{}", board.slug, lq.with_page(1).to_query()));
     }
-    if spam::needs_captcha(&ctx, viewer).await? && !spam::verify_captcha(&ctx).await? {
-        return render_form(
-            &ctx,
-            &board,
-            &lq,
-            &action,
-            None,
-            form_values(&ctx),
-            Some(CAPTCHA_ERROR.into()),
-        )
-        .await;
-    }
     let input = match build_input(&ctx, matches!(viewer, Viewer::Admin(_))) {
         Ok(i) => i,
         Err(boxed) => {
@@ -295,7 +346,9 @@ pub async fn store(ctx: Ctx) -> AppResult {
     let post_id = post_write::create_post(&ctx.db, board.id, uid, &input).await?;
     save_attachments(&ctx, post_id, uid).await;
     seo::forget_caches(&ctx).await;
+    board_search::forget_board_caches(&ctx, board.id).await;
     submit_index_now(&ctx, &board, post_id).await;
+    notify_webhook(&ctx, &board, post_id, webhook::POST_CREATED).await;
     ctx.session
         .set_flashdata("success", "글을 등록했습니다.")
         .await?;
@@ -346,18 +399,6 @@ pub async fn update(ctx: Ctx) -> AppResult {
             .await?;
         return ctx.redirect(&format!("/b/{}/{}{}", board.slug, post.id, lq.to_query()));
     }
-    if spam::needs_captcha(&ctx, viewer).await? && !spam::verify_captcha(&ctx).await? {
-        return render_form(
-            &ctx,
-            &board,
-            &lq,
-            &action,
-            Some(post.id),
-            form_values(&ctx),
-            Some(CAPTCHA_ERROR.into()),
-        )
-        .await;
-    }
     let input = match build_input(&ctx, matches!(viewer, Viewer::Admin(_))) {
         Ok(i) => i,
         Err(boxed) => {
@@ -398,7 +439,9 @@ pub async fn update(ctx: Ctx) -> AppResult {
     post_write::update_post(&ctx.db, post.id, post.user_id, editor_id, &input).await?;
     save_attachments(&ctx, post.id, post.user_id).await;
     seo::forget_caches(&ctx).await;
+    board_search::forget_board_caches(&ctx, board.id).await;
     submit_index_now(&ctx, &board, post.id).await;
+    notify_webhook(&ctx, &board, post.id, webhook::POST_UPDATED).await;
     ctx.session
         .set_flashdata("success", "글을 수정했습니다.")
         .await?;
@@ -417,8 +460,13 @@ pub async fn delete(ctx: Ctx) -> AppResult {
             &format!("/b/{}/{}{}", board.slug, post.id, lq.to_query()),
         ));
     }
+    let was_public = index_now::is_public(&board, &post);
     post_write::trash_post(&ctx.db, post.id).await?;
+    if was_public {
+        emit_post_deleted(&ctx, &board, &post).await;
+    }
     seo::forget_caches(&ctx).await;
+    board_search::forget_board_caches(&ctx, board.id).await;
     ctx.session
         .set_flashdata("success", "휴지통으로 이동했습니다.")
         .await?;

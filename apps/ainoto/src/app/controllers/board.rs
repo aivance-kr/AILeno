@@ -7,7 +7,7 @@ use crate::app::services::{
     board_url::ListQuery,
     html_sanitizer, ip_block,
     policy::{self, Viewer},
-    scheduled_publish, seo, spam, view_count,
+    redirect, scheduled_publish, seo, series, view_count,
 };
 use crate::framework::core::{AppResult, Ctx};
 use crate::framework::db::Model;
@@ -38,7 +38,13 @@ pub(super) async fn load_board(ctx: &Ctx) -> Result<Board, crate::framework::cor
     };
     match board {
         Some(b) => Ok(b),
-        None => Err(not_found_counted(ctx, NOT_FOUND_BOARD).await),
+        None => {
+            // 슬러그를 바꾼 게시판의 옛 주소는 리다이렉트로 보낸다(이슈 #139)
+            if let Some(r) = redirect::response_for_404(&ctx.db, &ctx.method, &ctx.path).await {
+                return Err(crate::framework::core::AppError::Response(r));
+            }
+            Err(not_found_counted(ctx, NOT_FOUND_BOARD).await)
+        }
     }
 }
 
@@ -47,7 +53,7 @@ pub(super) async fn not_found_counted(
     ctx: &Ctx,
     err: (StatusCode, &'static str),
 ) -> crate::framework::core::AppError {
-    ip_block::record_not_found(&ctx.cache, &ctx.db, &ctx.ip).await;
+    ip_block::record_not_found(&ctx.cache, &ctx.db, &ctx.ip, &ctx.path).await;
     err.into()
 }
 
@@ -55,6 +61,8 @@ pub(super) async fn not_found_counted(
 fn skin_template(skin: &str) -> &'static str {
     match skin {
         "blog" => "board/skin_blog.html",
+        "gallery" => "board/skin_gallery.html",
+        "faq" => "board/skin_faq.html",
         _ => "board/skin_list.html",
     }
 }
@@ -100,6 +108,22 @@ pub(crate) fn page_links_with(
         .collect()
 }
 
+/// FAQ 스킨은 목록에 본문 전체를 싣는다. 한 글 본문이 최대 1MB(`MAX_CONTENT_BYTES`)이고
+/// 공지(최대 `MAX_NOTICES`건)도 함께 실리므로, 일반 상한(100건)을 그대로 쓰면 응답이 지나치게 커진다.
+/// 그래서 FAQ 스킨만 페이지당 건수를 이 값으로 한 번 더 제한한다(관리자 폼 검증은 다른 스킨과 공유하므로 그대로 둔다).
+/// 운영 데이터를 보고 조정할 수 있게 상수 한 곳에서만 바꾼다.
+const FAQ_MAX_PER_PAGE: u32 = 20;
+
+/// 스킨별 실제 페이지당 건수
+fn effective_per_page(skin: &str, per_page: i16) -> u32 {
+    let n = u32::try_from(per_page).unwrap_or(20).clamp(1, 100);
+    if skin == "faq" {
+        n.min(FAQ_MAX_PER_PAGE)
+    } else {
+        n
+    }
+}
+
 pub async fn index(ctx: Ctx) -> AppResult {
     let board = load_board(&ctx).await?;
     let viewer = policy::viewer(&ctx).await;
@@ -109,11 +133,14 @@ pub async fn index(ctx: Ctx) -> AppResult {
         return Err(policy::denied(viewer, &format!("{base}{}", lq.to_query())));
     }
 
-    let per_page = u32::try_from(board.per_page).unwrap_or(20).clamp(1, 100);
-    let (posts, total) = board_search::search(&ctx.db, board.id, &lq, per_page, viewer).await?;
+    let per_page = effective_per_page(&board.skin, board.per_page);
+    // 본문은 FAQ 스킨이고 상세 열람 권한(perm_read)도 있을 때만 싣는다(목록만 볼 수 있는 열람자에게 본문이 새지 않게)
+    let include_content = board.skin == "faq" && policy::can_read(&board, viewer);
+    let (posts, total) =
+        board_search::search(&ctx.db, board.id, &lq, per_page, viewer, include_content).await?;
     // 공지는 검색이 아닌 1페이지에서만 상단에 고정한다
     let notices = if lq.page == 1 && !lq.has_search() {
-        board_search::notices(&ctx.db, board.id, viewer).await?
+        board_search::notices(&ctx.db, board.id, viewer, include_content).await?
     } else {
         Vec::new()
     };
@@ -124,6 +151,7 @@ pub async fn index(ctx: Ctx) -> AppResult {
         (lq.page < total_pages).then(|| format!("{base}{}", lq.with_page(lq.page + 1).to_query()));
     let list_query = lq.to_query();
     let seo = seo::for_board(&board, &list_query, lq.has_search());
+    let archive_months = board_search::months_cached(&ctx, board.id).await?;
 
     ctx.view(
         skin_template(&board.skin),
@@ -141,11 +169,116 @@ pub async fn index(ctx: Ctx) -> AppResult {
             next_url,
             list_query,
             base,
+            archive_months,
             q => lq.q,
             field => lq.field,
             has_search => lq.has_search(),
         },
     )
+}
+
+const NOT_FOUND_MONTH: (StatusCode, &str) = (StatusCode::NOT_FOUND, "잘못된 월입니다.");
+
+/// 인기글·아카이브·태그는 제목·태그를 모아 보여 주므로 목록 권한과 열람 권한을 모두 요구한다.
+fn can_browse(board: &Board, viewer: Viewer) -> bool {
+    policy::can_list(board, viewer) && policy::can_read(board, viewer)
+}
+
+/// 인기글(공감 1개 = 조회 10회 가중, 상위 10개, 15분 캐시)
+pub async fn popular(ctx: Ctx) -> AppResult {
+    let board = load_board(&ctx).await?;
+    let viewer = policy::viewer(&ctx).await;
+    let base = format!("/b/{}", board.slug);
+    if !can_browse(&board, viewer) {
+        return Err(policy::denied(viewer, &format!("{base}/popular")));
+    }
+    let posts = board_search::popular_cached(&ctx, board.id).await?;
+    ctx.view(
+        "board/popular.html",
+        minijinja::context! {
+            user => viewer != Viewer::Guest,
+            board,
+            posts,
+            base,
+            list_query => "",
+        },
+    )
+}
+
+/// 월별 아카이브. `:ym` 은 `YYYY-MM` 만 받는다.
+pub async fn archive(ctx: Ctx) -> AppResult {
+    let board = load_board(&ctx).await?;
+    let Some(ym) = ctx.param("ym").and_then(|v| board_search::parse_ym(v)) else {
+        return Err(not_found_counted(&ctx, NOT_FOUND_MONTH).await);
+    };
+    let viewer = policy::viewer(&ctx).await;
+    let base = format!("/b/{}", board.slug);
+    let ym_label = format!("{:04}-{:02}", ym.0, ym.1);
+    let page_base = format!("{base}/archive/{ym_label}");
+    if !can_browse(&board, viewer) {
+        return Err(policy::denied(viewer, &page_base));
+    }
+    // 아카이브는 `page` 만 쓴다(검색어·필드는 무시)
+    let mut lq = ListQuery::from_ctx(&ctx);
+    lq.q.clear();
+    lq.field = "all";
+    let per_page = u32::try_from(board.per_page).unwrap_or(20).clamp(1, 100);
+    let (posts, total) =
+        board_search::archive(&ctx.db, board.id, ym, lq.page, per_page, viewer).await?;
+    let total_pages = u32::try_from(total).unwrap_or(u32::MAX).div_ceil(per_page);
+    let pages = page_links(&page_base, &lq, total_pages);
+    let prev_url =
+        (lq.page > 1).then(|| format!("{page_base}{}", lq.with_page(lq.page - 1).to_query()));
+    let next_url = (lq.page < total_pages)
+        .then(|| format!("{page_base}{}", lq.with_page(lq.page + 1).to_query()));
+    let archive_months = board_search::months_cached(&ctx, board.id).await?;
+    ctx.view(
+        "board/archive.html",
+        minijinja::context! {
+            user => viewer != Viewer::Guest,
+            board,
+            posts,
+            total,
+            total_pages,
+            pages,
+            prev_url,
+            next_url,
+            base,
+            ym => ym_label,
+            archive_months,
+            list_query => "",
+        },
+    )
+}
+
+/// 태그 인덱스(태그별 공개 글 수). 클릭하면 기존 태그 검색으로 간다.
+pub async fn tags(ctx: Ctx) -> AppResult {
+    let board = load_board(&ctx).await?;
+    let viewer = policy::viewer(&ctx).await;
+    let base = format!("/b/{}", board.slug);
+    if !can_browse(&board, viewer) {
+        return Err(policy::denied(viewer, &format!("{base}/tags")));
+    }
+    let tags: Vec<TagCountLink> = board_search::tag_counts(&ctx.db, board.id)
+        .await?
+        .into_iter()
+        .map(|t| TagCountLink {
+            url: format!("{base}?q={}&field=tag", percent_encode(&t.name)),
+            name: t.name,
+            count: t.count,
+        })
+        .collect();
+    ctx.view(
+        "board/tags.html",
+        minijinja::context! { user => viewer != Viewer::Guest, board, tags, base },
+    )
+}
+
+#[derive(Serialize)]
+struct TagCountLink {
+    name: String,
+    url: String,
+    count: i64,
 }
 
 /// 상세 화면의 첨부파일 한 줄
@@ -257,6 +390,11 @@ pub(super) async fn render_detail(
     .fetch_all(&ctx.db)
     .await?;
 
+    let related = if preview || tag_names.is_empty() {
+        Vec::new()
+    } else {
+        board_search::related(&ctx.db, board.id, post.id).await?
+    };
     let tags: Vec<TagLink> = tag_names
         .into_iter()
         .map(|name| TagLink {
@@ -291,11 +429,6 @@ pub(super) async fn render_detail(
         .collect();
     let list_query = lq.to_query();
     let can_comment = !preview && policy::can_comment(board, viewer);
-    let captcha_question = if can_comment && spam::needs_captcha(ctx, viewer).await? {
-        Some(spam::issue_captcha(ctx).await?)
-    } else {
-        None
-    };
     let seo = seo::for_post(board, post);
     // 공감 여부는 회원만 조회한다(미리보기는 비회원 취급)
     let liked = match viewer {
@@ -304,10 +437,13 @@ pub(super) async fn render_detail(
         }
         Viewer::Guest => false,
     };
+    // 시리즈 이전·다음 내비(이슈 #138). 미리보기는 비회원 기준이라 비공개 글로 이어지지 않는다
+    let series_nav = series::nav_for_post(&ctx.db, post.id, viewer).await?;
     ctx.view(
         "board/show.html",
         minijinja::context! {
             seo,
+            series_nav,
             is_preview => preview,
             user => viewer != Viewer::Guest,
             can_edit => policy::can_edit(post, viewer),
@@ -324,10 +460,10 @@ pub(super) async fn render_detail(
             liked,
             nickname,
             tags,
+            related,
             attachments,
             comments,
             can_comment,
-            captcha_question,
             board,
             list_url => format!("{base}{list_query}"),
             list_query,
@@ -338,6 +474,14 @@ pub(super) async fn render_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faq_per_page_is_capped_but_others_are_not() {
+        assert_eq!(effective_per_page("faq", 100), FAQ_MAX_PER_PAGE);
+        assert_eq!(effective_per_page("faq", 5), 5);
+        assert_eq!(effective_per_page("list", 100), 100);
+        assert_eq!(effective_per_page("blog", 0), 1);
+    }
 
     #[test]
     fn slug_rules() {
@@ -351,6 +495,8 @@ mod tests {
     #[test]
     fn skin_whitelist() {
         assert_eq!(skin_template("blog"), "board/skin_blog.html");
+        assert_eq!(skin_template("gallery"), "board/skin_gallery.html");
+        assert_eq!(skin_template("faq"), "board/skin_faq.html");
         assert_eq!(skin_template("../x"), "board/skin_list.html");
     }
 

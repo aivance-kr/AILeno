@@ -1,9 +1,10 @@
 //! 회원가입 + 이메일 인증 (PRD M-01·M-02, TRD §5.1).
 
 use crate::app::jobs::send_mail::SendMailJob;
-use crate::app::services::auth::{referer_path, safe_next, verify_password};
+use crate::app::services::auth::{percent_encode, referer_path, safe_next, verify_password};
 use crate::app::services::email_verification as ev;
 use crate::app::services::policy::{viewer, Viewer};
+use crate::app::services::social_config::enabled_providers;
 
 use crate::app::services::password_reset as pr;
 use crate::app::services::spam;
@@ -47,11 +48,28 @@ async fn send_verify_mail(ctx: &Ctx, to: &str, nickname: &str, raw: &str) {
     .await;
 }
 
+/// 설정된 소셜 로그인 제공자 목록(`[{slug,label,href}]`). 화면 버튼용.
+/// `next` 는 호출부에서 이미 검증된 값이며 여기서 퍼센트 인코딩해 `href` 에 붙인다.
+fn social_providers(next: &str) -> Vec<minijinja::Value> {
+    let q = percent_encode(next);
+    enabled_providers()
+        .into_iter()
+        .map(|p| {
+            let href = format!("/auth/{}?next={q}", p.slug());
+            minijinja::context! { slug => p.slug(), label => p.label(), href }
+        })
+        .collect()
+}
+
 pub async fn register_form(ctx: Ctx) -> AppResult {
     let captcha_question = spam::issue_captcha(&ctx).await?;
+    let next = ctx
+        .get("next")
+        .and_then(|n| safe_next(n))
+        .unwrap_or_else(|| "/".to_string());
     ctx.view(
         "auth/register.html",
-        minijinja::context! { captcha_question },
+        minijinja::context! { captcha_question, next, social_providers => social_providers(&next) },
     )
 }
 
@@ -117,6 +135,14 @@ pub async fn register(ctx: Ctx) -> AppResult {
         Ok(user_id) => {
             let raw = ev::issue_verify_token(&ctx.db, user_id).await?;
             send_verify_mail(&ctx, &email, &nickname, &raw).await;
+            // 가입 알림(이슈 #142): 이메일·닉네임만 담는다(비밀번호·토큰 제외)
+            crate::app::services::hooks::emit(
+                &ctx,
+                crate::app::services::webhook::USER_REGISTERED,
+                &nickname,
+                serde_json::json!({ "id": user_id, "email": email, "nickname": nickname }),
+            )
+            .await;
         }
         // 사전 검증 통과 후 동시 가입 경쟁: 중복 안내와 같은 형태로 돌려보낸다
         Err(ev::RegisterError::EmailTaken) => {
@@ -141,7 +167,15 @@ pub async fn register(ctx: Ctx) -> AppResult {
 /// 메일 링크 진입. 토큰은 로그·플래시에 남기지 않는다.
 pub async fn verify_email(ctx: Ctx) -> AppResult {
     let token = ctx.get("token").map_or("", |s| s.as_str());
-    if ev::verify_email(&ctx.db, token).await? {
+    if let Some(user_id) = ev::verify_email_user(&ctx.db, token).await? {
+        // 인증 완료 알림(이슈 #149): id 만 담는다
+        crate::app::services::hooks::emit(
+            &ctx,
+            crate::app::services::webhook::USER_VERIFIED,
+            "",
+            serde_json::json!({ "id": user_id }),
+        )
+        .await;
         ctx.session
             .set_flashdata("success", "이메일 인증이 완료되었습니다. 로그인해 주세요.")
             .await?;
@@ -225,10 +259,19 @@ fn resolve_next(ctx: &Ctx, requested: Option<&str>) -> String {
         .unwrap_or_else(|| "/".to_string())
 }
 
-fn login_view(ctx: &Ctx, next: &str, email: &str, error: Option<&str>, pending: bool) -> AppResult {
+pub(super) fn login_view(
+    ctx: &Ctx,
+    next: &str,
+    email: &str,
+    error: Option<&str>,
+    pending: bool,
+) -> AppResult {
     ctx.view(
         "auth/login.html",
-        minijinja::context! { next, email, login_error => error, pending },
+        minijinja::context! {
+            next, email, login_error => error, pending,
+            social_providers => social_providers(next),
+        },
     )
 }
 

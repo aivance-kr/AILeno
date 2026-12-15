@@ -2,7 +2,9 @@
 //!
 //! - 로그 필터: `RUST_LOG` > `LOG_LEVEL` > `info`
 //! - 로그 포맷: `LOG_FORMAT=pretty|json` (기본: production은 json, 그 외 pretty)
-//! - 요청 로그에는 메서드·경로(쿼리스트링 제외)·상태·지연시간·요청 ID만 남긴다.
+//! - 요청 로그에는 메서드·경로·상태·지연시간·요청 ID만 남긴다. 경로는 원문이 아니라
+//!   **등록된 라우트 패턴**(예: `/p/:token`)으로 기록해 URL에 실린 비밀(토큰 등)이 로그에 남지 않게 한다.
+//!   어떤 패턴과도 맞지 않는 경로(404 등)는 `/<unmatched>`로 기록한다. 쿼리스트링은 제외한다.
 //!   헤더(쿠키·Authorization)와 본문은 절대 기록하지 않는다.
 
 use crate::{
@@ -15,7 +17,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
@@ -85,11 +87,66 @@ fn resolve_request_id(incoming: Option<&HeaderValue>) -> String {
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
+/// 패턴과 맞지 않는 경로를 로그에 남길 때 쓰는 값(원문 경로는 기록하지 않는다)
+pub const UNMATCHED_PATH: &str = "/<unmatched>";
+
+/// 요청 경로를 로그용 라우트 패턴으로 바꾼다. 메서드는 보지 않는다(405도 마스킹).
+///
+/// 세그먼트 단위 매칭: 정적은 일치, `:param`은 비어 있지 않은 1세그먼트, `*wild`는 나머지 1개 이상.
+/// 여러 패턴이 맞으면 앞쪽 세그먼트부터 정적 > `:param` > `*wild` 순으로 더 구체적인 패턴을 고른다.
+/// 하나도 맞지 않으면 [`UNMATCHED_PATH`].
+pub fn log_path(path: &str, patterns: &[String]) -> String {
+    let segs: Vec<&str> = path.split('/').skip(1).collect();
+    let mut best: Option<(Vec<u8>, &str)> = None;
+    for pattern in patterns {
+        let Some(score) = match_score(&segs, pattern) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, pattern));
+        }
+    }
+    best.map_or_else(|| UNMATCHED_PATH.to_string(), |(_, p)| p.to_string())
+}
+
+/// 패턴이 경로와 맞으면 세그먼트별 구체성 점수(정적 2, 파라미터 1, 와일드카드 0)를 돌려준다.
+fn match_score(segs: &[&str], pattern: &str) -> Option<Vec<u8>> {
+    let pat: Vec<&str> = pattern.split('/').skip(1).collect();
+    let mut score = Vec::with_capacity(pat.len());
+    for (i, p) in pat.iter().enumerate() {
+        if p.starts_with('*') {
+            // 와일드카드는 마지막이어야 하고 나머지가 1개 이상(비어 있지 않음)이어야 한다
+            let rest = segs.get(i..)?;
+            if i + 1 != pat.len() || rest.is_empty() || rest.iter().all(|s| s.is_empty()) {
+                return None;
+            }
+            score.push(0);
+            return Some(score);
+        }
+        let seg = segs.get(i)?;
+        if p.starts_with(':') {
+            if seg.is_empty() {
+                return None;
+            }
+            score.push(1);
+        } else if p == seg {
+            score.push(2);
+        } else {
+            return None;
+        }
+    }
+    (pat.len() == segs.len()).then_some(score)
+}
+
 /// 요청 ID 부여 + 요청당 1줄 로그 + 응답 `X-Request-Id` 헤더. 가장 바깥 레이어로 적용한다.
-pub async fn request_log(mut req: Request, next: Next) -> Response {
+/// `patterns`는 등록된 라우트 패턴 목록이며, 로그 `path`는 원문 대신 매칭된 패턴이다.
+pub async fn request_log(patterns: Arc<Vec<String>>, mut req: Request, next: Next) -> Response {
     let request_id = resolve_request_id(req.headers().get(REQUEST_ID_HEADER));
     let method = req.method().clone();
-    let path = req.uri().path().to_string();
+    let raw_path = req.uri().path();
+    // 프로브 판정은 마스킹 전 원문 기준
+    let probe = raw_path == "/healthz" || raw_path == "/readyz";
+    let path = log_path(raw_path, &patterns);
     req.extensions_mut().insert(RequestId(request_id.clone()));
 
     let started = Instant::now();
@@ -103,7 +160,6 @@ pub async fn request_log(mut req: Request, next: Next) -> Response {
     }
 
     // 헬스체크는 프로브가 잦아 debug로 낮춘다.
-    let probe = path == "/healthz" || path == "/readyz";
     if probe {
         tracing::debug!(%request_id, %method, %path, status = status.as_u16(), latency_ms, "request");
     } else if status.is_server_error() {
@@ -178,7 +234,39 @@ mod tests {
                 "/boom",
                 get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "x") }),
             )
-            .layer(middleware::from_fn(request_log))
+            .route("/p/:token", get(|| async { "preview" }))
+            .route("/b/new", get(|| async { "new" }))
+            .route("/b/:slug", get(|| async { "slug" }))
+            .route("/b/:slug/:id", get(|| async { "item" }))
+            .route("/public/*path", get(|| async { "file" }))
+            .layer(log_layer())
+    }
+
+    fn log_layer() -> impl tower::Layer<
+        axum::routing::Route,
+        Service = impl tower::Service<
+            Request,
+            Response = Response,
+            Error = std::convert::Infallible,
+            Future = impl Send,
+        > + Clone
+                      + Send,
+    > + Clone {
+        let patterns = Arc::new(
+            [
+                "/hello",
+                "/boom",
+                "/healthz",
+                "/p/:token",
+                "/b/new",
+                "/b/:slug",
+                "/b/:slug/:id",
+                "/public/*path",
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+        middleware::from_fn(move |req, next| request_log(patterns.clone(), req, next))
     }
 
     #[test]
@@ -288,12 +376,76 @@ mod tests {
         let (buf, _guard) = capture_logs();
         let router = Router::new()
             .route("/healthz", get(healthz))
-            .layer(middleware::from_fn(request_log));
+            .layer(log_layer());
         let mut client = TestClient::new(router);
         let res = client.get("/healthz").await;
         assert_eq!(res.text(), "ok");
         let v: serde_json::Value =
             serde_json::from_str(buf.text().lines().next().unwrap()).unwrap();
         assert_eq!(v["level"], "DEBUG");
+    }
+
+    async fn logged_path(uri: &str) -> String {
+        use axum::{body::Body, http::Request as HttpRequest};
+        use tower::ServiceExt;
+        let (buf, _guard) = capture_logs();
+        let req = HttpRequest::builder().uri(uri).body(Body::empty()).unwrap();
+        test_router().oneshot(req).await.unwrap();
+        let text = buf.text();
+        assert!(!text.contains("SECRETTOKEN"), "토큰이 로그에 남음: {text}");
+        let v: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        v["fields"]["path"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn token_path_is_logged_as_route_pattern() {
+        assert_eq!(logged_path("/p/SECRETTOKEN123").await, "/p/:token");
+    }
+
+    #[tokio::test]
+    async fn multi_param_and_wildcard_log_patterns() {
+        assert_eq!(logged_path("/b/SECRETTOKEN/42").await, "/b/:slug/:id");
+        assert_eq!(
+            logged_path("/public/css/SECRETTOKEN.css").await,
+            "/public/*path"
+        );
+    }
+
+    #[tokio::test]
+    async fn static_route_wins_over_param() {
+        assert_eq!(logged_path("/b/new").await, "/b/new");
+        assert_eq!(logged_path("/b/other").await, "/b/:slug");
+    }
+
+    #[tokio::test]
+    async fn unmatched_paths_are_masked() {
+        assert_eq!(logged_path("/p/SECRETTOKEN/extra").await, UNMATCHED_PATH);
+        assert_eq!(logged_path("/p/SECRETTOKEN/").await, UNMATCHED_PATH);
+        assert_eq!(logged_path("/SECRETTOKEN").await, UNMATCHED_PATH);
+    }
+
+    #[tokio::test]
+    async fn method_mismatch_is_masked_too() {
+        use axum::{body::Body, http::Request as HttpRequest};
+        use tower::ServiceExt;
+        let (buf, _guard) = capture_logs();
+        let req = HttpRequest::builder()
+            .method("POST")
+            .uri("/p/SECRETTOKEN")
+            .body(Body::empty())
+            .unwrap();
+        let res = test_router().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let text = buf.text();
+        assert!(!text.contains("SECRETTOKEN"));
+        assert!(text.contains("\"path\":\"/p/:token\""));
+    }
+
+    #[test]
+    fn log_path_handles_percent_encoding_and_empty_segments() {
+        let pats = ["/p/:token".to_string()];
+        assert_eq!(log_path("/p/a%2Fb", &pats), "/p/:token");
+        assert_eq!(log_path("/p/", &pats), UNMATCHED_PATH);
+        assert_eq!(log_path("/", &pats), UNMATCHED_PATH);
     }
 }

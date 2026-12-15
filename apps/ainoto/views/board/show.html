@@ -29,6 +29,19 @@
     </section>
     {% endif %}
 </article>
+{% if series_nav %}
+<nav class="series-nav" id="series-nav" aria-label="시리즈">
+    {% if series_nav.prev %}<a href="/b/{{ series_nav.prev.slug }}/{{ series_nav.prev.id }}" rel="prev">← {{ series_nav.prev.title }}</a>{% else %}<span class="muted">← 이전 글 없음</span>{% endif %}
+    | <a href="/series/{{ series_nav.series_id }}">{{ series_nav.title }}</a> |
+    {% if series_nav.next %}<a href="/b/{{ series_nav.next.slug }}/{{ series_nav.next.id }}" rel="next">{{ series_nav.next.title }} →</a>{% else %}<span class="muted">다음 글 없음 →</span>{% endif %}
+</nav>
+{% endif %}
+{% if related %}
+<section class="related-posts" id="related">
+    <h2>관련 글</h2>
+    <ul>{% for r in related %}<li><a href="{{ base }}/{{ r.id }}">{{ r.title }}</a> <span class="muted">{{ r.created_at }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
 <section class="comments" id="comments">
     <h2>댓글 {{ comment_count }}</h2>
     {% for c in comments %}
@@ -49,7 +62,8 @@
     {% elif can_comment %}
     <form action="{{ base }}/{{ id }}/comments{{ list_query }}" method="POST">
         {{ csrf_field() | safe }}
-        <textarea name="content" rows="3" maxlength="2000" required placeholder="댓글을 입력하세요 (최대 2000자)"></textarea>
+        <label class="sr-only" for="comment-content">댓글</label>
+        <textarea id="comment-content" name="content" rows="3" maxlength="2000" required placeholder="댓글을 입력하세요 (최대 2000자)"></textarea>
         {% include "_antispam.html" %}
         <button type="submit" class="btn">등록</button>
     </form>

@@ -121,12 +121,17 @@ async fn migrations_apply_and_roll_back() {
             "admin_logs",
             "admin_recovery_codes",
             "admin_totp",
+            "backups",
+            "banners",
             "blocked_ips",
             "blocked_words",
             "boards",
             "comments",
             "email_tokens",
             "files",
+            "menus",
+            "page_visits",
+            "pages",
             "plugins",
             "post_likes",
             "post_revisions",
@@ -134,9 +139,15 @@ async fn migrations_apply_and_roll_back() {
             "post_views",
             "posts",
             "preview_tokens",
+            "redirects",
+            "series",
+            "series_posts",
+            "site_settings",
+            "social_accounts",
             "tags",
             "themes",
             "users",
+            "webhooks",
         ];
         assert_eq!(tables(&pool).await, expected);
 
@@ -239,6 +250,16 @@ fn layouts_render_with_child_blocks() {
     env.add_template(
         "layouts/base.html",
         include_str!("../../views/layouts/base.html"),
+    )
+    .unwrap();
+    env.add_template(
+        "layouts/_banners.html",
+        include_str!("../../views/layouts/_banners.html"),
+    )
+    .unwrap();
+    env.add_template(
+        "layouts/_popups.html",
+        include_str!("../../views/layouts/_popups.html"),
     )
     .unwrap();
     env.add_template(

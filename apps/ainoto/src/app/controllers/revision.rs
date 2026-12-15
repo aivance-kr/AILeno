@@ -5,7 +5,7 @@ use super::board::{load_board, not_found_counted, NOT_FOUND_POST};
 use super::board_write::{load_post, submit_index_now};
 use crate::app::models::{board::Board, post::Post, post_revision::PostRevision};
 use crate::app::services::{
-    board_search::seoul_datetime,
+    board_search::{self, seoul_datetime},
     html_sanitizer,
     policy::{self, Viewer},
     post_revision::{self, MAX_REVISIONS},
@@ -157,9 +157,12 @@ pub async fn restore(ctx: Ctx) -> AppResult {
         meta_description: Some(rev.meta_description.clone().unwrap_or_default()),
         // 복구는 예약 상태를 건드리지 않는다
         published_at: None,
+        // 시리즈 소속은 복구 대상이 아니다
+        series_ids: None,
     };
     post_write::update_post(&ctx.db, post.id, post.user_id, editor_id, &input).await?;
     seo::forget_caches(&ctx).await;
+    board_search::forget_board_caches(&ctx, board.id).await;
     submit_index_now(&ctx, &board, post.id).await;
     ctx.session
         .set_flashdata("success", "이전 버전으로 복구했습니다.")

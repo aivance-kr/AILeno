@@ -1,7 +1,11 @@
 #[cfg(test)]
+mod a11y_tests;
+#[cfg(test)]
 mod admin_board_tests;
 #[cfg(test)]
 mod admin_log_tests;
+#[cfg(test)]
+mod admin_media_tests;
 #[cfg(test)]
 mod admin_member_tests;
 #[cfg(test)]
@@ -13,7 +17,13 @@ mod admin_totp_tests;
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
+mod backup_tests;
+#[cfg(test)]
+mod banner_tests;
+#[cfg(test)]
 mod blocked_word_tests;
+#[cfg(test)]
+mod board_extras_tests;
 #[cfg(test)]
 mod board_tests;
 #[cfg(test)]
@@ -38,17 +48,25 @@ mod like_tests;
 mod login_tests;
 #[cfg(test)]
 mod me_tests;
+#[cfg(test)]
+mod menu_tests;
 pub mod models;
 #[cfg(test)]
 mod notice_tests;
 #[cfg(test)]
 mod og_tests;
 #[cfg(test)]
+mod page_tests;
+#[cfg(test)]
+mod page_visit_tests;
+#[cfg(test)]
 mod plugin_tests;
 #[cfg(test)]
 mod post_write_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod redirect_tests;
 #[cfg(test)]
 mod revision_tests;
 #[cfg(test)]
@@ -59,12 +77,20 @@ mod schema_tests;
 mod secret_tests;
 #[cfg(test)]
 mod seo_tests;
+#[cfg(test)]
+mod series_tests;
 pub mod services;
 #[cfg(test)]
+mod site_tests;
+#[cfg(test)]
 mod sitemap_tests;
+#[cfg(test)]
+mod social_tests;
 #[cfg(test)]
 mod theme_tests;
 #[cfg(test)]
 mod trash_tests;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod webhook_tests;

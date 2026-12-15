@@ -15,7 +15,7 @@ When implementing new features, **use only the framework APIs and architecture p
 6. **SQL safety:** pass values only through the `Model`/builder binding APIs. The builder validates identifiers for column names and sort direction, but never pass user input as an identifier.
 7. **Upload safety:** save files only with `file.store("uploads/<folder>")` (extension blocklist and serving hardening apply). Check allowed extension/MIME (`is_valid_ext`, `is_valid_mime`) in the controller first.
 8. **Secrets:** never commit `.env`; commit only `.env.example`. `JWT_SECRET` is required in production.
-9. **Logging:** use `tracing::{info,warn,error}!` instead of `println!/eprintln!`. Never log passwords, tokens, cookies or query strings. Request logs, `X-Request-Id`, `/healthz` and `/readyz` are provided by the framework.
+9. **Logging:** use `tracing::{info,warn,error}!` instead of `println!/eprintln!`. Never log passwords, tokens, cookies or query strings. Request logs, `X-Request-Id`, `/healthz` and `/readyz` are provided by the framework. Request logs record the matched route pattern (e.g. `/p/:token`), or `/<unmatched>` when none matches, never the raw path, so secrets in URLs stay out of logs.
 
 ---
 

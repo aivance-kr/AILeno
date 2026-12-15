@@ -9,7 +9,8 @@ pub use aileno as framework;
 
 use app::filters::{
     admin_filter::AdminFilter, admin_log::AdminLogFilter, auth_filter::AuthFilter,
-    ip_block::IpBlockFilter, theme_sync::ThemeSyncFilter,
+    ip_block::IpBlockFilter, site_sync::SiteSyncFilter, theme_sync::ThemeSyncFilter,
+    visit_stats::VisitStatsFilter,
 };
 use framework::{
     config::AppConfig,
@@ -29,15 +30,23 @@ fn routes(app: App, config: &AppConfig) -> App {
         IpBlockFilter::with_db_cache(app.db_handle(), app.cache_handle(), config.trust_proxy);
     let rate_limit = RateLimitFilter::from_config(app.cache_handle(), "global");
     let theme_sync = ThemeSyncFilter::with_db(app.db_handle());
+    let site_sync = SiteSyncFilter::with_db(app.db_handle());
+    let visit_stats = VisitStatsFilter::with_db(app.db_handle(), config.trust_proxy);
     let app = app
         .register_job::<app::jobs::send_mail::SendMailJob>()
         .register_job::<app::jobs::index_now::IndexNowJob>()
+        .register_job::<app::jobs::webhook::WebhookJob>()
+        .register_job::<app::jobs::backup::BackupCreateJob>()
         // 차단 IP·스캐너 경로는 속도 제한보다 먼저 막는다(이슈 #125)
         .global_filter(ip_block)
         .global_filter(rate_limit)
+        // 방문 통계 수집(이슈 #140). 속도 제한을 통과한 요청만 센다
+        .global_filter(visit_stats)
         .global_filter(CsrfFilter::boxed())
         // 다른 인스턴스가 바꾼 활성 테마를 최대 5초 안에 따라간다(이슈 #116)
         .global_filter(theme_sync)
+        // 사이트 설정·메뉴도 다른 인스턴스의 변경을 최대 5초 안에 따라간다(이슈 #153)
+        .global_filter(site_sync)
         // 홈
         .get("/", app::controllers::home::index)
         // 회원가입 + 이메일 인증 (이슈 #70)
@@ -50,6 +59,12 @@ fn routes(app: App, config: &AppConfig) -> App {
         .get("/login", app::controllers::auth::login_form)
         .post("/login", app::controllers::auth::login)
         .post("/logout", app::controllers::auth::logout)
+        // 소셜 로그인 시작·콜백 (이슈 #145). 미설정·미지원 제공자는 404
+        .get("/auth/:provider", app::controllers::social_auth::start)
+        .get(
+            "/auth/:provider/callback",
+            app::controllers::social_auth::callback,
+        )
         // 비밀번호 찾기 · 재설정 (이슈 #72)
         .get("/password/forgot", app::controllers::auth::forgot_form)
         .post("/password/forgot", app::controllers::auth::forgot)
@@ -63,17 +78,48 @@ fn routes(app: App, config: &AppConfig) -> App {
                 .post("/password", m::change_password)
                 .get("/withdraw", m::withdraw_form)
                 .post("/withdraw", m::withdraw)
+                // 소셜 연동 관리 (이슈 #145)
+                .get("/social", m::social)
+                .post("/social/:provider/unlink", m::social_unlink)
         })
         // 운영자 로그인·대시보드 (이슈 #79). `/admin/login` 은 AdminFilter 가 통과시킨다
         // 로그 필터는 AdminFilter 뒤라 인증을 통과한 요청만 기록한다(이슈 #123)
         .group("/admin", &[admin, admin_log], |g| {
             use app::controllers::{
-                admin as a, admin_auth as aa, admin_blocked_ip as abi, admin_board as ab,
-                admin_comment as ac, admin_log as al, admin_member as am, admin_plugin as ap,
-                admin_post as apo, admin_theme as at, admin_totp as at2, admin_trash as atr,
-                admin_word as aw,
+                admin as a, admin_auth as aa, admin_backup as abk, admin_banner as abn,
+                admin_blocked_ip as abi, admin_board as ab, admin_comment as ac, admin_log as al,
+                admin_media as amd, admin_member as am, admin_menu as amn, admin_page as apg,
+                admin_plugin as ap, admin_post as apo, admin_redirect as ar, admin_site as asi,
+                admin_stats as ast, admin_theme as at, admin_totp as at2, admin_trash as atr,
+                admin_webhook as awh, admin_word as aw,
             };
             g.get("/", a::index)
+                // 동적 페이지 (이슈 #153). 정적 경로(/pages/new)가 `:id` 보다 우선한다
+                .get("/pages", apg::index)
+                .get("/pages/new", apg::create_form)
+                .post("/pages", apg::store)
+                .get("/pages/:id/edit", apg::edit_form)
+                .post("/pages/:id", apg::update)
+                .post("/pages/:id/delete", apg::delete)
+                // 배너·팝업 (이슈 #154)
+                .get("/banners", abn::index)
+                .post("/banners", abn::store)
+                .get("/banners/new", abn::create_form)
+                .get("/banners/:id/edit", abn::edit_form)
+                .post("/banners/:id", abn::update)
+                .post("/banners/:id/toggle", abn::toggle)
+                .post("/banners/:id/delete", abn::delete)
+                // GNB 메뉴 (이슈 #153)
+                .get("/menus", amn::index)
+                .post("/menus", amn::store)
+                .get("/menus/:id/edit", amn::edit_form)
+                .post("/menus/:id", amn::update)
+                .post("/menus/:id/delete", amn::delete)
+                // 사이트 설정 (이슈 #153)
+                .get("/settings", asi::index)
+                .post("/settings", asi::update)
+                // 방문 통계 (이슈 #140)
+                .get("/stats", ast::index)
                 .get("/login", aa::login_form)
                 .post("/login", aa::login)
                 .post("/logout", aa::logout)
@@ -104,9 +150,26 @@ fn routes(app: App, config: &AppConfig) -> App {
                 .post("/boards/:id", ab::update)
                 .get("/boards/:id/delete", ab::delete_form)
                 .post("/boards/:id/delete", ab::delete)
+                // 웹훅 관리 (이슈 #142)
+                .get("/webhooks", awh::index)
+                .post("/webhooks", awh::store)
+                .get("/webhooks/:id/edit", awh::edit_form)
+                .post("/webhooks/:id", awh::update)
+                .post("/webhooks/:id/toggle", awh::toggle)
+                .post("/webhooks/:id/delete", awh::delete)
+                // 리다이렉트 관리 (이슈 #139)
+                .get("/redirects", ar::index)
+                .post("/redirects", ar::store)
+                .get("/redirects/:id/edit", ar::edit_form)
+                .post("/redirects/:id", ar::update)
+                .post("/redirects/:id/delete", ar::delete)
                 // 전체 게시물 통합 조회·강제 삭제 (이슈 #126)
                 .get("/posts", apo::index)
                 .post("/posts/:id/delete", apo::delete)
+                // 미디어 라이브러리 (이슈 #143)
+                .get("/media", amd::index)
+                .get("/media/:id/delete", amd::delete_form)
+                .post("/media/:id/delete", amd::delete)
                 // 회원 관리 (이슈 #81)
                 .get("/members", am::index)
                 .get("/members/:id", am::show)
@@ -128,6 +191,11 @@ fn routes(app: App, config: &AppConfig) -> App {
                 .post("/themes", at::upload)
                 .post("/themes/:id/activate", at::activate)
                 .post("/themes/:id/delete", at::delete)
+                // 백업 (이슈 #150). 복원은 CLI(ainoto-restore) 전용
+                .get("/backups", abk::index)
+                .post("/backups", abk::create)
+                .get("/backups/:id/download", abk::download)
+                .post("/backups/:id/delete", abk::delete)
                 // 휴지통 (이슈 #121)
                 .get("/trash", atr::index)
                 .post("/trash/posts/:id/restore", atr::restore_post)
@@ -144,8 +212,18 @@ fn routes(app: App, config: &AppConfig) -> App {
         .get("/feed", app::controllers::seo::feed)
         .get("/llms.txt", app::controllers::seo::llms)
         .get("/og/:file", app::controllers::seo::og_image)
+        // 시리즈(연재) (이슈 #138). 목록·상세는 공개, 생성·수정·삭제 권한은 컨트롤러가 판정한다
+        .get("/series", app::controllers::series::index)
+        .post("/series", app::controllers::series::store)
+        .get("/series/:id", app::controllers::series::show)
+        .get("/series/:id/edit", app::controllers::series::edit_form)
+        .post("/series/:id", app::controllers::series::update)
+        .post("/series/:id/delete", app::controllers::series::delete)
         .get("/b/:slug", app::controllers::board::index)
         // 글쓰기·수정·삭제 (이슈 #76). 권한(로그인 포함)은 컨트롤러가 policy 로 판정한다
+        .get("/b/:slug/popular", app::controllers::board::popular)
+        .get("/b/:slug/tags", app::controllers::board::tags)
+        .get("/b/:slug/archive/:ym", app::controllers::board::archive)
         .get("/b/:slug/write", app::controllers::board_write::write_form)
         .post("/b/:slug/write", app::controllers::board_write::store)
         .get(
@@ -163,6 +241,8 @@ fn routes(app: App, config: &AppConfig) -> App {
             "/b/:slug/:id/revisions/:rid/restore",
             app::controllers::revision::restore,
         )
+        // 동적 페이지 (이슈 #153). 공개(활성)만
+        .get("/page/:slug", app::controllers::page::show)
         // 미리보기 공유 링크 (이슈 #135). 발급·폐기는 작성자·운영자만, `/p/:token` 은 토큰이 곧 권한이다
         .get("/p/:token", app::controllers::preview::show)
         .post("/b/:slug/:id/preview", app::controllers::preview::issue)
@@ -247,6 +327,15 @@ async fn main() {
             tracing::warn!(error = %e, "부팅 시 활성 테마 적용 실패: 기본 테마로 시작");
         }
         app::filters::theme_sync::mark_synced();
+        // 사이트 설정·메뉴(이슈 #153)
+        if let Err(e) = app::services::site::refresh(&app.db_handle()).await {
+            tracing::warn!(error = %e, "사이트 설정 초기 로드 실패");
+        }
+        // 배너·팝업(이슈 #154)
+        if let Err(e) = app::services::banner::refresh(&app.db_handle()).await {
+            tracing::warn!(error = %e, "배너 초기 로드 실패");
+        }
+        app::filters::site_sync::mark_synced();
         // 크론은 routes() 가 아니라 여기서 등록한다(routes() 는 부수효과 금지)
         let scheduler = Scheduler::new()
             .cron(
@@ -267,10 +356,23 @@ async fn main() {
                     Err(e) => tracing::warn!(error = %e, "post_views 정리 실패"),
                 }
             })
+            .cron("purge_page_visits", "0 0 4 * * *", |state| async move {
+                let today = app::services::view_count::seoul_today(chrono::Utc::now());
+                match app::services::page_visit::purge_old(&state.db, today).await {
+                    Ok(n) => tracing::info!(deleted = n, "page_visits 정리 완료"),
+                    Err(e) => tracing::warn!(error = %e, "page_visits 정리 실패"),
+                }
+            })
             .cron("purge_orphan_files", "0 45 4 * * *", |state| async move {
                 match app::services::upload::purge_orphan_files(&state.db).await {
                     Ok(n) => tracing::info!(deleted = n, "미연결 파일 정리 완료"),
                     Err(e) => tracing::warn!(error = %e, "미연결 파일 정리 실패"),
+                }
+            })
+            .cron("purge_backups", "0 50 4 * * *", |state| async move {
+                match app::services::backup::prune(&state.db, app::services::backup::keep()).await {
+                    Ok(n) => tracing::info!(deleted = n, "오래된 백업 정리 완료"),
+                    Err(e) => tracing::warn!(error = %e, "오래된 백업 정리 실패"),
                 }
             })
             .cron("purge_trash", "0 0 5 * * *", |state| async move {

@@ -394,7 +394,7 @@ impl Ctx {
 
     // ── 응답 ──
 
-    /// MiniJinja 뷰 렌더링. `errors`, `old()`, `flash`, `csrf_field()`, `csrf_token()`, `app_name`이 자동 주입된다.
+    /// MiniJinja 뷰 렌더링. `errors`, `old()`, `flash`, `csrf_field()`, `csrf_token()`, `app_name`, 앱이 `view_globals::set` 으로 등록한 전역 값이 자동 주입된다.
     pub fn view<S: Serialize>(&self, template: &str, data: S) -> AppResult {
         let sh = &self.shared;
         let (t1, t2) = (sh.csrf.clone(), sh.csrf.clone());
@@ -405,6 +405,10 @@ impl Ctx {
             "app_name".into(),
             Value::from(AppConfig::get().app_name.clone()),
         );
+        // 앱이 등록한 전역 값. 아래 프레임워크 값(errors·flash·csrf_*·old)이 이 값을 덮는다
+        for (name, value) in crate::view_globals::all() {
+            vars.insert(name, value);
+        }
         vars.insert("errors".into(), Value::from_serialize(&sh.errors));
         vars.insert(
             "flash".into(),
@@ -963,6 +967,14 @@ impl App {
     /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
     pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
+        let log_patterns: Arc<Vec<String>> = Arc::new(
+            self.route_list()
+                .into_iter()
+                .map(|r| r.path)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        );
         // 등록(register_job)이 끝난 뒤에 워커를 가동해야 재시작 직후 작업이 미등록으로 실패하지 않는다
         spawn_worker(self.state.queue.clone(), self.state.clone());
         let session_layer = SessionManagerLayer::new(store)
@@ -1027,7 +1039,10 @@ impl App {
         let app = app.layer(middleware::from_fn(move |req, next| {
             security.clone().apply(req, next)
         }));
-        app.layer(middleware::from_fn(request_log))
+        // 요청 로그 path는 원문 대신 등록된 라우트 패턴으로 기록한다(URL 속 토큰 등 비밀 보호)
+        app.layer(middleware::from_fn(move |req, next| {
+            request_log(log_patterns.clone(), req, next)
+        }))
     }
 
     pub async fn run(self, addr: &str) {
