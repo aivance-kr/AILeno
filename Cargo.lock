@@ -160,6 +160,7 @@ dependencies = [
  "base32",
  "base64 0.22.1",
  "chrono",
+ "dotenvy",
  "hmac",
  "image",
  "lettre",
