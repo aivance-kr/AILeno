@@ -93,3 +93,7 @@ main > ul > li { padding: 14px 0; border-bottom: 1px solid var(--line); }
   .board-table .col-meta { display: inline; }
   .board-table .col-meta + .col-meta::before, .board-table .col-num::before { content: " · "; }
 }
+
+/* 홈: 카드 없음, 헤어라인 행 (#258) */
+.board-card, .feed-row { border-bottom: 1px solid var(--line); }
+.board-card-count, .feed-meta { color: var(--muted); }

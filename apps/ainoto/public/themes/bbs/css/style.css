@@ -92,3 +92,8 @@ main > ul > li .muted { font-family: var(--mono); font-size: 13px; }
   .board-table td.col-num:nth-child(4)::before { content: " · 조회 "; }
   .board-table td.col-num:nth-child(5)::before { content: " · 공감 "; }
 }
+
+/* 홈: 점선 구분 + 모노 메타 (#258) */
+main > ul.board-cards > li.board-card, main > ul.feed-list > li.feed-row { border-bottom: 1px dotted var(--line); }
+.board-card-count, .feed-meta, .feed-date { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.board-card-name::before { content: "▸ "; color: var(--muted); }
