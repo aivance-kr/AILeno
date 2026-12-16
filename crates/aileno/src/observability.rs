@@ -217,6 +217,17 @@ mod tests {
 
     /// 현재 스레드에만 적용되는 JSON 구독자를 설치하고 버퍼를 돌려준다.
     fn capture_logs() -> (LogBuf, tracing::subscriber::DefaultGuard) {
+        // 병렬 테스트에서 구독자 없는 스레드가 콜사이트 interest 를 "never" 로
+        // 캐시해 캡처 테스트의 로그를 지우는 경합을 막기 위해, 프로세스 전역에
+        // DEBUG 까지 받는 버리는 구독자를 한 번만 설치한다(스레드별 구독자가 우선).
+        static GLOBAL_SINK: std::sync::Once = std::sync::Once::new();
+        GLOBAL_SINK.call_once(|| {
+            let sink = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(io::sink)
+                .finish();
+            let _ = tracing::subscriber::set_global_default(sink);
+        });
         let buf = LogBuf::default();
         let writer = buf.clone();
         let subscriber = tracing_subscriber::fmt()
