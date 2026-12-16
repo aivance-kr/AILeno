@@ -1,3 +1,7 @@
+/* 셀프호스팅 서체 (SIL OFL, 라이선스는 public/vendor/fonts/LICENSE-*.txt) */
+@font-face { font-family: "Pretendard Variable"; font-weight: 45 920; font-style: normal; font-display: swap;
+  src: url("/public/vendor/fonts/PretendardVariable.woff2") format("woff2-variations"); }
+
 /* AINoto 공통 스타일 — 모바일 우선, 빌드 도구 없음 */
 :root {
   --bg: #f7f7f5; --surface: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
