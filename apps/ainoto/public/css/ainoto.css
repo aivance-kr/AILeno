@@ -47,6 +47,9 @@ input:focus, textarea:focus, select:focus, .btn:focus-visible { outline: 2px sol
   border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); }
 .btn-secondary { background: transparent; color: var(--accent); }
 .btn-danger { background: var(--danger); border-color: var(--danger); }
+/* 폼 마지막 입력 아래 버튼이 붙어 보이지 않도록 간격 확보 (#251) */
+form:not(.board-search):not(.inline-form) > :is(.btn, button[type=submit]), .comments form > button { margin-top: 20px; }
+form:not(.board-search):not(.inline-form) > .btn + .btn { margin-left: 8px; }
 
 .pagination { display: flex; flex-wrap: wrap; list-style: none; padding: 0; gap: 6px; margin: 24px 0 0; }
 .page-link { display: block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; background: var(--surface); }
