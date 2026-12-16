@@ -186,6 +186,9 @@ form:has(> .field) > :is(.btn, button) + :is(.btn, button) { margin-left: 8px; }
 .comment-body { white-space: pre-wrap; word-break: break-word; margin: .25rem 0; }
 .comments textarea { width: 100%; box-sizing: border-box; margin-bottom: .5rem; }
 /* 글 상세: 공감 버튼 우측 정렬·소형 버튼, 댓글 머리줄(작성자 볼드·삭제 버튼 한 줄), 등록 버튼 우측, 하단 버튼줄 구분 */
+/* 게시판 머리줄: 제목 왼쪽, 글쓰기 버튼 오른쪽 한 줄 */
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.board-head h1 { margin: 0; }
 .btn-sm { padding: 4px 10px; font-size: .85rem; line-height: 1.4; }
 .post-like { display: flex; justify-content: flex-end; margin: 20px 0 8px; }
 .post-like .inline-form { display: inline-block; margin: 0; }
