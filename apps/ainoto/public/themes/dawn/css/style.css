@@ -26,7 +26,7 @@ h1 + .muted, main > p.muted { font-family: var(--serif); font-size: 16px; color:
 .site-header { background: var(--bg); border-bottom: 1px solid var(--line); }
 .site-header .container { min-height: 68px; }
 .brand { color: var(--text); }
-.brand-default { height: 30px; width: auto; display: block; }
+.brand-default { height: 30px; }
 .site-nav a, .site-nav .link-btn { color: var(--text); text-decoration: none; font-size: 15px; }
 .site-nav a:hover, .site-nav .link-btn:hover { color: var(--accent); }
 .site-nav .link-btn { background: none; border: 0; font: inherit; font-size: 15px; cursor: pointer; }
@@ -73,6 +73,18 @@ td { border-bottom: 1px solid var(--line); }
 main > ul { list-style: none; margin: 0 0 24px; padding: 0; }
 main > ul > li { padding: 12px 0; border-bottom: 1px dotted #cdbb9c; }
 main > ul > li .muted { font-size: 14px; }
+
+/* 홈: 게시판은 카드, 최신글은 점선 리더 + 날짜 스탬프 (#251) */
+main > ul { display: grid; gap: 14px; }
+main > ul > li { background: var(--surface); border: 1px solid var(--line); border-radius: var(--card); box-shadow: var(--shadow); padding: 16px 20px; }
+main > ul > li > a { font-family: var(--serif); font-weight: 600; font-size: 18px; text-decoration: none; }
+.plugin-latest-posts ul { list-style: none; margin: 0; padding: 0; }
+.plugin-latest-posts li { display: flex; align-items: baseline; gap: 10px; padding: 11px 0; }
+.plugin-latest-posts li a { flex: 0 1 auto; min-width: 0; text-decoration: none; color: var(--text); }
+.plugin-latest-posts li a:hover { color: var(--accent); }
+.plugin-latest-posts li::after { content: ""; order: 1; flex: 1 1 24px; border-bottom: 1px dotted #cdbb9c; transform: translateY(-4px); }
+.plugin-latest-posts li .muted { order: 2; font-size: 12.5px; padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); white-space: nowrap; }
+@media (max-width: 640px) { .plugin-latest-posts li { flex-wrap: wrap; } .plugin-latest-posts li::after { display: none; } .plugin-latest-posts li .muted { order: 0; } }
 
 /* 에디터 */
 .tox-tinymce { border: 1px solid var(--line) !important; border-radius: 16px !important; box-shadow: var(--shadow) !important; }

@@ -27,6 +27,8 @@ main:focus { outline: none; }
 
 main.container { padding-top: 24px; padding-bottom: 48px; min-height: 60vh; }
 .brand-logo { max-height: 36px; width: auto; vertical-align: middle; }
+/* 기본 로고(SVG, 고유 크기 없음): 높이 기준 + 원본 비율(294×80) 고정 (#251) */
+.brand-default { height: 30px; width: auto; aspect-ratio: 294 / 80; display: block; }
 .footer-text { margin: 0; white-space: pre-line; }
 .footer-sns { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; }
 .site-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; padding: 20px 0; }

@@ -23,7 +23,7 @@ p.muted { font-size: 14.5px; }
 .site-header { background: #fff; border-bottom: 1px solid var(--line); }
 .site-header .container { min-height: 64px; }
 .brand { color: var(--ink); }
-.brand-default { height: 28px; width: auto; display: block; }
+.brand-default { height: 28px; }
 .site-nav a, .site-nav .link-btn { color: var(--ink); text-decoration: none; font-size: 15px; padding: 8px 2px; }
 .site-nav a:hover, .site-nav .link-btn:hover { color: var(--accent); }
 .site-nav .link-btn { background: none; border: 0; font: inherit; font-size: 15px; cursor: pointer; }
@@ -72,6 +72,13 @@ td { border-bottom: 1px solid var(--line); }
 /* 홈: 게시판 목록을 헤어라인 행으로 */
 main > ul { list-style: none; margin: 0 0 24px; padding: 0; border-top: 1px solid var(--ink); }
 main > ul > li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+
+/* 홈 최신글: 제목 + 메타 한 줄 행, 헤어라인 (#251) */
+.plugin-latest-posts { margin-top: 8px; }
+.plugin-latest-posts ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.plugin-latest-posts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.plugin-latest-posts li a { font-weight: 600; text-decoration: none; }
+.plugin-latest-posts li .muted { font-size: 13px; }
 
 /* 에디터 */
 .tox-tinymce { border: 1px solid var(--field-line) !important; border-radius: 0 !important; box-shadow: none !important; }
