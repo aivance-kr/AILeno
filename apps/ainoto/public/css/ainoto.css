@@ -190,7 +190,7 @@ form:has(> .field) > :is(.btn, button) + :is(.btn, button) { margin-left: 8px; }
 .board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .board-head h1 { margin: 0; }
 .btn-sm { padding: 4px 10px; font-size: .85rem; line-height: 1.4; }
-.post-like { display: flex; justify-content: flex-end; margin: 20px 0 8px; }
+.post-like { display: flex; justify-content: center; margin: 20px 0 8px; }
 .post-like .inline-form { display: inline-block; margin: 0; }
 .comment-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; }
 .comment-head .inline-form { display: inline-flex; margin: 0 0 0 auto; }
