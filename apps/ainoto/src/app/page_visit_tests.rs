@@ -268,10 +268,10 @@ async fn stats_page_title_has_no_body_html() {
         let mut a = admin(&c, &pool).await;
         let r = a.get("/admin/stats").await;
         assert_eq!(r.status, StatusCode::OK);
-        let start = r.body.find("<title>").unwrap();
+        let start = r.body.find("<title>").unwrap() + "<title>".len();
         let end = r.body.find("</title>").unwrap();
         let title = &r.body[start..end];
-        assert!(!title.contains('<') || title == "<title", "title: {title}");
+        assert!(!title.contains('<'), "title: {title}");
         assert!(!title.contains("이탈 페이지"), "title: {title}");
         assert_eq!(r.body.matches("이탈 페이지 (상위 20)").count(), 1);
     })
