@@ -1,0 +1,46 @@
+# AI 작업 노트 (CLAUDE.md에서 분리)
+
+> 배포·제약·위험·검증 훅 상세. 해당 작업 전에 읽는다.
+
+## 5. Production Build and Deployment
+- On release builds (`cargo build --release`), `rust-embed` and `sqlx::migrate!` compress and embed `views/`, `public/` and `migrations/` into the binary.
+- User uploads are written to `public/uploads/` at runtime, so on the server you only need a writable `public/uploads/` directory next to the binary.
+- With `APP_ENV=production`, `AUTO_MIGRATE` defaults to true (migrations run at boot) and startup is refused without `JWT_SECRET`.
+- Dev mode (`debug_assertions`) loads `views/` and `public/` from disk (F5 reflects changes); release embeds them. A new `views/` file needs a new release build.
+
+## 6. Known Constraints (do not assume otherwise)
+- The default session store is the database (`SESSION_DRIVER=database`; the old name `mysql` is still accepted), so sessions survive restarts and multiple instances. `redis` also works across instances (uses `REDIS_URL`); `file` survives restarts but is single-server only; `memory` is for single-instance development only.
+- SSE/WebSocket broadcast is an in-process channel and does not propagate across instances. (Future work: see PRD/TRD.)
+- Jobs are at-least-once (may re-run after restart or lease expiry). Cron runs once per occurrence via a DB lock, but if the running instance dies that occurrence is not re-run.
+- Because of `ainex-core` (private git dependency), building needs read access to `aivance-kr/aivance` even with the feature off. When bumping its rev, update `crates/aileno/tests/guests/ainex-filter/wit/` too.
+- DB backend is chosen at build time by a cargo feature: `mysql` (default; MySQL 8.0 and MariaDB 10.6+, same migrations) or `postgres` (`--no-default-features --features postgres`; framework, `apps/aileno` and AINoto; AINoto's legacy `/api/v1` board API is MySQL-only). One binary supports one DB; `DATABASE_URL`'s scheme must match. Hand-written SQL uses `?` placeholders through `dialect::sql()` and dialect helpers in `crates/aileno/src/dialect.rs`; never write DB-specific SQL outside `dialect`/`cfg`. MySQL migrations live in `migrations/`, PostgreSQL ones in `migrations-postgres/`.
+- Runtime themes (AINoto, #116): uploaded theme views live in `storage/themes/<slug>/views` and assets in `public/uploads/themes/<slug>` on **local disk (or a shared volume)**; multiple instances without a shared volume would not see each other's uploads. The overlay is process-global with a generation counter that invalidates the template env cache; `ThemeSyncFilter` re-syncs the active theme every 5 s. DB tests that touch the overlay must take the exclusive `APP_LOCK` (write) and restore the default overlay.
+- Uploads matching the extension blocklist (html, svg, xml, js, php, ...) return 422. SVG upload is unsupported.
+- Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), original concept `Rust와 PHP 프레임워크 방향성.txt`.
+
+---
+
+## 7. Framework Risks and AI Working Rules
+
+The framework's value is "a narrow path that lets AI write safe, consistent code" (rationale and full table: [`README.md`](README.md)). Follow these so that AI does not amplify the risks.
+
+| Risk | What the AI must do |
+|------|---------------------|
+| **No training data** — AI has no prior knowledge of this framework | Use only the APIs in this document and `.claude/rules/`; do not guess Axum/SQLx/other framework syntax from memory. For an unknown API, read `crates/aileno/src/` or ask the user. When a core API changes, update the `.claude/rules/` documents in the same PR. |
+| **Maintenance burden** — security, sessions, CSRF and uploads are our responsibility | Do not hand-roll new security features; use existing filters and proven crates. Pin security behavior changes with integration tests. Check `cargo audit` before pushing. |
+| **Core bloat** — more features erase the "narrow surface" advantage | Do not add features to `crates/aileno/` on your own. Only when a real service has shown the need, and after telling the user and getting approval before editing. If it can be solved in user code (`src/app/`), solve it there. |
+| **Benefit not yet proven** | Performance and effort comparison with raw Axum will be done separately after features are complete. Until then, do not claim "faster" or "safer" without evidence. |
+| **Single-process limits** — SSE/WS broadcast etc. | For features assuming multiple instances, check the section 6 constraints first and tell the user if they apply. Write queue jobs to be idempotent, and cron jobs to tolerate a missed occurrence. |
+| **One DB per binary** | Keep SQL valid on MySQL 8.0, MariaDB 10.6+ and PostgreSQL (see the DB bullet above and `docs/superpowers/specs/2026-12-10-multi-db-design.md`). Compare emails/tags case-insensitively with `where_eq_ci`. Do not add other DBs without discussing first. |
+| **Relies on AI consistency** | Scaffold with `cargo spark` first, and verify with `cargo check`, `clippy -D warnings` and `cargo test` before finishing. If a convention is violated repeatedly, add a rule to this document. |
+
+---
+
+## 8. Local Verification Hooks and CI
+
+- CI (`.github/workflows/ci.yml`) runs **only on `dev → main` deploy PRs**. Local hooks cover verification before `feature → dev`.
+- Enable once per clone: `git config core.hooksPath .githooks`
+  - `pre-commit`: formats staged `*.rs` with `cargo fmt` and re-stages
+  - `pre-push`: `fmt --check` → confirms wasmtime is not included without the `wasm` feature → `check --release` → tests with the `wasm` features, linted by clippy in the same build (`RUSTC_WORKSPACE_WRAPPER=clippy-driver`, `-D warnings`; without the `wasm32-wasip2` target: `wasm` clippy, then tests without the feature) → `audit` (if installed). Blocks direct pushes to `main`; skipped for docs-only changes
+  - DB integration tests: the hook needs `MYSQL_TEST_DATABASE_URL` and `PG_TEST_DATABASE_URL` from `.githooks/test-db.env` (copy `.githooks/test-db.env.example`; gitignored; a worktree falls back to the main checkout's file; DB names end in `_test`). Without them DB tests would be skipped silently, so the push is blocked. It runs the MySQL tests and the `postgres` feature tests, as CI does
+  - Emergency bypass: `SKIP_HOOKS=1 git push ...`
