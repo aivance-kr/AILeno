@@ -98,6 +98,9 @@ th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: l
 .admin-main form:not(.inline-form):not(.board-search) > :is(.btn, button) + :is(.btn, button) { margin-left: 8px; }
 .admin-main form:not(.inline-form):not(.board-search) > :is(input, select, textarea) + :is(.btn, button),
 .admin-main form:not(.inline-form):not(.board-search) > p + :is(.btn, button) { margin-top: 20px; }
+/* 공개 화면 폼(.field 입력 묶음): 입력 ↔ 버튼, 버튼 ↔ 버튼 간격 (로그인·가입 등) */
+form:has(> .field) > .field + :is(.btn, button) { margin-top: 20px; }
+form:has(> .field) > :is(.btn, button) + :is(.btn, button) { margin-left: 8px; }
 .admin-main fieldset { margin: 16px 0; padding: 12px 16px 16px; border: 1px solid var(--line); border-radius: var(--radius); }
 .admin-main .inline-form { display: inline-block; vertical-align: middle; margin: 2px 6px 2px 0; }
 .admin-main td > .btn { margin: 2px 6px 2px 0; vertical-align: middle; }
