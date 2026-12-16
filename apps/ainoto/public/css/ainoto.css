@@ -27,6 +27,8 @@ main:focus { outline: none; }
 
 main.container { padding-top: 24px; padding-bottom: 48px; min-height: 60vh; }
 .brand-logo { max-height: 36px; width: auto; vertical-align: middle; }
+/* 기본 로고: img height 속성이 없어도 높이 유지 (테마 CSS가 덮어쓸 수 있음) */
+.brand-default { height: 30px; width: auto; }
 .footer-text { margin: 0; white-space: pre-line; }
 .footer-sns { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; }
 .site-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; padding: 20px 0; }
