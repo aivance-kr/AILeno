@@ -185,6 +185,16 @@ form:has(> .field) > :is(.btn, button) + :is(.btn, button) { margin-left: 8px; }
 .comment { border-top: 1px solid #e5e5e5; padding: .5rem 0; }
 .comment-body { white-space: pre-wrap; word-break: break-word; margin: .25rem 0; }
 .comments textarea { width: 100%; box-sizing: border-box; margin-bottom: .5rem; }
+/* 글 상세: 공감 버튼 우측 정렬·소형 버튼, 댓글 머리줄(작성자 볼드·삭제 버튼 한 줄), 등록 버튼 우측, 하단 버튼줄 구분 */
+.btn-sm { padding: 4px 10px; font-size: .85rem; line-height: 1.4; }
+.post-like { display: flex; justify-content: flex-end; margin: 20px 0 8px; }
+.post-like .inline-form { display: inline-block; margin: 0; }
+.comment-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; }
+.comment-head .inline-form { display: inline-flex; margin: 0 0 0 auto; }
+.comment-author { font-weight: 700; }
+.comments > form { margin-top: 12px; }
+.comments > form > .btn { display: block; margin-left: auto; }
+.post-actions { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
 
 /* 글 수정 이력 비교 (#133) */
 .diff { white-space: pre-wrap; word-break: break-all; font-size: 0.85rem; line-height: 1.5; padding: 0.75rem; border: 1px solid #ddd; border-radius: 4px; overflow-x: auto; }
