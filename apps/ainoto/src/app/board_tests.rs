@@ -162,6 +162,153 @@ async fn search_fields_like_escape_and_limits() {
     .await;
 }
 
+/// 검색은 lower() 없이도 대소문자를 무시한다(이슈 #278: MySQL 콜레이션, PostgreSQL ILIKE).
+#[tokio::test]
+async fn search_ignores_case_in_title_content_and_tag() {
+    with_app(|mut c, pool| async move {
+        let u = add_user(&pool, "a@test.dev", "active").await;
+        let b = add_board(&pool, "free", "list", "all", "all").await;
+        add_post(&pool, b, u, "Rust Guide", "본문").await;
+        add_post(&pool, b, u, "제목A", "Hello World").await;
+        let p3 = add_post(&pool, b, u, "제목B", "본문").await;
+        add_tag(&pool, p3, "Axum").await;
+        for (url, want) in [
+            ("/b/free?q=rUST&field=title", "Rust Guide"),
+            ("/b/free?q=WORLD&field=content", "제목A"),
+            ("/b/free?q=aXUM&field=tag", "제목B"),
+            ("/b/free?q=rust", "Rust Guide"),
+            ("/b/free?q=hello", "제목A"),
+            ("/b/free?q=AXUM", "제목B"),
+        ] {
+            let r = c.get(url).await;
+            assert!(r.body.contains(want), "{url}: {}", r.body);
+        }
+    })
+    .await;
+}
+
+/// 건수는 COUNT 를 건너뛰어도 정확하다(이슈 #278). 마지막 페이지·끝을 넘은 페이지·결과 0건.
+#[tokio::test]
+async fn search_total_is_exact_without_count_query() {
+    use crate::app::services::board_search::search;
+    use crate::app::services::board_url::ListQuery;
+    use crate::app::services::policy::Viewer;
+    with_app(|_c, pool| async move {
+        let u = add_user(&pool, "a@test.dev", "active").await;
+        let b = add_board(&pool, "free", "list", "all", "all").await;
+        for i in 0..5 {
+            add_post(&pool, b, u, &format!("찾기{i}"), "본문").await;
+        }
+        add_post(&pool, b, u, "다른글", "본문").await;
+        // (검색어, 페이지, 기대 건수, 기대 목록 수) — per_page = 2
+        for (q, page, total, len) in [
+            ("찾기", "1", 5, 2),
+            ("찾기", "2", 5, 2),
+            ("찾기", "3", 5, 1),
+            ("찾기", "4", 5, 0),
+            ("찾기", "99", 5, 0),
+            ("없는말", "1", 0, 0),
+            ("", "1", 6, 2),
+            ("", "3", 6, 2),
+            ("", "4", 6, 0),
+        ] {
+            let lq = ListQuery::parse(Some(q), None, Some(page));
+            let (items, t) = search(&pool, b, &lq, 2, Viewer::Guest, false)
+                .await
+                .unwrap();
+            assert_eq!((t, items.len()), (total, len), "q={q} page={page}");
+        }
+    })
+    .await;
+}
+
+/// 전문 인덱스(이슈 #279) 경로도 LIKE 와 같은 결과를 낸다.
+/// 불용어 글자가 든 영어 단어, 띄어쓰기, 한 글자·기호 검색어, 필드별·태그 합치기, 비밀글 제외.
+#[tokio::test]
+async fn search_index_path_matches_like_semantics() {
+    use crate::app::services::board_search::{search, text_index_for_test};
+    use crate::app::services::board_url::ListQuery;
+    use crate::app::services::policy::Viewer;
+    with_app(|_c, pool| async move {
+        // MySQL 8 은 FULLTEXT ngram, PostgreSQL 은 trigram. MariaDB 는 인덱스 없이 LIKE.
+        let idx = text_index_for_test(&pool).await;
+        #[cfg(feature = "postgres")]
+        assert_eq!(idx, "trigram");
+        #[cfg(not(feature = "postgres"))]
+        {
+            let v: String = crate::framework::dialect::query_scalar("SELECT VERSION()")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let want = if v.contains("MariaDB") {
+                "none"
+            } else {
+                "fulltext"
+            };
+            assert_eq!(idx, want, "{v}");
+        }
+
+        let u = add_user(&pool, "a@test.dev", "active").await;
+        let m = add_user(&pool, "m@test.dev", "active").await;
+        let b = add_board(&pool, "free", "list", "all", "all").await;
+        add_post(&pool, b, u, "Big Data 입문", "<p>about the platform</p>").await;
+        add_post(&pool, b, u, "알파벳 공부", "<p>C++ 와 Rust</p>").await;
+        let t = add_post(&pool, b, u, "태그만", "본문").await;
+        add_tag(&pool, t, "데이터").await;
+        let s = add_post(&pool, b, m, "비밀 데이터 글", "본문").await;
+        sqlx::query(&crate::framework::dialect::sql(
+            "UPDATE posts SET is_secret = TRUE WHERE id = ?",
+        ))
+        .bind(s)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // (검색어, 필드, 열람자, 기대 제목 목록 — 최신순)
+        let guest = Viewer::Guest;
+        let owner = Viewer::Member(m);
+        for (q, field, viewer, want) in [
+            ("data", "all", guest, vec!["Big Data 입문"]),
+            ("DATA", "title", guest, vec!["Big Data 입문"]),
+            ("about", "content", guest, vec!["Big Data 입문"]),
+            ("big data", "all", guest, vec!["Big Data 입문"]),
+            ("a platform", "content", guest, vec![]),
+            ("the platform", "content", guest, vec!["Big Data 입문"]),
+            ("알파", "title", guest, vec!["알파벳 공부"]),
+            ("알파", "content", guest, vec![]),
+            ("C++", "all", guest, vec!["알파벳 공부"]),
+            ("공", "all", guest, vec!["알파벳 공부"]),
+            ("데이터", "all", guest, vec!["태그만"]),
+            ("데이터", "all", owner, vec!["비밀 데이터 글", "태그만"]),
+            ("데이터", "title", owner, vec!["비밀 데이터 글"]),
+            ("platform", "title", guest, vec![]),
+            ("zzznone", "all", guest, vec![]),
+        ] {
+            let lq = ListQuery::parse(Some(q), Some(field), None);
+            let (items, total) = search(&pool, b, &lq, 10, viewer, false).await.unwrap();
+            let got: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+            assert_eq!(got, want, "q={q} field={field}");
+            assert_eq!(total, want.len() as i64, "q={q} field={field}");
+        }
+
+        // 건수가 한 페이지를 넘으면 COUNT 경로도 같은 조건을 쓴다(전체 필드 = 본문 ∪ 태그).
+        for i in 0..3 {
+            let p = add_post(&pool, b, u, &format!("오메가 {i}"), "본문").await;
+            add_tag(&pool, p, "오메가").await;
+        }
+        let tagged = add_post(&pool, b, u, "태그로만", "본문").await;
+        add_tag(&pool, tagged, "오메가").await;
+        let lq = ListQuery::parse(Some("오메가"), Some("all"), None);
+        let (items, total) = search(&pool, b, &lq, 2, guest, false).await.unwrap();
+        assert_eq!((items.len(), total), (2, 4));
+        let lq = ListQuery::parse(Some("오메가"), Some("all"), Some("2"));
+        let (items, total) = search(&pool, b, &lq, 2, guest, false).await.unwrap();
+        let got: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!((got, total), (vec!["오메가 1", "오메가 0"], 4));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn all_skins_render() {
     with_app(|mut c, pool| async move {
