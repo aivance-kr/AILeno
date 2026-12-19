@@ -240,7 +240,7 @@ Themes swap templates and static assets at runtime without a restart. The overla
 - `asset_base()` returns `""` when there is no overlay. `overlay_source(name)` returns the overlay source or `None`. Names are normalized first (`.` and empty segments dropped), then `admin/*`, `layouts/admin.html`, absolute paths and `..` are rejected, so admin templates are **never** themed.
 - `is_active()` / `asset_rev()` report overlay state. `Ctx::view` falls back once to an overlay-free env (`AppState::base_jinja_env()`, warn log) when a themed template fails to load or render, so a broken theme never takes the site down.
 - Template function `theme_asset("css/style.css")` = `asset_base()` + path (see `.claude/rules/views.md`).
-- App side (`apps/ainoto`): `services::theme` (`validate_zip`, `install`, `activate`, `delete`, `list`, `find`, `apply_active`) keeps one active theme in the `themes` table; `apply_active(&pool)` reads the active row and calls `set_overlay`. Call it once at boot (then `filters::theme_sync::mark_synced()`).
+- App side (AINoto repo): `services::theme` (`validate_zip`, `install`, `activate`, `delete`, `list`, `find`, `apply_active`) keeps one active theme in the `themes` table; `apply_active(&pool)` reads the active row and calls `set_overlay`. Call it once at boot (then `filters::theme_sync::mark_synced()`).
 - `ThemeSyncFilter::with_db(app.db_handle())` is a global filter that re-syncs at most every 5 s (2 s timeout, skips `/public/`, failure only warns) so other instances follow an activation.
 - Tests that change the overlay must hold the exclusive `APP_LOCK` write guard (the overlay is global); other DB tests take the read guard.
 

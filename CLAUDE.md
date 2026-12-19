@@ -22,7 +22,7 @@ When implementing new features, **use only the framework APIs and architecture p
 ## 2. Directory Layout and `cargo spark` CLI
 
 ```text
-├── Cargo.toml               # workspace: crates/aileno (framework lib), apps/aileno (reference app), apps/ainoto (board engine)
+├── Cargo.toml               # workspace: crates/aileno (framework lib), apps/aileno (reference app)
 ├── docs/                    # PRD.md, TRD.md
 ├── crates/aileno/           # framework crate (avoid modifying)
 │   ├── src/                 # core engine + spark CLI (cli.rs) + resources.rs (app-injected embeds)
@@ -44,7 +44,7 @@ When implementing new features, **use only the framework APIs and architecture p
             └── database/seeds/  # seeders (the CLI uses the [MODULES]/[MATCHES] markers in mod.rs; do not remove them)
 ```
 
-AINoto (`apps/ainoto`) is managed in this workspace until both it and AILeno are complete; then it is split out to `aivance-kr/AINoto`.
+AINoto (board engine) lives in its own repo: [https://github.com/aivance-kr/AINoto](https://github.com/aivance-kr/AINoto). It depends on the `aileno` crate.
 
 ### Common CLI commands (run from the app folder, e.g. `apps/aileno`)
 - `cargo spark serve [--watch]` : dev server (`--watch` needs cargo-watch)

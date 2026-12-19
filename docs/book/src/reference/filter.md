@@ -101,4 +101,4 @@ WASM_FILTER_DIR=plugins WASM_DEMO_TOKEN=demo-token cargo run --features wasm
 curl -H "Authorization: Bearer demo-token" http://127.0.0.1:3000/api/wasm/me
 ```
 
-> `ainex-core` 는 비공개 git 의존성입니다. cargo 는 feature 를 꺼도 소스를 해석하므로 빌드하는 모든 환경에 `aivance-kr/aivance` 읽기 권한이 필요합니다(`gh auth setup-git`). CI 는 `AINEX_READ_TOKEN` secret 을 씁니다.
+> Wasm 플러그인 런타임 `ainex-core` 는 이 저장소의 `crates/ainex-core` 에 들어 있어 별도 권한 없이 빌드됩니다.

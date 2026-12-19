@@ -3,12 +3,12 @@
 Cargo 워크스페이스입니다. 프레임워크(`crates/aileno`)와 그 위에서 만든 앱(`apps/*`)을 한 저장소에서 관리합니다.
 
 ```text
-├── Cargo.toml               # 워크스페이스 (members: crates/aileno, apps/aileno, apps/ainoto)
+├── Cargo.toml               # 워크스페이스 (members: crates/aileno, apps/aileno)
 ├── docs/                    # PRD, TRD, 문서 사이트(book)
 ├── crates/aileno/           # 프레임워크 crate (수정 지양)
 │   ├── src/                 # 코어 엔진 + spark CLI (cli.rs)
 │   └── stubs/               # spark 생성기 템플릿
-└── apps/<앱>/               # aileno(기준 앱), ainoto(게시판 엔진)
+└── apps/<앱>/               # aileno(기준 앱)
     ├── .env / .env.example  # 환경변수 (.env는 gitignore)
     ├── migrations/          # SQLx 마이그레이션 (릴리즈 빌드에 내장)
     ├── public/              # 정적 파일, uploads/
@@ -21,7 +21,7 @@ Cargo 워크스페이스입니다. 프레임워크(`crates/aileno`)와 그 위�
 
 `crates/aileno/`는 사용자 코드가 아닙니다. 기능이 부족하면 앱의 `src/app/`에서 해결하거나 먼저 논의하세요.
 **앱 명령(`cargo spark ...`, `cargo run`)은 해당 앱 폴더(예: `apps/aileno`)에서 실행합니다.** `.env`, `views/`, `migrations/` 가 그 폴더 기준이기 때문입니다.
-AINoto 는 AILeno 와 함께 관리하다가 둘 다 완성되어 공개할 시점에 `aivance-kr/AINoto` 저장소로 분리합니다.
+게시판 엔진 AINoto 는 별도 저장소 [aivance-kr/AINoto](https://github.com/aivance-kr/AINoto)에서 관리합니다.
 
 ## spark CLI
 
