@@ -20,11 +20,13 @@ pub async fn index(ctx: Ctx) -> AppResult {
 | 문서 | 내용 |
 |------|------|
 | [**사용 설명서 (mdBook)**](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/SUMMARY.md) | 전체 목차 |
+| [빈 프로젝트에서 직접 설치하기](#빈-프로젝트에서-직접-설치하기) | crates.io 의 `aileno` 로 새 앱 만들기 (이 문서) |
 | [설치와 첫 실행](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/guide/getting-started.md) | 요구사항, DB 준비, 첫 실행 |
 | [프로젝트 구조와 spark CLI](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/guide/structure.md) | 폴더 구조, `cargo spark` 명령 |
 | [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md) | 로그인·글쓰기·목록·상세를 처음부터 |
 | API 레퍼런스 | [Ctx](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/ctx.md) · [Model·쿼리 빌더](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/model.md) · [검증](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/validation.md) · [라우팅·필터](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/filter.md) · [세션](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/session.md) · [캐시](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/cache.md) · [큐·크론](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/queue.md) · [REST·JWT](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/api-jwt.md) · [SSE·WebSocket](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/realtime.md) · [설정(.env)](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/config.md) |
 | [배포 가이드](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/deployment.md) | 릴리즈 빌드, 환경변수, 프록시, 다중 인스턴스 |
+| [실전 예제: AINoto](https://github.com/aivance-kr/AINoto) | aileno 로 만든 게시판 엔진 전체 소스 |
 | [CI4와 성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md) | 같은 게시판 API의 처리량·지연 측정 |
 | [Rust API 문서 (docs.rs)](https://docs.rs/aileno) | 타입·함수 시그니처 |
 | [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md) | 버전 정책과 변경 내역 |
@@ -98,7 +100,7 @@ fn routes(app: App, config: &AppConfig) -> App {
 
 ## 시작하기
 
-aileno 는 라이브러리 crate 이지만, 뷰·정적 파일·마이그레이션을 앱 바이너리에 내장하고 `cargo spark` CLI 를 앱이 실행하는 구조라서 **기준 앱(`apps/aileno`)을 템플릿으로 시작하는 것을 권장합니다.**
+aileno 는 라이브러리 crate 이지만, 뷰·정적 파일·마이그레이션을 앱 바이너리에 내장하고 `cargo spark` CLI 를 앱이 실행하는 구조라서 **기준 앱(`apps/aileno`)을 템플릿으로 시작하는 것을 권장합니다.** 빈 프로젝트에서 시작하려면 아래 [빈 프로젝트에서 직접 설치하기](#빈-프로젝트에서-직접-설치하기)를 따르세요.
 
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git && cd AILeno/apps/aileno
@@ -116,19 +118,184 @@ cargo spark make:resource Post  # 모델·CRUD 컨트롤러·뷰·마이그레�
 
 다음은 [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md)을 따라 해 보세요.
 
-### 직접 의존성으로 추가할 때
+### 빈 프로젝트에서 직접 설치하기
+
+crates.io 의 `aileno` 만으로 새 앱을 만드는 절차입니다. 아래 파일을 그대로 만들면 `cargo spark serve` 까지 동작합니다.
+
+**1. 프로젝트 생성**
+
+```bash
+cargo new myapp && cd myapp
+mkdir -p .cargo src/app/{controllers,models,filters,jobs} views/layouts public migrations
+touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
+```
+
+`src/app/` 아래 폴더와 `mod.rs` 는 `cargo spark make:*` 생성기가 파일을 만들고 모듈을 등록하는 곳이라 비어 있어도 있어야 합니다. `migrations/` 도 비어 있어도 됩니다. 세션·작업 큐 테이블은 프레임워크가 직접 만듭니다.
+
+**2. `Cargo.toml` 의존성**
 
 ```toml
 [dependencies]
-aileno = "0.1"                                                   # MySQL/MariaDB (기본)
-# aileno = { version = "0.1", default-features = false, features = ["postgres"] }
+aileno = "0.1"
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "migrate"] }
+minijinja = "2"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
 ```
 
-앱 쪽에서 해야 할 일은 다음 세 가지이며, 기준 앱의 파일을 그대로 참고하면 됩니다.
+PostgreSQL 을 쓰려면 위의 두 줄을 아래처럼 바꿉니다.
 
-1. [`src/resources.rs`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/src/resources.rs) — `rust-embed`로 `views/`·`public/`, `sqlx::migrate!`로 마이그레이션을 내장해 `aileno::resources::register()`에 넘깁니다.
-2. [`src/main.rs`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/src/main.rs) — `routes()`를 정의하고 `aileno::cli::handle_cli(routes, ..)`로 서버와 CLI를 함께 시작합니다. 생성기가 만드는 코드는 `crate::framework::..` 경로를 쓰므로 `pub use aileno as framework;`를 둡니다.
-3. [`.cargo/config.toml`](https://github.com/aivance-kr/AILeno/blob/main/.cargo/config.toml) — `spark = "run --"` 별칭을 추가하면 `cargo spark ...`를 쓸 수 있습니다.
+```toml
+aileno = { version = "0.1", default-features = false, features = ["postgres"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "migrate"] }
+```
+
+**3. `.cargo/config.toml`**: `cargo spark` 별칭
+
+```toml
+[alias]
+spark = "run --"
+```
+
+**4. `build.rs`**: 마이그레이션 파일이 바뀌면 다시 내장
+
+```rust
+fn main() {
+    println!("cargo:rerun-if-changed=migrations");
+}
+```
+
+**5. `src/resources.rs`**: 뷰·정적 파일·마이그레이션을 바이너리에 내장해 프레임워크에 등록
+
+디버그 빌드는 디스크에서 읽으므로 F5 로 바로 반영되고, 릴리즈 빌드는 내장된 것을 씁니다.
+
+```rust
+use aileno::resources::{self, Resources};
+use rust_embed::RustEmbed;
+use sqlx::migrate::Migrator;
+
+#[derive(RustEmbed)]
+#[folder = "views/"]
+struct Views;
+
+#[derive(RustEmbed)]
+#[folder = "public/"]
+struct Public;
+
+static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+pub fn register() {
+    resources::register(Resources {
+        view: |name| Views::get(name).map(|f| f.data),
+        public: |path| Public::get(path).map(|f| f.data),
+        migrator: &MIGRATOR,
+        seeder: None, // 시더를 쓰려면 기준 앱의 src/app/database/seeds 구성을 참고
+    });
+}
+```
+
+**6. `src/app/mod.rs`**
+
+```rust
+pub mod controllers;
+pub mod filters;
+pub mod jobs;
+pub mod models;
+```
+
+**7. `src/main.rs`**: 라우트 등록과 서버·CLI 진입점
+
+```rust
+mod app;
+mod resources;
+
+// spark 생성기가 만드는 코드는 crate::framework::.. 경로를 쓴다
+pub use aileno as framework;
+
+use framework::{
+    config::AppConfig,
+    core::{App, AppResult, Ctx, Filter},
+    csrf::CsrfFilter,
+    observability,
+};
+use minijinja::context;
+
+async fn home(ctx: Ctx) -> AppResult {
+    ctx.view("home.html", context! { title => "Hello aileno" })
+}
+
+/// 라우트·필터 등록. 서버와 `cargo spark routes` 가 함께 쓰므로 부수효과는 넣지 않는다
+fn routes(app: App, _config: &AppConfig) -> App {
+    app.global_filter(CsrfFilter::boxed()).get("/", home)
+}
+
+#[tokio::main]
+async fn main() {
+    resources::register();
+    aileno::cli::handle_cli(routes, || async {
+        let config = AppConfig::init();
+        observability::init_logging(config);
+        let app = match App::from_config(config).await {
+            Ok(app) => app,
+            Err(e) => {
+                tracing::error!(error = %e, "초기화 실패 (DB 연결 확인)");
+                std::process::exit(1);
+            }
+        };
+        routes(app, config).run(&config.bind_addr()).await;
+    })
+    .await;
+}
+```
+
+**8. 뷰**: `views/layouts/base.html`, `views/home.html`
+
+```html
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>{% block title %}{% endblock %}</title></head>
+<body>{% block content %}{% endblock %}</body>
+</html>
+```
+
+```html
+{% extends "layouts/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}<h1>{{ title }}</h1>{% endblock %}
+```
+
+**9. `.env` 와 실행**
+
+```bash
+echo 'DATABASE_URL=mysql://root:password@127.0.0.1:3306/myapp' > .env   # .env 는 커밋하지 않는다
+cargo spark migrate
+cargo spark serve        # http://127.0.0.1:3000
+```
+
+나머지 설정 키는 [설정 문서](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/config.md)와 기준 앱의 [`.env.example`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/.env.example)을 보세요. 이제 `cargo spark make:controller Post` 처럼 생성기로 기능을 추가하고, 출력된 라우트를 `routes()` 에 붙이면 됩니다.
+
+## 실전 예제: AINoto
+
+**[AINoto](https://github.com/aivance-kr/AINoto)** 는 aileno 위에서 만든 SSR 커뮤니티 게시판 엔진입니다. aileno 로 실제 서비스를 어떻게 만드는지 보여 주는 가장 큰 예제이고, 뷰·CSS·마이그레이션을 실행 파일에 담아 바이너리 하나로 배포합니다.
+
+| 기능 | 내용 |
+|------|------|
+| 게시판 | 다중 게시판, 게시판별 읽기·쓰기·댓글 권한, 목록 스킨 4종, 태그·시리즈·공지·비밀글·예약 발행·수정 이력·검색 |
+| 회원 | 이메일 인증 가입, 비밀번호 재설정, 소셜 로그인(Google·네이버·카카오) |
+| 운영자 | 게시판·회원·미디어·메뉴·배너 관리, 방문 통계, 활동 로그, 휴지통, 2단계 인증(TOTP), 백업 |
+| 보안·확장 | 댓글 승인, 금칙어, IP 차단, HTML 정화, 테마·플러그인·웹훅, SEO(사이트맵·RSS·OG 이미지) |
+
+aileno 의 기능이 실제로 어떻게 쓰이는지 볼 때 참고하세요.
+
+- **구조:** `cargo spark` 생성기로 만든 controllers / models / filters / jobs 구성
+- **API 이식:** CI4 게시판 API 를 aileno 로 옮긴 [`board_api.rs`](https://github.com/aivance-kr/AINoto/blob/dev/src/app/controllers/board_api.rs). 위 [성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md)의 측정 대상입니다.
+- **DB 지원:** MySQL·PostgreSQL 두 빌드를 함께 지원하는 마이그레이션 구성(`migrations/`, `migrations-postgres/`)
+
+AINoto 는 별도 저장소에서 관리하며 `aileno` crate 에 의존합니다. 실행 방법은 [AINoto README](https://github.com/aivance-kr/AINoto#readme)를 보세요.
 
 ## Feature 플래그
 
@@ -152,7 +319,7 @@ DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL
 ## 링크
 
 - 저장소: <https://github.com/aivance-kr/AILeno>
-- AINoto (aileno 기반 게시판 엔진): <https://github.com/aivance-kr/AINoto>
+- AINoto (aileno 기반 게시판 엔진, 실전 예제): <https://github.com/aivance-kr/AINoto>
 - 이슈: <https://github.com/aivance-kr/AILeno/issues>
 
 ## 라이선스
