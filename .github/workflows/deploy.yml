@@ -30,26 +30,16 @@ jobs:
       # 러너가 컨테이너인 경우에도 동작하도록 볼륨 마운트 대신 docker cp 를 쓴다.
       # bookworm(glibc 2.36)에서 빌드한 바이너리는 서버(glibc 2.39)에서 실행된다.
       - name: 릴리즈 빌드
-        env:
-          AINEX_READ_TOKEN: ${{ secrets.AINEX_READ_TOKEN }}
         run: |
           set -euo pipefail
-          [ -n "$AINEX_READ_TOKEN" ] || { echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1; }
           name="aileno-build-${{ github.run_id }}-${{ github.run_attempt }}"
           trap 'docker rm -f "$name" "$name-docs" >/dev/null 2>&1 || true; rm -rf docs-out' EXIT
           # 다른 잡이 오염시킬 수 있는 캐시 볼륨은 쓰지 않는다(매번 전체 빌드)
           docker create --name "$name" -w /src rust:1-bookworm sleep 3600 >/dev/null
           docker start "$name" >/dev/null
           git archive HEAD | docker cp - "$name:/src"
-          # 토큰은 소스를 받는 동안만 쓰고, 의존성의 빌드 스크립트가 도는 컴파일에는 넘기지 않는다
-          docker exec -e AINEX_READ_TOKEN -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
-            -e GIT_CONFIG_GLOBAL=/tmp/gitconfig "$name" bash -c '
-            set -euo pipefail
-            git config --global "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" "https://github.com/aivance-kr/aivance"
-            cargo fetch --locked
-            rm -f "$GIT_CONFIG_GLOBAL"'
           # 문서 사이트(/docs)는 별도 컨테이너에서 만든다. mdbook 의존성의 빌드 스크립트가
-          # 토큰을 받는 컨테이너에 흔적을 남기지 못하게 하고, 결과물만 옮긴다.
+          # 빌드 컨테이너와 분리하고, 결과물만 옮긴다.
           docker create --name "$name-docs" -w /src rust:1-bookworm sleep 3600 >/dev/null
           docker start "$name-docs" >/dev/null
           git archive HEAD docs | docker cp - "$name-docs:/src"

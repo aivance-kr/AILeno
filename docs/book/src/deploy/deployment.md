@@ -36,7 +36,7 @@ FORCE_HTTPS_HOSTS=example.com
 
 `main` 에 push 되면 `.github/workflows/deploy.yml` 이 러너의 `rust:1-bookworm` 컨테이너에서 릴리즈 빌드해 바이너리를 서버의 `~/AILeno/incoming/` 으로 보냅니다. 이어서 `~/AILeno` 를 같은 커밋으로 맞추고 `deploy/deploy.sh`(바이너리 교체 → 재시작 → `/readyz` 확인)를 실행합니다. 서버에서는 컴파일하지 않습니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
 
-저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`, `AINEX_READ_TOKEN`.
+저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`.
 
 ### 러너 리소스 제한
 
