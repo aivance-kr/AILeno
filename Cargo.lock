@@ -81,8 +81,6 @@ dependencies = [
 name = "aileno"
 version = "0.1.0"
 dependencies = [
- "ainex-core",
- "anyhow",
  "argon2",
  "async-trait",
  "axum",
@@ -120,6 +118,7 @@ name = "aileno-app"
 version = "0.1.0"
 dependencies = [
  "aileno",
+ "aileno-wasm",
  "ainex-core",
  "chrono",
  "minijinja",
@@ -128,6 +127,23 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "aileno-wasm"
+version = "0.1.0"
+dependencies = [
+ "aileno",
+ "ainex-core",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tower",
  "tracing",
 ]
 
@@ -153,6 +169,7 @@ dependencies = [
  "ab_glyph",
  "aes-gcm",
  "aileno",
+ "aileno-wasm",
  "ammonia",
  "argon2",
  "async-trait",

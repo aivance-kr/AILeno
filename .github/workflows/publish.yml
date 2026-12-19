@@ -1,0 +1,19 @@
+name: publish
+
+# v* 태그 푸시 시 crates.io 게시. 시크릿 CARGO_REGISTRY_TOKEN 필요 (repo 시크릿).
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+jobs:
+  publish:
+    runs-on: [self-hosted, Linux, X64, docker]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 태그와 crate 버전 일치 확인
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json;print([p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="aileno"][0])')
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != crate v$v"; exit 1; }
+      - run: cargo publish -p aileno
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

@@ -1,4 +1,4 @@
-//! ai-Nex Wasm 필터 (`wasm` feature). 인증·접근 정책을 `.wasm` 플러그인으로 실행하고,
+//! ai-Nex Wasm 필터. 인증·접근 정책을 `.wasm` 플러그인으로 실행하고,
 //! 파일을 바꾸면 재시작 없이 반영한다.
 //!
 //! ```ignore
@@ -9,7 +9,7 @@
 //! 플러그인 디렉터리에 쓸 수 있으면 인증을 우회할 수 있으므로 배포 계정만 쓰게 한다.
 //! 디렉터리가 비어 있으면 모든 요청이 통과한다. 반드시 있어야 하는 파일은 `Options::required` 에 적는다.
 
-use crate::{
+use aileno::{
     core::{AppSession, Filter},
     rate_limit::client_ip,
 };
@@ -253,7 +253,7 @@ fn plugin_response(plugin: &str, res: waf::ainex::plugin::types::Response) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use aileno::{
         config::AppConfig,
         core::{App, AppResult, Ctx, Filter},
     };
@@ -343,9 +343,9 @@ mod tests {
 
     fn router(filter: Arc<WasmFilter>) -> Router {
         // DB를 쓰지 않으므로 연결하지 않는 lazy 풀로 충분하다
-        let pool = PoolOptions::<crate::db::Db>::new()
+        let pool = PoolOptions::<aileno::db::Db>::new()
             .connect_lazy(
-                &crate::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
+                &aileno::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
             )
             .unwrap();
         App::with_pool(AppConfig::get(), pool)
@@ -546,7 +546,7 @@ mod tests {
             .unwrap();
 
         let res = filter
-            .before(&mut req, &crate::core::AppSession::for_test())
+            .before(&mut req, &aileno::core::AppSession::for_test())
             .await
             .unwrap_err();
         let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();

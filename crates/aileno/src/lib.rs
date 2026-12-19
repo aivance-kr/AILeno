@@ -33,8 +33,6 @@ pub mod theme;
 pub mod upload;
 pub mod validation;
 pub mod view_globals;
-#[cfg(feature = "wasm")]
-pub mod wasm_filter;
 pub mod worker;
 
 #[cfg(test)]
