@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 description = "Rust 속도 + CI4 감성의 초경량 풀스택 웹 프레임워크"
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/aileno"
+keywords = ["web", "framework", "axum", "ci4", "mvc"]
+categories = ["web-programming", "web-programming::http-server"]
+# 게시물에는 소스·stub·README·CHANGELOG 만 담는다 (public/ 업로드 폴더, target/ 제외)
+include = ["src/**", "stubs/**", "Cargo.toml", "README.md", "CHANGELOG.md"]
 
 [dependencies]
 axum = { version = "0.7", features = ["multipart", "ws"] }
