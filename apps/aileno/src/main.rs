@@ -23,8 +23,8 @@ async fn home(ctx: Ctx) -> AppResult {
 /// 플러그인은 ai-Nex 의 bearer-auth 예제를 `10_auth.wasm` 이름으로 넣는다.
 #[cfg(feature = "wasm")]
 fn wasm_example(app: App, config: &AppConfig) -> App {
+    use aileno_wasm::WasmFilter;
     use ainex_core::{MemoryStore, Values};
-    use framework::wasm_filter::WasmFilter;
     use std::{collections::HashMap, sync::Arc};
 
     const PLUGIN: &str = "10_auth.wasm";

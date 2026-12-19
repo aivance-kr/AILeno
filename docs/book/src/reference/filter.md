@@ -75,7 +75,7 @@ throttle.clear(&email, &ctx.ip).await;
 인증·접근 정책을 [ai-Nex](https://github.com/aivance-kr/aivance/tree/dev/ainex) `http-filter` 플러그인(`.wasm`)으로 실행합니다. 파일을 바꾸면 재시작 없이 반영됩니다. `wasm` feature 로만 컴파일됩니다(Rust 1.97 이상).
 
 ```rust
-use crate::framework::wasm_filter::WasmFilter;
+use aileno_wasm::WasmFilter; // 앱 Cargo.toml 에 aileno-wasm 의존 추가
 use std::sync::Arc;
 
 let mut options = WasmFilter::options("plugins");

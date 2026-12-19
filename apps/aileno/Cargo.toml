@@ -20,10 +20,11 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "chrono", "json", "migrat
 rust-embed = "8"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+aileno-wasm = { path = "../../crates/aileno-wasm", optional = true }
 ainex-core = { git = "https://github.com/aivance-kr/aivance", rev = "6016f3d422412c733a8aa37d332684420cbedbb8", optional = true }
 
 [features]
 default = ["mysql"]
 mysql = ["aileno/mysql", "sqlx/mysql"]
 postgres = ["aileno/postgres", "sqlx/postgres"]
-wasm = ["aileno/wasm", "dep:ainex-core"]
+wasm = ["dep:aileno-wasm", "dep:ainex-core"]

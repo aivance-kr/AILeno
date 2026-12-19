@@ -156,8 +156,8 @@ pub struct AppSession {
 }
 
 impl AppSession {
-    /// 필터 단위 테스트용 빈 세션
-    #[cfg(test)]
+    /// 필터 단위 테스트용 빈 세션 (`aileno-wasm` 등 외부 crate 테스트도 쓴다)
+    #[doc(hidden)]
     pub fn for_test() -> Self {
         Self {
             inner: Session::new(None, Arc::new(MemoryStore::default()), None),
