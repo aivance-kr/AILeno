@@ -1,0 +1,29 @@
+[package]
+name = "aileno-wasm"
+version.workspace = true
+edition.workspace = true
+description = "AILeno 용 ai-Nex Wasm 필터·위젯 (wasmtime 포함, Rust 1.97+)"
+license.workspace = true
+publish = false
+
+[dependencies]
+aileno = { path = "../aileno", default-features = false }
+# 비공개 저장소라 소스 해석에 읽기 권한이 필요하다
+ainex-core = { git = "https://github.com/aivance-kr/aivance", rev = "6016f3d422412c733a8aa37d332684420cbedbb8" }
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.7"
+tracing = "0.1"
+
+[features]
+# DB 백엔드는 aileno 와 맞춰야 한다 (테스트의 더미 풀 URL 이 사용)
+default = ["mysql"]
+mysql = ["aileno/mysql"]
+postgres = ["aileno/postgres"]
+
+[dev-dependencies]
+sqlx = { version = "0.8", features = ["runtime-tokio"] }
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
+sha2 = "0.10"
