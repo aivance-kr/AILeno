@@ -6,8 +6,6 @@
 
 ## [Unreleased]
 
-### Added
-- crates.io 게시 준비 (메타데이터, `include` 범위, CHANGELOG)
-
-## [0.1.0]
+## [0.1.0] - 2026-12-19
 - 최초 버전
+- crates.io 게시 준비 (메타데이터, `include` 범위, CHANGELOG)
