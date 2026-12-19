@@ -9,6 +9,8 @@ default-members = ["crates/aileno", "apps/aileno", "apps/ainoto"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/aivance-kr/AILeno"
+rust-version = "1.89"
 
 # 테스트(dev 프로필)에서 argon2 해시가 최적화 없이 돌면 로그인·가입 테스트가 CPU 를 다 쓴다.
 # 해시 의존성만 최적화한다(ainoto 테스트 35s → 11s). release 와 우리 코드의 빌드 속도는 그대로다.
