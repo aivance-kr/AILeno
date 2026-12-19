@@ -1,9 +1,9 @@
 # AILeno 워크스페이스. 프레임워크(crates/aileno)와 그 위에서 만든 앱(apps/*)을 함께 관리한다.
-# AINoto 는 완성되어 공개할 시점에 aivance-kr/AINoto 저장소로 분리한다.
+# AINoto 는 aivance-kr/AINoto 저장소로 분리되었다.
 [workspace]
 resolver = "2"
-members = ["crates/aileno", "crates/aileno-wasm", "apps/aileno", "apps/ainoto"]
-default-members = ["crates/aileno", "apps/aileno", "apps/ainoto"]
+members = ["crates/aileno", "crates/aileno-wasm", "apps/aileno"]
+default-members = ["crates/aileno", "apps/aileno"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,7 +13,7 @@ repository = "https://github.com/aivance-kr/AILeno"
 rust-version = "1.89"
 
 # 테스트(dev 프로필)에서 argon2 해시가 최적화 없이 돌면 로그인·가입 테스트가 CPU 를 다 쓴다.
-# 해시 의존성만 최적화한다(ainoto 테스트 35s → 11s). release 와 우리 코드의 빌드 속도는 그대로다.
+# 해시 의존성만 최적화한다(테스트 35s → 11s). release 와 우리 코드의 빌드 속도는 그대로다.
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]

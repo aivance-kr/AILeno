@@ -59,19 +59,19 @@ cargo check --release
 clippy_driver="$(rustup which clippy-driver)"
 if rustup target list --installed | grep -qx wasm32-wasip2; then
   echo "[pre-push] cargo test + clippy (wasm feature)"
-  TEST_DATABASE_URL="$MYSQL_TEST_DATABASE_URL" RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+  TEST_DATABASE_URL="$MYSQL_TEST_DATABASE_URL" RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --workspace --all-targets --features aileno-app/wasm
 else
   echo "[pre-push] wasm32-wasip2 없음 → wasm 테스트 생략, clippy 만 (rustup target add wasm32-wasip2)"
-  cargo clippy --workspace --all-targets --features aileno-app/wasm,ainoto/wasm
+  cargo clippy --workspace --all-targets --features aileno-app/wasm
   echo "[pre-push] cargo test + clippy"
   TEST_DATABASE_URL="$MYSQL_TEST_DATABASE_URL" RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test --all-targets
 fi
 
-# PostgreSQL 빌드(프레임워크 + aileno 앱 + AINoto)도 린트한다
+# PostgreSQL 빌드(프레임워크 + aileno 앱)도 린트한다
 echo "[pre-push] cargo clippy (postgres feature)"
-cargo clippy -p aileno -p aileno-app -p ainoto --all-targets --no-default-features --features postgres
+cargo clippy -p aileno -p aileno-app --all-targets --no-default-features --features postgres
 echo "[pre-push] cargo test (postgres feature)"
-TEST_DATABASE_URL="$PG_TEST_DATABASE_URL" cargo test -p aileno -p aileno-app -p ainoto --all-targets --no-default-features --features postgres
+TEST_DATABASE_URL="$PG_TEST_DATABASE_URL" cargo test -p aileno -p aileno-app --all-targets --no-default-features --features postgres
 
 if command -v cargo-audit >/dev/null 2>&1; then
   echo "[pre-push] cargo audit"

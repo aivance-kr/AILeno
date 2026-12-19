@@ -27,6 +27,5 @@
 # 운영
 
 - [배포 가이드](deploy/deployment.md)
-- [AINoto 배포](deploy/deployment-ainoto.md)
 - [성능 테스트](deploy/benchmark.md)
 - [CI4 게시판과 성능 비교](deploy/benchmark-ci4.md)

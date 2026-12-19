@@ -42,13 +42,13 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `crates/aileno/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
 | **이득이 증명되지 않음** | 기능 완성 후 같은 CRUD 기능을 생 Axum과 AILeno로 각각 구현해 개발 시간·버그 수·토큰 사용량을 비교합니다. 결과가 불리하면 범위를 축소하거나 "스캐폴드·규약"으로 재정의합니다. |
 | **단일 프로세스 한계** — 큐·크론·SSE가 프로세스 내장, 다중 인스턴스 시 제약 | 세션과 작업 큐는 DB 테이블, 크론은 실행 시각별 분산 락으로 다중 인스턴스에서도 동작하도록 보강했습니다. SSE/WebSocket 브로드캐스트처럼 남은 한계는 [TRD](docs/TRD.md)에 명시하고 필요 시 Redis 등 외부 브로커로 확장합니다. |
-| **빌드당 DB 하나** — 실행 중 DB 전환 불가 | MySQL·MariaDB 는 기본 빌드, PostgreSQL 은 `--no-default-features --features postgres` 로 빌드합니다(프레임워크와 `apps/aileno` 지원, AINoto 는 진행 중). 한 바이너리는 한 DB 만 지원하며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다. |
+| **빌드당 DB 하나** — 실행 중 DB 전환 불가 | MySQL·MariaDB 는 기본 빌드, PostgreSQL 은 `--no-default-features --features postgres` 로 빌드합니다(프레임워크와 `apps/aileno` 지원, AINoto 는 별도 저장소). 한 바이너리는 한 DB 만 지원하며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다. |
 | **AI 일관성 의존** — 규약을 AI가 어길 수 있음 | `pre-push` 훅(`fmt`·`clippy -D warnings`·`check --release`·`test`·`audit`)과 CI로 기계적으로 막고, 규약 위반은 리뷰에서 `CLAUDE.md` 규칙으로 환원합니다. |
 
 ## 요구사항
 
 - Rust (stable, edition 2021) — [rustup](https://rustup.rs)
-- MySQL 8.x, MariaDB 10.6 이상 또는 PostgreSQL 16 (로컬 또는 Docker). 세 DB 모두 CI 에서 같은 테스트로 검증합니다(PostgreSQL 은 AINoto 제외).
+- MySQL 8.x, MariaDB 10.6 이상 또는 PostgreSQL 16 (로컬 또는 Docker). 세 DB 모두 CI 에서 같은 테스트로 검증합니다(AINoto 는 별도 저장소).
 - 비공개 저장소 `aivance-kr/aivance` 읽기 권한 — `ainex-core` git 의존성 (`gh auth setup-git`)
 - (선택) `wasm` feature: Rust 1.97 이상. 테스트에는 `rustup target add wasm32-wasip2` ([Wasm 필터](docs/book/src/reference/filter.md#wasm-필터))
 - (선택) `cargo install cargo-watch` — `serve --watch`용
@@ -105,7 +105,6 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 │   ├── views/                MiniJinja 템플릿 (layouts/base.html)
 │   ├── public/               정적 파일, uploads/
 │   └── migrations/           SQL 마이그레이션 (바이너리에 내장)
-├── apps/ainoto/              AINoto 게시판 엔진 (공개 시점에 aivance-kr/AINoto 로 분리)
 └── docs/                     PRD.md · TRD.md
 ```
 
