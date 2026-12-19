@@ -25,6 +25,7 @@ pub async fn index(ctx: Ctx) -> AppResult {
 | [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md) | 로그인·글쓰기·목록·상세를 처음부터 |
 | API 레퍼런스 | [Ctx](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/ctx.md) · [Model·쿼리 빌더](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/model.md) · [검증](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/validation.md) · [라우팅·필터](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/filter.md) · [세션](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/session.md) · [캐시](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/cache.md) · [큐·크론](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/queue.md) · [REST·JWT](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/api-jwt.md) · [SSE·WebSocket](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/realtime.md) · [설정(.env)](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/config.md) |
 | [배포 가이드](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/deployment.md) | 릴리즈 빌드, 환경변수, 프록시, 다중 인스턴스 |
+| [실전 예제: AINoto](https://github.com/aivance-kr/AINoto) | aileno 로 만든 게시판 엔진 전체 소스 |
 | [CI4와 성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md) | 같은 게시판 API의 처리량·지연 측정 |
 | [Rust API 문서 (docs.rs)](https://docs.rs/aileno) | 타입·함수 시그니처 |
 | [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md) | 버전 정책과 변경 내역 |
@@ -130,6 +131,25 @@ aileno = "0.1"                                                   # MySQL/MariaDB
 2. [`src/main.rs`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/src/main.rs) — `routes()`를 정의하고 `aileno::cli::handle_cli(routes, ..)`로 서버와 CLI를 함께 시작합니다. 생성기가 만드는 코드는 `crate::framework::..` 경로를 쓰므로 `pub use aileno as framework;`를 둡니다.
 3. [`.cargo/config.toml`](https://github.com/aivance-kr/AILeno/blob/main/.cargo/config.toml) — `spark = "run --"` 별칭을 추가하면 `cargo spark ...`를 쓸 수 있습니다.
 
+## 실전 예제: AINoto
+
+**[AINoto](https://github.com/aivance-kr/AINoto)** 는 aileno 위에서 만든 SSR 커뮤니티 게시판 엔진입니다. aileno 로 실제 서비스를 어떻게 만드는지 보여 주는 가장 큰 예제이고, 뷰·CSS·마이그레이션을 실행 파일에 담아 바이너리 하나로 배포합니다.
+
+| 기능 | 내용 |
+|------|------|
+| 게시판 | 다중 게시판, 게시판별 읽기·쓰기·댓글 권한, 목록 스킨 4종, 태그·시리즈·공지·비밀글·예약 발행·수정 이력·검색 |
+| 회원 | 이메일 인증 가입, 비밀번호 재설정, 소셜 로그인(Google·네이버·카카오) |
+| 운영자 | 게시판·회원·미디어·메뉴·배너 관리, 방문 통계, 활동 로그, 휴지통, 2단계 인증(TOTP), 백업 |
+| 보안·확장 | 댓글 승인, 금칙어, IP 차단, HTML 정화, 테마·플러그인·웹훅, SEO(사이트맵·RSS·OG 이미지) |
+
+aileno 의 기능이 실제로 어떻게 쓰이는지 볼 때 참고하세요.
+
+- **구조:** `cargo spark` 생성기로 만든 controllers / models / filters / jobs 구성
+- **API 이식:** CI4 게시판 API 를 aileno 로 옮긴 [`board_api.rs`](https://github.com/aivance-kr/AINoto/blob/dev/src/app/controllers/board_api.rs). 위 [성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md)의 측정 대상입니다.
+- **DB 지원:** MySQL·PostgreSQL 두 빌드를 함께 지원하는 마이그레이션 구성(`migrations/`, `migrations-postgres/`)
+
+AINoto 는 별도 저장소에서 관리하며 `aileno` crate 에 의존합니다. 실행 방법은 [AINoto README](https://github.com/aivance-kr/AINoto#readme)를 보세요.
+
 ## Feature 플래그
 
 | feature | 설명 |
@@ -152,7 +172,7 @@ DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL
 ## 링크
 
 - 저장소: <https://github.com/aivance-kr/AILeno>
-- AINoto (aileno 기반 게시판 엔진): <https://github.com/aivance-kr/AINoto>
+- AINoto (aileno 기반 게시판 엔진, 실전 예제): <https://github.com/aivance-kr/AINoto>
 - 이슈: <https://github.com/aivance-kr/AILeno/issues>
 
 ## 라이선스
