@@ -8,8 +8,7 @@ publish = false
 
 [dependencies]
 aileno = { path = "../aileno", default-features = false }
-# 비공개 저장소라 소스 해석에 읽기 권한이 필요하다
-ainex-core = { git = "https://github.com/aivance-kr/aivance", rev = "6016f3d422412c733a8aa37d332684420cbedbb8" }
+ainex-core = { path = "../ainex-core" }
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.7"

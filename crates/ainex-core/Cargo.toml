@@ -1,0 +1,31 @@
+[package]
+name = "ainex-core"
+description = "ai-Nex Wasm 플러그인 런타임 코어 (aileno-wasm 이 사용)"
+version.workspace = true
+edition = "2024"
+rust-version = "1.97"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+arc-swap = "1.9"
+notify = "8.2"
+sha2 = "0.10"
+tokio = { version = "1.51", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+# API 변화가 빨라 정확한 버전으로 고정한다. wasmtime 과 wasmtime-wasi 는 같은 버전이어야 한다.
+wasmtime = { version = "=51.0.1", default-features = false, features = [
+    "anyhow",
+    "component-model",
+    "cranelift",
+    "parallel-compilation",
+    "runtime",
+    "std",
+] }
+wasmtime-wasi = { version = "=51.0.1", default-features = false, features = ["p2"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.51", features = ["macros", "rt-multi-thread"] }
