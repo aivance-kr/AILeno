@@ -93,12 +93,12 @@ dependencies = [
 [[package]]
 name = "ainex-core"
 version = "0.1.0"
-source = "git+https://github.com/aivance-kr/aivance?rev=6016f3d422412c733a8aa37d332684420cbedbb8#6016f3d422412c733a8aa37d332684420cbedbb8"
 dependencies = [
  "anyhow",
  "arc-swap",
  "notify",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tracing",
  "wasmtime",

@@ -1,0 +1,48 @@
+package ainex:plugin@0.1.0;
+
+interface types {
+    record request {
+        method: string,
+        host: string,
+        path: string,
+        query: option<string>,
+        client-ip: string,
+        headers: list<tuple<string, string>>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    variant verdict {
+        allow,
+        block(string),            // 사유 또는 룰 ID
+    }
+
+    variant filter-result {
+        next(list<tuple<string, string>>),  // 요청 헤더 설정(덮어쓰기) 후 진행
+        respond(response),                  // 즉시 응답
+    }
+}
+
+interface host {
+    enum level { debug, info, warn, error }
+
+    log: func(level: level, message: string);
+    lookup: func(key: string) -> option<string>;
+    hit: func(key: string, window-secs: u32) -> u64;  // 윈도우 내 누적 횟수
+}
+
+world waf-rule {
+    use types.{request, verdict};
+    import host;
+    export inspect: func(req: request) -> verdict;
+}
+
+world http-filter {
+    use types.{request, filter-result};
+    import host;
+    export before: func(req: request) -> filter-result;
+}

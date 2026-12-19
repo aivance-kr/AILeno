@@ -2,7 +2,7 @@
 # AINoto 는 aivance-kr/AINoto 저장소로 분리되었다.
 [workspace]
 resolver = "2"
-members = ["crates/aileno", "crates/aileno-wasm", "apps/aileno"]
+members = ["crates/aileno", "crates/ainex-core", "crates/aileno-wasm", "apps/aileno"]
 default-members = ["crates/aileno", "apps/aileno"]
 
 [workspace.package]
