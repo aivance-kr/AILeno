@@ -10,6 +10,38 @@ jobs:
     runs-on: [self-hosted, Linux, X64, docker]
     steps:
       - uses: actions/checkout@v4
+
+      # 러너 이미지가 제각각이므로 Rust 툴체인을 보장한다.
+      - name: Ensure Rust toolchain
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          rustup toolchain install stable --profile minimal -c rustfmt -c clippy
+          rustup default stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          # sqlx/argon2 등 네이티브 빌드에 필요한 C 링커 확인
+          command -v cc >/dev/null 2>&1 || (sudo -n apt-get update && sudo -n apt-get install -y build-essential) || true
+          cargo --version
+
+      # 비공개 의존성(ainex-core): feature 를 꺼도 cargo 가 소스를 받아야 한다.
+      # AINEX_READ_TOKEN = aivance-kr/aivance 의 Contents 읽기 전용 토큰
+      - name: Allow private git dependency
+        env:
+          AINEX_READ_TOKEN: ${{ secrets.AINEX_READ_TOKEN }}
+        run: |
+          if [ -z "$AINEX_READ_TOKEN" ]; then
+            echo "::error::AINEX_READ_TOKEN secret 이 없습니다"; exit 1
+          fi
+          # 러너의 전역 git 설정을 남기지 않도록 실행별 파일을 쓴다
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
+          git config --global \
+            "url.https://x-access-token:${AINEX_READ_TOKEN}@github.com/aivance-kr/aivance.insteadOf" \
+            "https://github.com/aivance-kr/aivance"
+          cargo fetch --locked
+          rm -f "$GIT_CONFIG_GLOBAL"
+
       - name: 태그와 crate 버전 일치 확인
         run: |
           v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json;print([p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="aileno"][0])')
