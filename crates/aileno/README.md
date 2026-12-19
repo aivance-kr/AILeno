@@ -1,11 +1,160 @@
 # aileno
 
-Rust 속도 + CodeIgniter 4 감성의 초경량 풀스택 웹 프레임워크 (axum 기반).
+[![crates.io](https://img.shields.io/crates/v/aileno.svg)](https://crates.io/crates/aileno)
+[![docs.rs](https://img.shields.io/docsrs/aileno)](https://docs.rs/aileno)
+[![License](https://img.shields.io/crates/l/aileno.svg)](https://github.com/aivance-kr/AILeno/blob/main/LICENSE)
 
-- `Ctx` 하나로 입력·검증·DB·응답 처리
-- `cargo spark` CLI 로 컨트롤러·모델·마이그레이션 스캐폴딩
-- MySQL/MariaDB(`mysql`, 기본) 또는 PostgreSQL(`postgres`) 중 하나 선택
+**Rust 속도 + CodeIgniter 4 감성의 초경량 풀스택 웹 프레임워크** (Axum · SQLx · MiniJinja 기반)
 
-저장소: <https://github.com/aivance-kr/AILeno> · 라이선스: Apache-2.0
+An ultra-lightweight full-stack web framework combining Rust's raw speed with the intuitive simplicity of CodeIgniter 4.
 
-버전 정책과 변경 내역은 `CHANGELOG.md` 참고.
+```rust
+pub async fn index(ctx: Ctx) -> AppResult {
+    let (posts, pager) = Post::query().order_by("id", "DESC").paginate(&ctx, 10).await?;
+    ctx.view("post/index.html", context! { posts, pager })
+}
+```
+
+## 📚 문서
+
+| 문서 | 내용 |
+|------|------|
+| [**사용 설명서 (mdBook)**](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/SUMMARY.md) | 전체 목차 |
+| [설치와 첫 실행](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/guide/getting-started.md) | 요구사항, DB 준비, 첫 실행 |
+| [프로젝트 구조와 spark CLI](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/guide/structure.md) | 폴더 구조, `cargo spark` 명령 |
+| [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md) | 로그인·글쓰기·목록·상세를 처음부터 |
+| API 레퍼런스 | [Ctx](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/ctx.md) · [Model·쿼리 빌더](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/model.md) · [검증](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/validation.md) · [라우팅·필터](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/filter.md) · [세션](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/session.md) · [캐시](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/cache.md) · [큐·크론](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/queue.md) · [REST·JWT](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/api-jwt.md) · [SSE·WebSocket](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/realtime.md) · [설정(.env)](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/reference/config.md) |
+| [배포 가이드](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/deployment.md) | 릴리즈 빌드, 환경변수, 프록시, 다중 인스턴스 |
+| [CI4와 성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md) | 같은 게시판 API의 처리량·지연 측정 |
+| [Rust API 문서 (docs.rs)](https://docs.rs/aileno) | 타입·함수 시그니처 |
+| [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md) | 버전 정책과 변경 내역 |
+
+## 왜 만들었나
+
+**1. PHP/CI4의 생산성은 좋지만 구조적 한계가 있습니다.**
+요청마다 프로세스가 사라지는 구조라 실시간 통신·상시 워커·높은 동시성에 약하고, 운영하려면 php-fpm·Supervisor·crontab·Redis 같은 부가 인프라를 따로 관리해야 합니다.
+
+**2. Rust 웹 프레임워크는 빠르지만 CI4 개발자에게 낯섭니다.**
+Axum·Actix 등은 추출기·제네릭·트레이트 바운드 조합을 요구해 "컨트롤러 하나 만들기"까지의 거리가 멉니다.
+
+**3. 그래서 둘을 합쳤습니다.**
+CI4의 폴더 구조·Model·Filter·Validation·spark CLI 감성을 그대로 두고, 엔진만 Rust(Axum + Tokio + SQLx)로 바꿨습니다. 결과물은 **실행 파일 1개**이며, 웹 서버 + 작업 큐 워커 + 크론 + 마이그레이션이 함께 돕니다.
+
+**4. 그리고 AI가 코드를 쓰는 시대를 위해 만들었습니다.**
+사람이 타이핑을 덜 하는 가치는 AI 시대에 약해졌습니다. aileno의 진짜 목적은 **AI 코딩 도구(Claude Code 등)가 안전하고 일관되게 코드를 쓰도록 "좁은 길"을 깔아주는 규약 계층**입니다.
+
+- **좁은 API 표면** — 컨트롤러는 항상 `fn(ctx: Ctx) -> AppResult`. AI가 고를 선택지가 적어 스타일이 흔들리지 않습니다.
+- **보안 기본값 강제** — CSRF, 세션 ID 재발급, SQL 바인딩·식별자 검증, 업로드 확장자 차단, 로그인 시도 제한, JWT 알고리즘 고정이 내장되어 AI가 빠뜨려도 안전합니다.
+- **컴파일러가 리뷰어** — 타입 검사와 `cargo check`·`clippy`가 AI의 실수를 즉시 잡습니다.
+- **규칙 문서 일원화** — 저장소의 [`CLAUDE.md`](https://github.com/aivance-kr/AILeno/blob/main/CLAUDE.md)와 [`.claude/rules/`](https://github.com/aivance-kr/AILeno/tree/main/.claude/rules)를 AI 지침서로 그대로 쓸 수 있습니다.
+
+같은 게시판 읽기 API를 CI4에서 옮겨 측정했을 때 단순 조회는 1.7~4배, 목록(조인+카운트)은 최대 19배의 처리량 차이가 났습니다([측정 상세](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md)).
+
+## 특징
+
+| 영역 | 내용 |
+|------|------|
+| 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션·경로 파라미터·응답 처리 |
+| DB | SQLx 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 (MySQL 8 · MariaDB 10.6+ · PostgreSQL) |
+| 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
+| 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝, rate limit |
+| 세션 | `SESSION_DRIVER=database\|redis\|file\|memory` (기본: DB 저장, 재시작 후에도 유지) |
+| 뷰 | MiniJinja 템플릿. 개발 중엔 F5로 즉시 반영, 운영은 바이너리에 내장 |
+| 실시간/백그라운드 | SSE·WebSocket 브로드캐스트, 내장 작업 큐(재시도), 코드 기반 크론(다중 인스턴스 분산 락) |
+| 관측성 | `tracing` 로그(pretty/json), 요청당 1줄 로그 + `X-Request-Id`, `/healthz`·`/readyz` |
+| 개발 도구 | `cargo spark` CLI: 스캐폴딩, 마이그레이션, 시더, `make:auth`, `make:resource`(CRUD 일괄) |
+
+## 코드 맛보기
+
+```rust
+use crate::framework::core::{AppResult, Ctx};
+use crate::framework::db::Model;
+
+/// 저장: 검증 실패 시 이전 페이지로 돌아가 에러와 입력값을 복원한다
+pub async fn store(ctx: Ctx) -> AppResult {
+    ctx.validate_or_back(&[
+        ("title=제목", "required|min_length[2]|max_length[150]"),
+        ("content=내용", "required|min_length[5]"),
+    ])
+    .await?;
+
+    let title = ctx.post("title").unwrap().to_string();
+    let content = ctx.post("content").unwrap().to_string();
+    Post::insert(&ctx.db, &[("title", &title), ("content", &content)]).await?;
+
+    ctx.redirect("/posts")
+}
+```
+
+라우트는 CI4처럼 한곳에서 등록하고, 필터(미들웨어)는 그룹 단위로 붙입니다.
+
+```rust
+fn routes(app: App, config: &AppConfig) -> App {
+    app.global_filter(CsrfFilter::boxed())
+        .get("/posts", post::index)
+        .group("/posts", &[AuthFilter::boxed()], |g| g.post("/", post::store))
+}
+```
+
+## 시작하기
+
+aileno 는 라이브러리 crate 이지만, 뷰·정적 파일·마이그레이션을 앱 바이너리에 내장하고 `cargo spark` CLI 를 앱이 실행하는 구조라서 **기준 앱(`apps/aileno`)을 템플릿으로 시작하는 것을 권장합니다.**
+
+```bash
+git clone https://github.com/aivance-kr/AILeno.git && cd AILeno/apps/aileno
+cp .env.example .env            # DATABASE_URL 등 수정
+
+# DB가 없다면
+docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password \
+  -e MYSQL_DATABASE=aileno -p 3306:3306 mysql:8.0
+
+cargo spark migrate             # 마이그레이션 적용
+cargo spark serve               # http://127.0.0.1:3000
+cargo spark make:auth           # 로그인·회원가입 일괄 생성
+cargo spark make:resource Post  # 모델·CRUD 컨트롤러·뷰·마이그레이션 일괄 생성
+```
+
+다음은 [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md)을 따라 해 보세요.
+
+### 직접 의존성으로 추가할 때
+
+```toml
+[dependencies]
+aileno = "0.1"                                                   # MySQL/MariaDB (기본)
+# aileno = { version = "0.1", default-features = false, features = ["postgres"] }
+```
+
+앱 쪽에서 해야 할 일은 다음 세 가지이며, 기준 앱의 파일을 그대로 참고하면 됩니다.
+
+1. [`src/resources.rs`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/src/resources.rs) — `rust-embed`로 `views/`·`public/`, `sqlx::migrate!`로 마이그레이션을 내장해 `aileno::resources::register()`에 넘깁니다.
+2. [`src/main.rs`](https://github.com/aivance-kr/AILeno/blob/main/apps/aileno/src/main.rs) — `routes()`를 정의하고 `aileno::cli::handle_cli(routes, ..)`로 서버와 CLI를 함께 시작합니다. 생성기가 만드는 코드는 `crate::framework::..` 경로를 쓰므로 `pub use aileno as framework;`를 둡니다.
+3. [`.cargo/config.toml`](https://github.com/aivance-kr/AILeno/blob/main/.cargo/config.toml) — `spark = "run --"` 별칭을 추가하면 `cargo spark ...`를 쓸 수 있습니다.
+
+## Feature 플래그
+
+| feature | 설명 |
+|---------|------|
+| `mysql` (기본) | MySQL 8 / MariaDB 10.6+ |
+| `postgres` | PostgreSQL. `default-features = false` 와 함께 사용 |
+
+DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다.
+
+## 요구사항
+
+- Rust 1.89 이상 (edition 2021)
+- MySQL 8 / MariaDB 10.6+ / PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
+- (선택) Redis — 운영 환경의 캐시·rate limit·세션 공유에 권장
+
+## 상태
+
+0.x 단계입니다. 0.x 동안 breaking 변경은 minor 버전을, 호환되는 수정은 patch 버전을 올립니다. 자세한 내용은 [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md)를 보세요.
+
+## 링크
+
+- 저장소: <https://github.com/aivance-kr/AILeno>
+- AINoto (aileno 기반 게시판 엔진): <https://github.com/aivance-kr/AINoto>
+- 이슈: <https://github.com/aivance-kr/AILeno/issues>
+
+## 라이선스
+
+Apache License 2.0 — [LICENSE](https://github.com/aivance-kr/AILeno/blob/main/LICENSE)
