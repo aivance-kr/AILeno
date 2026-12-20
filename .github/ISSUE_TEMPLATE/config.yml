@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 질문·의견은 Discussions로
+    url: https://github.com/aivance-kr/AILeno/discussions
+    about: 사용법 질문, 설계 의견, 사용 사례는 Discussions에서 나눠주세요
