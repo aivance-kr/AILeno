@@ -16,7 +16,7 @@
 - DB backend is chosen at build time by a cargo feature: `mysql` (default; MySQL 8.0 and MariaDB 10.6+, same migrations) or `postgres` (`--no-default-features --features postgres`; framework and `apps/aileno`; AINoto lives in its own repo). One binary supports one DB; `DATABASE_URL`'s scheme must match. Hand-written SQL uses `?` placeholders through `dialect::sql()` and dialect helpers in `crates/aileno/src/dialect.rs`; never write DB-specific SQL outside `dialect`/`cfg`. MySQL migrations live in `migrations/`, PostgreSQL ones in `migrations-postgres/`.
 - Runtime themes (AINoto, #116): uploaded theme views live in `storage/themes/<slug>/views` and assets in `public/uploads/themes/<slug>` on **local disk (or a shared volume)**; multiple instances without a shared volume would not see each other's uploads. The overlay is process-global with a generation counter that invalidates the template env cache; `ThemeSyncFilter` re-syncs the active theme every 5 s. DB tests that touch the overlay must take the exclusive `APP_LOCK` (write) and restore the default overlay.
 - Uploads matching the extension blocklist (html, svg, xml, js, php, ...) return 422. SVG upload is unsupported.
-- Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md), original concept `Rust와 PHP 프레임워크 방향성.txt`.
+- Design background: [`docs/PRD.md`](docs/PRD.md), [`docs/TRD.md`](docs/TRD.md).
 
 ---
 

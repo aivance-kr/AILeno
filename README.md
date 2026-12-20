@@ -164,7 +164,6 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno s
 - [`.claude/rules/`](.claude/rules/) — API 레퍼런스·구현 예제 (작업 경로별 로드)
 - [`docs/PRD.md`](docs/PRD.md) — 제품 요구사항
 - [`docs/TRD.md`](docs/TRD.md) — 기술 설계
-- `Rust와 PHP 프레임워크 방향성.txt` — 초기 구상
 
 ## 라이선스
 
