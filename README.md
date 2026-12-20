@@ -6,6 +6,13 @@ An ultra-lightweight web framework combining Rust's raw speed with the intuitive
 
 CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로 Rust의 성능과 안전성**을 쓰도록 만든 풀스택 프레임워크입니다. 서버에는 **실행 파일 1개**만 올리면 웹 서버 + 큐 워커 + 크론 + 마이그레이션이 함께 동작합니다.
 
+**바로 가기**
+
+- 🚀 **데모** — [noto.aivance.kr](https://noto.aivance.kr): AILeno로 만든 게시판 엔진 [AINoto](https://github.com/aivance-kr/AINoto) 실서비스
+- ⏱️ **5분 빠른 시작** — [아래 빠른 시작](#빠른-시작) · [게시판 튜토리얼](https://leno.aivance.kr/public/docs/tutorial/board.html) · [문서 사이트](https://leno.aivance.kr/docs/)
+- 💬 **질문·아이디어** — [Discussions](https://github.com/aivance-kr/AILeno/discussions)
+- 🐛 **버그 신고·기능 제안** — [Issues](https://github.com/aivance-kr/AILeno/issues)
+
 ## 특징
 
 | 영역 | 내용 |
