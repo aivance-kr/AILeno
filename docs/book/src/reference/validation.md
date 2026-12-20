@@ -11,7 +11,7 @@ ctx.validate_or_back(&[
 ]).await?;
 ```
 
-실패하면 이전 페이지로 리다이렉트하며 에러는 플래시(`errors.field`), 이전 입력은 `old('field')`로 복원됩니다.
+실패하면 이전 페이지로 리다이렉트하며 에러는 플래시(`errors.field`), 이전 입력은 `old('field')`로 복원됩니다. 이름에 `password`, `passwd`, `pwd`, `secret`, `token`이 들어간 필드는 세션에 평문으로 남지 않도록 저장하지 않으므로 `old()`가 비어 있습니다.
 `email=이메일`처럼 `=`로 라벨을 붙이면 메시지에 라벨이 쓰입니다(에러 키는 `email` 그대로).
 
 `validate_or_back`은 `unique` 같은 DB 규칙까지 확인하는 비동기 경로입니다.

@@ -5,7 +5,7 @@
 ## 5. Production Build and Deployment
 - On release builds (`cargo build --release`), `rust-embed` and `sqlx::migrate!` compress and embed `views/`, `public/` and `migrations/` into the binary.
 - User uploads are written to `public/uploads/` at runtime, so on the server you only need a writable `public/uploads/` directory next to the binary.
-- With `APP_ENV=production`, `AUTO_MIGRATE` defaults to true (migrations run at boot) and startup is refused without `JWT_SECRET`.
+- With `APP_ENV=production`, `AUTO_MIGRATE` defaults to true (migrations run at boot). Any `APP_ENV` other than development/dev/local/test refuses to start when `JWT_SECRET` is missing, publicly known or under 32 bytes, and defaults `SESSION_SECURE` to true. With both `APP_ENV` and `JWT_SECRET` unset, a random per-process key is used (tokens die on restart).
 - Dev mode (`debug_assertions`) loads `views/` and `public/` from disk (F5 reflects changes); release embeds them. A new `views/` file needs a new release build.
 
 ## 6. Known Constraints (do not assume otherwise)

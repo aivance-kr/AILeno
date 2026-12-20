@@ -33,9 +33,36 @@ fn is_dev_env(app_env: &str) -> bool {
     )
 }
 
-/// production JWT_SECRET 최소 길이(HS256 키로 충분한 엔트로피)
-const MIN_PROD_JWT_SECRET_LEN: usize = 32;
+/// 개발 환경이 아닐 때 JWT_SECRET 최소 길이(HS256 키로 충분한 엔트로피)
+const MIN_JWT_SECRET_LEN: usize = 32;
+/// 저장소에 공개된 키들. `APP_ENV`를 개발용 값으로 명시했을 때만 허용한다.
 const DEV_JWT_SECRET: &str = "dev-only-insecure-jwt-secret-change-me";
+const EXAMPLE_JWT_SECRET: &str = "change-me-in-production";
+
+/// JWT 서명 키를 정한다. 공개된 키로 서버가 뜨면 누구나 토큰을 위조할 수 있으므로,
+/// 개발 환경이라고 명시한 경우가 아니면 누락·공개된 키·짧은 키를 거부한다.
+/// `APP_ENV`와 `JWT_SECRET`이 둘 다 없으면 프로세스마다 임의 키를 만든다(재시작 시 토큰 무효).
+fn resolve_jwt_secret(app_env: Option<&str>, secret: Option<&str>) -> Result<String, String> {
+    if app_env.is_some_and(is_dev_env) {
+        return Ok(secret.unwrap_or(DEV_JWT_SECRET).to_string());
+    }
+    let hint = "(예: openssl rand -base64 48, 로컬 개발이면 APP_ENV=development)";
+    let env_name = app_env.unwrap_or("미설정");
+    match secret {
+        None if app_env.is_none() => Ok(format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        )),
+        None | Some("" | DEV_JWT_SECRET | EXAMPLE_JWT_SECRET) => Err(format!(
+            "APP_ENV={env_name} 에서는 JWT_SECRET을 공개되지 않은 값으로 반드시 설정해야 합니다. {hint}"
+        )),
+        Some(s) if s.len() < MIN_JWT_SECRET_LEN => Err(format!(
+            "APP_ENV={env_name} 의 JWT_SECRET은 {MIN_JWT_SECRET_LEN}바이트 이상이어야 합니다. {hint}"
+        )),
+        Some(s) => Ok(s.to_string()),
+    }
+}
 
 /// 세션 저장소 종류 (`SESSION_DRIVER=memory|database|redis|file` (`mysql` 은 `database` 의 옛 이름))
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,19 +163,16 @@ impl AppConfig {
             let is_prod = app_env.eq_ignore_ascii_case("production");
             let is_dev = is_dev_env(&app_env);
 
-            let jwt_secret = env("JWT_SECRET", DEV_JWT_SECRET);
-            if is_prod && jwt_secret == DEV_JWT_SECRET {
-                eprintln!(
-                    "❌ 치명적 오류: production 환경에서는 JWT_SECRET을 반드시 설정해야 합니다."
-                );
-                std::process::exit(1);
-            }
-            if is_prod && jwt_secret.len() < MIN_PROD_JWT_SECRET_LEN {
-                eprintln!(
-                    "❌ 치명적 오류: production의 JWT_SECRET은 {MIN_PROD_JWT_SECRET_LEN}바이트 이상이어야 합니다. (예: openssl rand -base64 48)"
-                );
-                std::process::exit(1);
-            }
+            let jwt_secret = match resolve_jwt_secret(
+                env::var("APP_ENV").ok().as_deref(),
+                env::var("JWT_SECRET").ok().as_deref(),
+            ) {
+                Ok(secret) => secret,
+                Err(msg) => {
+                    eprintln!("❌ 치명적 오류: {msg}");
+                    std::process::exit(1);
+                }
+            };
             let trust_proxy = env_bool("TRUST_PROXY", false);
             let force_https = env_bool("FORCE_HTTPS", false);
             let force_https_hosts =
@@ -196,7 +220,7 @@ impl AppConfig {
                 std::process::exit(1);
             }
 
-            let session_secure = env_bool("SESSION_SECURE", is_prod);
+            let session_secure = env_bool("SESSION_SECURE", !is_dev);
             let same_site_raw = env("SESSION_SAME_SITE", "strict");
             let session_same_site_lax = match same_site_raw.trim().to_ascii_lowercase().as_str() {
                 "strict" => false,
@@ -210,7 +234,7 @@ impl AppConfig {
             let security_frame_options = env("SECURITY_FRAME_OPTIONS", "DENY");
             let security_hsts_max_age_secs = env_num(
                 "SECURITY_HSTS_MAX_AGE_SECS",
-                if is_prod && session_secure { 31_536_000 } else { 0 },
+                if !is_dev && session_secure { 31_536_000 } else { 0 },
             );
             let security_csp = env("SECURITY_CSP", "");
             let security_csp_report_only = env_bool("SECURITY_CSP_REPORT_ONLY", true);
@@ -324,5 +348,62 @@ mod tests {
         assert_eq!(CacheDriver::parse("memory"), Some(CacheDriver::Memory));
         assert_eq!(CacheDriver::parse(" Redis "), Some(CacheDriver::Redis));
         assert_eq!(CacheDriver::parse("file"), None);
+    }
+
+    const STRONG: &str = "0123456789abcdef0123456789abcdef-strong";
+
+    #[test]
+    fn non_dev_env_rejects_missing_public_or_short_jwt_secret() {
+        for e in ["production", "prod", "staging", "develop", ""] {
+            for secret in [
+                None,
+                Some(""),
+                Some(DEV_JWT_SECRET),
+                Some(EXAMPLE_JWT_SECRET),
+                Some("short"),
+            ] {
+                assert!(
+                    resolve_jwt_secret(Some(e), secret).is_err(),
+                    "APP_ENV={e:?} secret={secret:?}"
+                );
+            }
+            assert_eq!(
+                resolve_jwt_secret(Some(e), Some(STRONG)).as_deref(),
+                Ok(STRONG)
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_dev_env_keeps_convenient_jwt_secret() {
+        assert_eq!(
+            resolve_jwt_secret(Some("development"), None).as_deref(),
+            Ok(DEV_JWT_SECRET)
+        );
+        assert_eq!(
+            resolve_jwt_secret(Some("test"), Some("short")).as_deref(),
+            Ok("short")
+        );
+    }
+
+    #[test]
+    fn unset_app_env_never_uses_public_jwt_secret() {
+        let a = resolve_jwt_secret(None, None).unwrap();
+        let b = resolve_jwt_secret(None, None).unwrap();
+        assert!(a.len() >= MIN_JWT_SECRET_LEN);
+        assert_ne!(a, b, "프로세스마다 다른 임의 키");
+        for public in [DEV_JWT_SECRET, EXAMPLE_JWT_SECRET] {
+            assert!(resolve_jwt_secret(None, Some(public)).is_err());
+        }
+        assert_eq!(
+            resolve_jwt_secret(None, Some(STRONG)).as_deref(),
+            Ok(STRONG)
+        );
+    }
+
+    #[test]
+    fn example_jwt_secret_matches_env_example() {
+        let example = include_str!("../../../apps/aileno/.env.example");
+        assert!(example.contains(&format!("JWT_SECRET={EXAMPLE_JWT_SECRET}")));
     }
 }
