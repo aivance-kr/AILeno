@@ -17,7 +17,7 @@ APP_ENV=production DATABASE_URL=mysql://... JWT_SECRET=<32바이트 이상> ./ta
 
 - `AUTO_MIGRATE`, `SESSION_SECURE`, JSON 로그가 기본 on. `SECURITY_HSTS_MAX_AGE_SECS`는 `SESSION_SECURE`와 함께 1년.
 - `RATE_LIMIT_FAIL_OPEN`, `JWT_REVOCATION_FAIL_OPEN`은 기본 false(캐시 장애 시 차단).
-- `JWT_SECRET`이 없거나 32바이트 미만이면 **기동을 거부**합니다. 생성 예: `openssl rand -base64 48`.
+- `JWT_SECRET`이 없거나 공개된 예시 값이거나 32바이트 미만이면 **기동을 거부**합니다(`staging`·`prod` 등 개발용 값이 아닌 모든 `APP_ENV`에 적용, `SESSION_SECURE` 기본 on도 같음). 생성 예: `openssl rand -base64 48`.
 - 에러 상세 메시지는 응답에 노출되지 않습니다.
 
 ## 리버스 프록시

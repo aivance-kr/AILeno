@@ -118,14 +118,14 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `APP_ENV` | development | `production`이면 상세 에러 숨김·`SESSION_SECURE`/`AUTO_MIGRATE` 기본 true |
+| `APP_ENV` | development | `production`이면 `AUTO_MIGRATE` 기본 true. 개발용 값(`development`/`dev`/`local`/`test`) 외에는 `SESSION_SECURE` 기본 true·`JWT_SECRET` 필수 |
 | `APP_HOST` / `APP_PORT` | 127.0.0.1 / 3000 | 바인딩 주소 |
 | `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://…`) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
-| `JWT_SECRET` | (dev 전용 기본값) | **production 필수** |
+| `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상** |
 | `JWT_EXPIRE_HOURS` | 24 | JWT 만료 |
 
 ## 개발 · 검증
@@ -160,7 +160,7 @@ cd apps/aileno
 DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno serve
 ```
 
-- 운영 환경은 `AUTO_MIGRATE`가 기본 true이며 `JWT_SECRET`이 없으면 기동을 거부합니다.
+- 운영 환경은 `AUTO_MIGRATE`가 기본 true이며 `JWT_SECRET`이 없거나 공개된 예시 값이거나 32바이트 미만이면 기동을 거부합니다.
 - 런타임 업로드는 바이너리 옆 `public/uploads/`에 저장되므로 쓰기 권한이 필요합니다.
 - 세션 저장소는 기본이 DB(`SESSION_DRIVER=database`, 옛 이름 `mysql` 도 받음)라 재시작 후에도 로그인이 유지됩니다. `redis`는 다중 인스턴스 공유, `file`은 단일 서버 전용, `memory`는 단일 인스턴스 개발용입니다. 자세한 한계는 [TRD](docs/TRD.md) 참고.
 

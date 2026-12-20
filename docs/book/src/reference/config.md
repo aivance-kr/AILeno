@@ -6,7 +6,7 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `APP_ENV` | development | `production`이면 상세 에러 숨김, `SESSION_SECURE`/`AUTO_MIGRATE`·JSON 로그 기본 on |
+| `APP_ENV` | development | `production`이면 `AUTO_MIGRATE`·JSON 로그 기본 on. `development`가 아니면 상세 에러 숨김. 개발용 값(`development`/`dev`/`local`/`test`) 외에는 `SESSION_SECURE` 기본 on·`JWT_SECRET` 필수 |
 | `APP_NAME` | AILeno App | 앱 이름 |
 | `APP_LOCALE` | ko | 검증 메시지 언어 (`ko`\|`en`) |
 | `APP_HOST` | 127.0.0.1 | 바인딩 주소 (컨테이너는 `0.0.0.0`) |
@@ -31,11 +31,11 @@
 | `SESSION_DRIVER` | database | `database`(옛 이름 `mysql` 도 받음) \| `redis` \| `file` \| `memory` |
 | `SESSION_FILE_PATH` | storage/sessions | `file` 드라이버의 세션 디렉터리 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
-| `SESSION_SECURE` | production만 true | 쿠키 Secure |
+| `SESSION_SECURE` | 개발 환경만 false | 쿠키 Secure |
 | `SESSION_SAME_SITE` | strict | `strict` \| `lax` |
 | `SECURITY_HEADERS` | true | 보안 응답 헤더 |
 | `SECURITY_FRAME_OPTIONS` | DENY | `X-Frame-Options` |
-| `SECURITY_HSTS_MAX_AGE_SECS` | production+`SESSION_SECURE`면 1년, 아니면 0 | HSTS |
+| `SECURITY_HSTS_MAX_AGE_SECS` | 개발 환경이 아니고 `SESSION_SECURE`면 1년, 아니면 0 | HSTS |
 | `SECURITY_CSP` | (비어 있음) | CSP 값. 비우면 미전송 |
 | `SECURITY_CSP_REPORT_ONLY` | true | 차단 없이 보고만 |
 | `FORCE_HTTPS` | false | http→https 308. `TRUST_PROXY=true` 필수 |
@@ -68,7 +68,7 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `JWT_SECRET` | (dev 전용 기본값) | **production 필수, 32바이트 이상** |
+| `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상, 공개된 예시 값 거부**. `APP_ENV`도 없으면 프로세스마다 임의 키(재시작 시 토큰 무효) |
 | `JWT_EXPIRE_HOURS` | 24 | 만료 |
 | `JWT_REVOCATION_FAIL_OPEN` | 개발 환경만 true | 폐기 목록 조회 실패 시 통과 여부 |
 
