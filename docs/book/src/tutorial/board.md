@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS posts (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
+> 위 SQL은 MySQL·MariaDB용입니다. PostgreSQL로 빌드했다면 생성된 스텁의 `id`·`created_at` 줄은 그대로 두고 `title`, `content`, `image_path` 세 줄만 사이에 추가합니다.
+
 `.down.sql`에는 `DROP TABLE IF EXISTS posts;`를 넣고 적용합니다.
 
 ```bash
@@ -233,6 +235,8 @@ cargo spark serve
 ```
 
 `http://127.0.0.1:3000`의 `/register`로 가입 → `/login`에서 로그인(로그인하면 첫 화면으로 이동) → 주소창에 `/posts/create`를 입력해 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
+
+`Address already in use`로 서버가 뜨지 않거나, 폼을 보낼 때 `CSRF 세션 토큰이 없거나 만료되었습니다.`(403)가 나오면 [설치와 첫 실행](../guide/getting-started.md)의 포트·여러 앱 안내를 확인하세요.
 
 ## 다음 단계
 

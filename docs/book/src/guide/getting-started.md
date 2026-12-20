@@ -2,7 +2,8 @@
 
 ## 요구사항
 
-- Rust 안정 버전 (`cargo`)
+- Rust 안정 버전 (`cargo`). 최소 설치(minimal 프로필, Docker `rust` 이미지 등)라면 `rustup component add clippy`도 실행합니다.
+- C 컴파일러(링커). 우분투·데비안은 `sudo apt-get install -y build-essential`, macOS는 `xcode-select --install`
 - MySQL 8, MariaDB 10.6+ 또는 PostgreSQL 16 (세션·큐·마이그레이션에 사용. PostgreSQL 은 `--no-default-features --features postgres` 로 빌드)
 - (선택) Redis — 운영의 캐시·rate limit에 권장
 
@@ -37,6 +38,16 @@ cargo install cargo-watch --locked
 ```bash
 cargo spark serve --watch
 ```
+
+### 포트가 이미 사용 중일 때
+
+`Address already in use`가 나오면 다른 프로그램이 3000 포트를 쓰고 있는 것입니다. `.env`의 `APP_PORT`를 비어 있는 포트(예: `APP_PORT=3001`)로 바꾸고 다시 실행합니다. 이후 안내의 주소도 그 포트로 바꿔 엽니다.
+
+### 로컬에서 AILeno 앱을 둘 이상 띄울 때
+
+세션 쿠키 이름은 모든 앱이 `id`로 같고, 브라우저는 쿠키를 포트별로 나누지 않습니다. 그래서 같은 호스트의 다른 AILeno 앱을 열면 먼저 로그인한 앱의 세션이 풀리고, 폼을 보낼 때 `CSRF 세션 토큰이 없거나 만료되었습니다.`(403)가 나올 수 있습니다. 앱마다 호스트를 다르게 열거나(예: 하나는 `127.0.0.1`, 다른 하나는 `localhost`) 브라우저 프로필을 나눠 씁니다.
+
+### 화면 수정
 
 개발 모드(`debug_assertions`)에서는 `views/`와 `public/`을 디스크에서 실시간으로 읽어 새로고침만으로 반영됩니다.
 
