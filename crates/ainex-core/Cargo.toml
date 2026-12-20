@@ -16,7 +16,7 @@ sha2 = "0.10"
 tokio = { version = "1.51", features = ["rt", "sync", "time"] }
 tracing = "0.1"
 # API 변화가 빨라 정확한 버전으로 고정한다. wasmtime 과 wasmtime-wasi 는 같은 버전이어야 한다.
-wasmtime = { version = "=51.0.1", default-features = false, features = [
+wasmtime = { version = "=51.0.2", default-features = false, features = [
     "anyhow",
     "component-model",
     "cranelift",
@@ -24,7 +24,7 @@ wasmtime = { version = "=51.0.1", default-features = false, features = [
     "runtime",
     "std",
 ] }
-wasmtime-wasi = { version = "=51.0.1", default-features = false, features = ["p2"] }
+wasmtime-wasi = { version = "=51.0.2", default-features = false, features = ["p2"] }
 
 [dev-dependencies]
 tempfile = "3"
