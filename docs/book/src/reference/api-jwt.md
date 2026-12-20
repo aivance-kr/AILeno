@@ -25,4 +25,4 @@ let uid: Option<i64> = ctx.auth_id();
 - 로그아웃·탈취 대응으로 토큰을 폐기하려면 `JwtAuthFilter::with_revocation(app.cache_handle())`를 쓰고 로그아웃 액션에서 `ctx.revoke_jwt().await?`를 호출합니다. `boxed()`는 폐기 목록을 보지 않습니다.
 - 폐기 필터를 쓰면 `jti` 없는 예전 토큰은 거부됩니다(재로그인 필요).
 - 폐기 목록 조회 실패 시 동작은 `JWT_REVOCATION_FAIL_OPEN`(개발 환경만 기본 true)입니다. 운영은 `CACHE_DRIVER=redis`를 권장합니다.
-- production의 `JWT_SECRET`은 **32바이트 이상**이며 없으면 기동이 거부됩니다.
+- 개발 환경(`development`/`dev`/`local`/`test`)이 아니면 `JWT_SECRET`은 **32바이트 이상**이어야 하며, 없거나 공개된 예시 값이면 기동이 거부됩니다.

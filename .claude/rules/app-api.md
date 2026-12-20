@@ -22,7 +22,7 @@ paths:
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
 - **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
-- **Other fields:** `ctx.db` (`DbPool`), `ctx.path`, `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
+- **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
   - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
     ```rust
@@ -32,6 +32,7 @@ paths:
         ("age", "numeric"),
     ]).await?;
     ```
+  - Fields whose name contains `password`, `passwd`, `pwd`, `secret` or `token` are never saved as `old` input (it would sit in the session store in plaintext).
   - Rules: `required`, `min_length[N]`, `max_length[N]`, `valid_email`, `numeric`, `matches[field]`, `in_list[a,b]`, `regex_match[pattern]`, `valid_url`, `unique[table.col]` (exclude own row on update: `unique[table.col,<id>]`; the PK column name is fixed to `id`)
   - Rules split only on `|` outside brackets, so patterns may contain `|`, e.g. `regex_match[^(a|b)$]`. Bad arguments, patterns or identifiers never pass silently: error log + validation failure.
   - Message locale: `APP_LOCALE=ko|en` (default ko). Field label: append `=label` to the field name `("email=이메일", "required")` → only the field name in messages is replaced (error key and `old()` stay `email`).
@@ -120,7 +121,7 @@ paths:
 
 ### ⑥ REST API and JWT
 - Responses: `ctx.api_ok(data, msg)` (200), `api_created` (201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)` (422).
-- Auth: inside a `JwtAuthFilter::boxed()` group, `ctx.auth_id()` -> `Option<i64>`. Issue tokens with `create_jwt(user_id, email)?` (HS256 only, expiry `JWT_EXPIRE_HOURS`, unique `jti` per token). To revoke tokens on logout or theft, use `JwtAuthFilter::with_revocation(app.cache_handle())` on the group and call `ctx.revoke_jwt().await?` in the logout action (`boxed()` does not check the revocation list; use `CACHE_DRIVER=redis` in production). With the revocation filter, old tokens without `jti` are rejected (re-login needed). Production `JWT_SECRET` must be at least 32 bytes.
+- Auth: inside a `JwtAuthFilter::boxed()` group, `ctx.auth_id()` -> `Option<i64>`. Issue tokens with `create_jwt(user_id, email)?` (HS256 only, expiry `JWT_EXPIRE_HOURS`, unique `jti` per token). To revoke tokens on logout or theft, use `JwtAuthFilter::with_revocation(app.cache_handle())` on the group and call `ctx.revoke_jwt().await?` in the logout action (`boxed()` does not check the revocation list; use `CACHE_DRIVER=redis` in production). With the revocation filter, old tokens without `jti` are rejected (re-login needed). Unless `APP_ENV` is development/dev/local/test, `JWT_SECRET` must be at least 32 bytes and not a published example value, or startup is refused (both unset: random per-process key).
 - Paths under `/api` are stateless: no session, CSRF or flash.
 
 ### ⑦ Realtime, queue and cron
@@ -137,7 +138,7 @@ paths:
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 
 ### ⑨ Configuration (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year when production + SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
+`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` (default: false only in development environments) `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year outside development environments when SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
 
 ---
 

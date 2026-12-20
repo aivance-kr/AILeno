@@ -9,11 +9,11 @@
 use crate::{
     cache::Cache,
     config::AppConfig,
-    core::{AppSession, BoxedFilter, Filter},
+    core::{full_path, is_api_path, AppSession, BoxedFilter, Filter},
 };
 use async_trait::async_trait;
 use axum::{
-    extract::{ConnectInfo, OriginalUri, Request},
+    extract::{ConnectInfo, Request},
     http::{header, Extensions, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -40,10 +40,6 @@ fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn is_api_path(path: &str) -> bool {
-    path == "/api" || path.starts_with("/api/")
 }
 
 /// 클라이언트 IP. `trust_proxy`가 true일 때만 `X-Forwarded-For`를 신뢰한다
@@ -188,11 +184,7 @@ impl RateLimitFilter {
 impl Filter for RateLimitFilter {
     async fn before(&self, req: &mut Request, _session: &AppSession) -> Result<(), Response> {
         // 그룹 필터는 nest로 접두사가 제거된 경로를 보므로 원본 경로로 API 여부를 판단한다
-        let path = req
-            .extensions()
-            .get::<OriginalUri>()
-            .map(|u| u.0.path().to_string())
-            .unwrap_or_else(|| req.uri().path().to_string());
+        let path = full_path(req.extensions(), req.uri());
         // 정적 파일은 페이지당 다수 요청이라 제한 대상에서 제외한다
         if path.starts_with("/public/") {
             return Ok(());
