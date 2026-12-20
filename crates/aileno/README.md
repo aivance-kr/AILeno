@@ -145,6 +145,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
+# cargo spark make:* 가 만드는 코드가 사용 (버전은 aileno 와 같아야 함)
+argon2 = "0.5"
+async-trait = "0.1"
+axum = "0.7"
 ```
 
 PostgreSQL 을 쓰려면 위의 두 줄을 아래처럼 바꿉니다.

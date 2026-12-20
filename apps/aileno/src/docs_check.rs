@@ -2,8 +2,9 @@
 //! - `.env.example`의 모든 키가 설정 레퍼런스에 문서화됐는지
 //! - SUMMARY.md의 링크가 실제 파일을 가리키는지, 고아 문서가 없는지
 //! - README가 문서 사이트를 링크하는지
+//! - 생성기 stub 이 쓰는 crate 가 앱 의존성에 있는지
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -113,4 +114,61 @@ fn readme_links_to_docs_site() {
         readme.contains("docs/book"),
         "README.md가 docs/book을 링크하지 않음"
     );
+}
+
+/// `[dependencies]` 의 crate 이름(`-` → `_`)과 버전
+fn dependency_versions(manifest: &str) -> BTreeMap<String, String> {
+    manifest
+        .lines()
+        .skip_while(|l| l.trim() != "[dependencies]")
+        .skip(1)
+        .take_while(|l| !l.starts_with('['))
+        .filter_map(|l| {
+            let (name, spec) = l.split_once('=')?;
+            let spec = spec.split_once("version").map_or(spec, |(_, v)| v);
+            let version = spec.split('"').nth(1)?;
+            Some((name.trim().replace('-', "_"), version.to_string()))
+        })
+        .collect()
+}
+
+/// 생성 코드가 앱에서 컴파일되려면 stub 이 쓰는 crate 가 앱에도 같은 버전으로 있어야 한다
+#[test]
+fn app_has_every_crate_used_by_generator_stubs() {
+    fn visit(dir: &Path, out: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.to_string_lossy().ends_with(".rs.stub") {
+                for line in read(&path).lines() {
+                    if let Some((name, _)) =
+                        line.strip_prefix("use ").and_then(|l| l.split_once("::"))
+                    {
+                        out.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut used = BTreeSet::new();
+    visit(&root().join("crates/aileno/stubs"), &mut used);
+    for builtin in ["crate", "std", "super", "self"] {
+        used.remove(builtin);
+    }
+    assert!(used.contains("axum"), "stub 을 읽지 못함: {used:?}");
+
+    let app = dependency_versions(&read(&app_dir().join("Cargo.toml")));
+    let core = dependency_versions(&read(&root().join("crates/aileno/Cargo.toml")));
+    for name in &used {
+        assert!(
+            app.contains_key(name),
+            "apps/aileno/Cargo.toml 에 {name} 없음"
+        );
+        assert_eq!(
+            app.get(name),
+            core.get(name),
+            "{name} 버전이 프레임워크와 다름"
+        );
+    }
 }
