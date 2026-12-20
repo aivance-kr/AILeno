@@ -13,6 +13,7 @@
 
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git AILeno-dev && cd AILeno-dev
+cd apps/aileno                  # 앱 명령은 앱 폴더에서 실행합니다
 cp .env.example .env            # DATABASE_URL 등 수정
 ```
 

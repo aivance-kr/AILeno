@@ -200,7 +200,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 use app::filters::auth::AuthFilter;
 ```
 
-그다음 `routes()`의 `.get("/", home)` 뒤(`;` 앞)에 아래를 이어 붙입니다. `make:auth`가 만든 로그인 라우트, 공개 라우트, 로그인이 필요한 그룹 순서입니다.
+그다음 `routes()`의 `.get("/", home)` 바로 다음 줄에 아래를 끼워 넣습니다. `make:auth`가 만든 로그인 라우트, 공개 라우트, 로그인이 필요한 그룹 순서입니다.
 
 ```rust
         .get("/login", app::controllers::auth::login_form)
@@ -232,7 +232,7 @@ cargo check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo spark serve
 ```
 
-`http://127.0.0.1:3000`의 `/register`로 가입 → `/posts/create`에서 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
+`http://127.0.0.1:3000`의 `/register`로 가입 → `/login`에서 로그인(로그인하면 첫 화면으로 이동) → 주소창에 `/posts/create`를 입력해 글 작성 → `/posts`에서 목록과 페이지네이션을 확인합니다.
 
 ## 다음 단계
 
