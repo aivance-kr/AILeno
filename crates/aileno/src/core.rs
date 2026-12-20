@@ -23,9 +23,10 @@ use axum::{
     body::to_bytes,
     extract::{
         ws::{WebSocket, WebSocketUpgrade},
-        DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Query, Request, State,
+        DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, OriginalUri, Path, Query,
+        Request, State,
     },
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{header, Extensions, HeaderMap, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
@@ -309,6 +310,7 @@ pub struct Ctx {
     /// 클라이언트 IP (`TRUST_PROXY=true`면 `X-Forwarded-For` 첫 값, 아니면 소켓 주소, 불명이면 "unknown")
     pub ip: String,
     pub method: Method,
+    /// 그룹 접두사를 포함한 전체 경로
     pub path: String,
     pub referer: Option<String>,
     pub params: HashMap<String, String>,
@@ -379,7 +381,7 @@ impl Ctx {
         if let Err(errors) = Validator::validate_async(&self.post_data, rules, &self.db).await? {
             self.session.set_flashdata("_errors", &errors).await?;
             self.session
-                .set_flashdata("_old_input", &self.post_data)
+                .set_flashdata("_old_input", flashable_input(&self.post_data))
                 .await?;
             return Err(AppError::Response(
                 Redirect::to(self.back_url()).into_response(),
@@ -558,6 +560,32 @@ impl Ctx {
     }
 }
 
+/// 그룹(nest) 안에서는 `uri`에서 접두사가 빠지므로 원본 경로를 쓴다.
+pub(crate) fn full_path(extensions: &Extensions, uri: &Uri) -> String {
+    extensions
+        .get::<OriginalUri>()
+        .map_or(uri, |original| &original.0)
+        .path()
+        .to_string()
+}
+
+/// 무상태 API 경로인지. 반드시 `full_path`로 얻은 전체 경로를 넘긴다.
+pub(crate) fn is_api_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
+/// 이전 입력으로 세션에 남겨도 되는 값만 고른다. 비밀번호·토큰류는 평문으로 저장되지 않게 뺀다.
+fn flashable_input(post: &HashMap<String, String>) -> HashMap<&str, &str> {
+    const SENSITIVE: [&str; 5] = ["password", "passwd", "pwd", "secret", "token"];
+    post.iter()
+        .filter(|(key, _)| {
+            let key = key.to_lowercase();
+            !SENSITIVE.iter().any(|word| key.contains(word))
+        })
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect()
+}
+
 #[async_trait]
 impl FromRequest<AppState> for Ctx {
     type Rejection = Response;
@@ -571,7 +599,7 @@ impl FromRequest<AppState> for Ctx {
 
         let method = parts.method.clone();
         let headers = parts.headers.clone();
-        let path = parts.uri.path().to_string();
+        let path = full_path(&parts.extensions, &parts.uri);
         let ip = client_ip(
             &parts.headers,
             &parts.extensions,
@@ -657,7 +685,7 @@ impl FromRequest<AppState> for Ctx {
         let session = AppSession { inner: session };
         // 세션 기반 웹 요청만: CSRF 토큰 준비. GET 요청에서만 플래시를 소비(리다이렉트 사이에 소실 방지)
         let mut shared = ViewShared::default();
-        if path != "/api" && !path.starts_with("/api/") {
+        if !is_api_path(&path) {
             shared.csrf = get_or_create_csrf_token(&session).await;
             if let Err(e) = session.touch(chrono::Utc::now().timestamp()).await {
                 tracing::warn!(error = %e, "세션 만료 갱신 실패");
@@ -1225,5 +1253,96 @@ mod session_write_tests {
         AppSession {
             inner: Session::new(first.id(), store, None),
         }
+    }
+}
+
+#[cfg(test)]
+mod request_safety_tests {
+    use super::*;
+    use crate::csrf::CsrfFilter;
+    use axum::body::{to_bytes, Body};
+    use tower::ServiceExt;
+
+    async fn path_page(ctx: Ctx) -> AppResult {
+        Ok(ctx.path.clone().into_response())
+    }
+
+    async fn register(ctx: Ctx) -> AppResult {
+        ctx.validate_or_back(&[("email", "required|valid_email")])
+            .await?;
+        ctx.redirect("/")
+    }
+
+    async fn old_input(ctx: Ctx) -> AppResult {
+        Ok(axum::Json(ctx.shared.old.clone()).into_response())
+    }
+
+    fn router() -> Router {
+        let db = DbPool::connect_lazy(&crate::dialect::dummy_url("unused")).unwrap();
+        App::with_pool(AppConfig::init(), db)
+            .get("/old", old_input)
+            .post("/register", register)
+            .group("/api/v1", &[CsrfFilter::boxed()], |g| {
+                g.get("/x", path_page).post("/x", path_page)
+            })
+            .group("/admin", &[CsrfFilter::boxed()], |g| {
+                g.post("/api/x", path_page)
+            })
+            .into_router()
+    }
+
+    async fn send(app: &Router, req: Request) -> (Response, String) {
+        let (parts, body) = app.clone().oneshot(req).await.unwrap().into_parts();
+        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        let text = String::from_utf8_lossy(&body).into_owned();
+        (Response::from_parts(parts, Body::empty()), text)
+    }
+
+    #[tokio::test]
+    async fn api_group_stays_stateless_and_sees_full_path() {
+        let req = Request::get("/api/v1/x").body(Body::empty()).unwrap();
+        let (res, body) = send(&router(), req).await;
+        assert_eq!(body, "/api/v1/x");
+        assert!(!res.headers().contains_key(header::SET_COOKIE));
+    }
+
+    #[tokio::test]
+    async fn group_csrf_filter_judges_api_by_full_path() {
+        let app = router();
+        let req = Request::post("/api/v1/x").body(Body::empty()).unwrap();
+        assert_eq!(send(&app, req).await.0.status(), StatusCode::OK);
+
+        // 접두사를 뺀 경로가 /api 로 시작해도 API 가 아니므로 검사한다
+        let req = Request::post("/admin/api/x").body(Body::empty()).unwrap();
+        assert_eq!(send(&app, req).await.0.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn failed_validation_does_not_store_secrets() {
+        let app = router();
+        let req = Request::post("/register")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "email=bad&name=gil&password=pw1&password_confirm=pw1&newPassword=pw1\
+                 &_csrf_token=t&api_secret=s",
+            ))
+            .unwrap();
+        let (res, _) = send(&app, req).await;
+        let cookie = res.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let req = Request::get("/old")
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let old: HashMap<String, String> = serde_json::from_str(&send(&app, req).await.1).unwrap();
+        let mut keys: Vec<_> = old.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["email", "name"]);
     }
 }

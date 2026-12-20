@@ -1,4 +1,4 @@
-use crate::core::{AppSession, Filter};
+use crate::core::{full_path, is_api_path, AppSession, Filter};
 use async_trait::async_trait;
 use axum::{
     extract::Request,
@@ -32,8 +32,7 @@ pub struct CsrfFilter;
 #[async_trait]
 impl Filter for CsrfFilter {
     async fn before(&self, req: &mut Request, session: &AppSession) -> Result<(), Response> {
-        let path = req.uri().path();
-        if path == "/api" || path.starts_with("/api/") {
+        if is_api_path(&full_path(req.extensions(), req.uri())) {
             return Ok(());
         }
         if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
