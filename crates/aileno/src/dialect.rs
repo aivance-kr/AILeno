@@ -1,5 +1,8 @@
 //! DB 방언 차이를 한곳에 모은다. 손으로 쓰는 SQL 은 `?` 자리표시자로 쓰고 [`sql`] 을 거친다.
 
+#[cfg(feature = "postgres")]
+use sqlx::AssertSqlSafe;
+use sqlx::{SqlSafeStr, SqlStr};
 use std::borrow::Cow;
 
 /// 현재 시각(유닉스 초, UTC) SQL 식.
@@ -143,47 +146,28 @@ pub fn insert_ignore(table: &str, cols: &str, values: &str) -> String {
     format!("INSERT INTO {table} ({cols}) VALUES ({values}) ON CONFLICT DO NOTHING")
 }
 
-/// 변환한 SQL 을 `'static` 으로 한 번만 만들어 재사용한다. 호출 지점마다 SQL 문자열이 정해져 있어
-/// (동적 `IN (?, …)` 목록도 길이가 몇 가지뿐) 개수가 한정된다.
-#[cfg(feature = "postgres")]
-fn leak_cached(sql: String) -> &'static str {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(found) = cache.get(&sql) {
-        return found;
+/// SQL 문자열을 이 빌드의 DB 형식으로 바꾼다. 감사(`SqlSafeStr`)를 통과한 문자열만 받으며,
+/// 자리표시자 번호만 바꾸므로 변환 결과도 같은 안전성을 유지한다.
+fn prepare(q: impl SqlSafeStr) -> SqlStr {
+    let q = q.into_sql_str();
+    #[cfg(feature = "postgres")]
+    if let Cow::Owned(converted) = to_dollar_placeholders(q.as_str()) {
+        // 감사된 SQL 에서 `?` → `$n` 만 바꾼 결과다(새 내용이 끼어들지 않는다).
+        return AssertSqlSafe(converted).into_sql_str();
     }
-    let leaked: &'static str = Box::leak(sql.clone().into_boxed_str());
-    cache.insert(sql, leaked);
-    leaked
-}
-
-#[cfg(feature = "mysql")]
-fn prepare(q: &str) -> &str {
     q
 }
 
-#[cfg(feature = "postgres")]
-fn prepare(q: &str) -> &str {
-    match to_dollar_placeholders(q) {
-        Cow::Borrowed(_) => q,
-        Cow::Owned(converted) => leak_cached(converted),
-    }
-}
-
-type Args<'q> = <crate::db::Db as sqlx::Database>::Arguments<'q>;
+type Args = <crate::db::Db as sqlx::Database>::Arguments;
 
 /// `sqlx::query` 와 같지만 `?` 자리표시자를 이 빌드의 DB 형식으로 바꿔 준다.
-pub fn query(q: &str) -> sqlx::query::Query<'_, crate::db::Db, Args<'_>> {
+/// sqlx 0.9 부터 문자열 리터럴이 아닌 SQL 은 `AssertSqlSafe(..)` 로 감싸 넘긴다(감사 책임은 호출자).
+pub fn query<'q>(q: impl SqlSafeStr) -> sqlx::query::Query<'q, crate::db::Db, Args> {
     sqlx::query::<crate::db::Db>(prepare(q))
 }
 
 /// `sqlx::query_as` 의 방언 대응판.
-pub fn query_as<'q, O>(q: &'q str) -> sqlx::query::QueryAs<'q, crate::db::Db, O, Args<'q>>
+pub fn query_as<'q, O>(q: impl SqlSafeStr) -> sqlx::query::QueryAs<'q, crate::db::Db, O, Args>
 where
     O: for<'r> sqlx::FromRow<'r, crate::db::DbRow>,
 {
@@ -191,7 +175,9 @@ where
 }
 
 /// `sqlx::query_scalar` 의 방언 대응판.
-pub fn query_scalar<'q, O>(q: &'q str) -> sqlx::query::QueryScalar<'q, crate::db::Db, O, Args<'q>>
+pub fn query_scalar<'q, O>(
+    q: impl SqlSafeStr,
+) -> sqlx::query::QueryScalar<'q, crate::db::Db, O, Args>
 where
     (O,): for<'r> sqlx::FromRow<'r, crate::db::DbRow>,
 {
@@ -202,24 +188,22 @@ where
 /// 기본 키 컬럼 이름이 `id` 인 테이블에만 쓴다.
 pub struct InsertId<'q> {
     #[cfg(feature = "mysql")]
-    inner: sqlx::query::Query<'q, crate::db::Db, Args<'q>>,
+    inner: sqlx::query::Query<'q, crate::db::Db, Args>,
     #[cfg(feature = "postgres")]
-    inner: sqlx::query::QueryScalar<'q, crate::db::Db, i64, Args<'q>>,
+    inner: sqlx::query::QueryScalar<'q, crate::db::Db, i64, Args>,
 }
 
-pub fn insert_id(q: &str) -> InsertId<'_> {
+pub fn insert_id<'q>(q: impl SqlSafeStr) -> InsertId<'q> {
     #[cfg(feature = "mysql")]
     {
         InsertId { inner: query(q) }
     }
     #[cfg(feature = "postgres")]
     {
-        let sql = leak_cached(match to_dollar_placeholders(q) {
-            Cow::Borrowed(b) => format!("{b} RETURNING id"),
-            Cow::Owned(o) => format!("{o} RETURNING id"),
-        });
+        // 감사된 SQL 뒤에 고정 문구만 붙인다.
+        let sql = format!("{} RETURNING id", prepare(q).as_str());
         InsertId {
-            inner: sqlx::query_scalar::<crate::db::Db, i64>(sql),
+            inner: sqlx::query_scalar::<crate::db::Db, i64>(AssertSqlSafe(sql)),
         }
     }
 }

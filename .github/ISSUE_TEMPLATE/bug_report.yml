@@ -21,7 +21,7 @@ body:
     attributes:
       label: 환경
       description: OS, Rust 버전(rustc --version), DB 종류와 버전
-      placeholder: "예: macOS 15, rustc 1.89, MySQL 8.0"
+      placeholder: "예: macOS 15, rustc 1.94, MySQL 8.0"
     validations:
       required: true
   - type: textarea

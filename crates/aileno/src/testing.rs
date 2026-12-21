@@ -17,6 +17,7 @@ use axum::{
 use sqlx::mysql::MySqlConnectOptions as ConnectOptions;
 #[cfg(feature = "postgres")]
 use sqlx::postgres::PgConnectOptions as ConnectOptions;
+use sqlx::AssertSqlSafe;
 use std::{collections::BTreeMap, str::FromStr};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -68,7 +69,8 @@ impl TestDb {
         let admin = DbPool::connect_with(options.clone())
             .await
             .expect("테스트 DB 접속 실패");
-        sqlx::query(&create_database_sql(&schema))
+        // 스키마명은 검증된 기본 이름 + UUID 로 만든다(테스트 전용).
+        sqlx::query(AssertSqlSafe(create_database_sql(&schema)))
             .execute(&admin)
             .await
             .expect("테스트 스키마 생성 실패");
@@ -96,7 +98,8 @@ impl TestDb {
     /// 세미콜론으로 구분된 DDL/DML을 순서대로 실행한다(테스트 전용 테이블 준비용).
     pub async fn exec_script(&self, sql: &str) {
         for stmt in sql.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            sqlx::query(stmt)
+            // 테스트 코드가 직접 쓴 SQL 만 들어온다.
+            sqlx::query(AssertSqlSafe(stmt))
                 .execute(&self.pool)
                 .await
                 .unwrap_or_else(|e| panic!("테스트 SQL 실패: {e}\n{stmt}"));
@@ -156,12 +159,14 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
             .unwrap_or_default();
     for id in ids {
         // 그 사이에 이미 끝난 연결이면 실패해도 된다.
-        let _ = sqlx::query(&format!("KILL {id}")).execute(&mut *conn).await;
+        let _ = sqlx::query(AssertSqlSafe(format!("KILL {id}")))
+            .execute(&mut *conn)
+            .await;
     }
     let _ = sqlx::query("SET SESSION lock_wait_timeout = 5")
         .execute(&mut *conn)
         .await;
-    if let Err(e) = sqlx::query(&format!("DROP DATABASE IF EXISTS `{schema}`"))
+    if let Err(e) = sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS `{schema}`")))
         .execute(&mut *conn)
         .await
     {
@@ -182,9 +187,11 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
     .bind(schema)
     .execute(&mut *conn)
     .await;
-    if let Err(e) = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{schema}\""))
-        .execute(&mut *conn)
-        .await
+    if let Err(e) = sqlx::query(AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS \"{schema}\""
+    )))
+    .execute(&mut *conn)
+    .await
     {
         eprintln!("⚠️  테스트 스키마 '{schema}' 삭제 실패: {e}");
     }

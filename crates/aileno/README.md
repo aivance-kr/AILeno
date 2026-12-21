@@ -138,7 +138,7 @@ touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
 [dependencies]
 aileno = "0.1"
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "migrate"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "mysql", "migrate"] }
 minijinja = "2"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
@@ -155,7 +155,7 @@ PostgreSQL 을 쓰려면 위의 두 줄을 아래처럼 바꿉니다.
 
 ```toml
 aileno = { version = "0.1", default-features = false, features = ["postgres"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "migrate"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "migrate"] }
 ```
 
 **3. `.cargo/config.toml`**: `cargo spark` 별칭
@@ -312,7 +312,7 @@ DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL
 
 ## 요구사항
 
-- Rust 1.89 이상 (edition 2021)
+- Rust 1.94 이상 (edition 2021)
 - MySQL 8 / MariaDB 10.6+ / PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
 - (선택) Redis — 운영 환경의 캐시·rate limit·세션 공유에 권장
 

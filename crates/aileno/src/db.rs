@@ -4,7 +4,7 @@ use crate::dialect;
 use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
-use sqlx::{migrate::Migrator, FromRow, QueryBuilder};
+use sqlx::{migrate::Migrator, AssertSqlSafe, FromRow, QueryBuilder};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 
 /// 이 빌드가 쓰는 DB 드라이버. 앱·스텁은 sqlx 의 DB 별 타입 대신 아래 별칭을 쓴다.
@@ -74,7 +74,8 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
             Self::TABLE,
             Self::PRIMARY_KEY
         );
-        Ok(sqlx::query_as::<_, Self>(&dialect::sql(&sql))
+        // TABLE·PRIMARY_KEY 는 모델 정의 상수다(id 는 bind).
+        Ok(dialect::query_as::<Self>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(db)
             .await?)
@@ -82,7 +83,9 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
 
     async fn all(db: &DbPool) -> Result<Vec<Self>, AppError> {
         let sql = format!("SELECT * FROM {}", Self::TABLE);
-        Ok(sqlx::query_as::<_, Self>(&sql).fetch_all(db).await?)
+        Ok(sqlx::query_as::<_, Self>(AssertSqlSafe(sql))
+            .fetch_all(db)
+            .await?)
     }
 
     /// 삽입 후 `last_insert_id` 반환. 한 호출의 값 타입은 하나다(예: `&str`끼리).
@@ -148,7 +151,8 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
             Self::TABLE,
             Self::PRIMARY_KEY
         );
-        Ok(sqlx::query(&dialect::sql(&sql))
+        // TABLE·PRIMARY_KEY 는 모델 정의 상수다(id 는 bind).
+        Ok(dialect::query(AssertSqlSafe(sql))
             .bind(id)
             .execute(db)
             .await?
@@ -243,7 +247,7 @@ where
         self
     }
 
-    fn push_wheres(&self, b: &mut QueryBuilder<'static, Db>) {
+    fn push_wheres(&self, b: &mut QueryBuilder<Db>) {
         for (i, (col, op, val)) in self.wheres.iter().enumerate() {
             b.push(if i == 0 { " WHERE " } else { " AND " });
             match (*op, val) {
@@ -266,7 +270,7 @@ where
         }
     }
 
-    fn build_select(&self) -> QueryBuilder<'static, Db> {
+    fn build_select(&self) -> QueryBuilder<Db> {
         let mut b = QueryBuilder::new(format!("SELECT * FROM {}", self.table));
         self.push_wheres(&mut b);
         if !self.orders.is_empty() {
@@ -306,7 +310,7 @@ where
 
     pub async fn count(mut self, db: &DbPool) -> Result<u64, AppError> {
         self.take_error()?;
-        let mut b: QueryBuilder<'static, Db> =
+        let mut b: QueryBuilder<Db> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
         self.push_wheres(&mut b);
         let n: i64 = b.build_query_scalar().fetch_one(db).await?;
@@ -323,7 +327,7 @@ where
             .unwrap_or(1)
             .max(1);
 
-        let mut count_b: QueryBuilder<'static, Db> =
+        let mut count_b: QueryBuilder<Db> =
             QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", self.table));
         self.push_wheres(&mut count_b);
         let total: i64 = count_b.build_query_scalar().fetch_one(&ctx.db).await?;

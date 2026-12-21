@@ -18,7 +18,7 @@ pub enum DbValue {
 
 impl DbValue {
     /// 값을 바인딩 자리표시자로 붙인다. NULL 은 SQL `NULL` 을 그대로 쓴다.
-    pub fn push(self, b: &mut QueryBuilder<'_, Db>) {
+    pub fn push(self, b: &mut QueryBuilder<Db>) {
         match self {
             Self::Null => b.push("NULL"),
             Self::Bool(v) => b.push_bind(v),

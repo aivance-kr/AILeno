@@ -145,8 +145,9 @@ impl Validator {
                                 crate::dialect::quote_ident("id")
                             ));
                         }
-                        let sql = crate::dialect::sql(&sql);
-                        let mut q = sqlx::query_scalar::<_, i64>(&sql).bind(val.to_string());
+                        // table·col 은 is_ident 를 통과한 식별자만 오고, 값은 bind 한다.
+                        let mut q = crate::dialect::query_scalar::<i64>(sqlx::AssertSqlSafe(sql))
+                            .bind(val.to_string());
                         if let Some(id) = ignore_id {
                             // PostgreSQL 은 숫자 컬럼에 문자열 바인딩을 거부한다. 숫자가 아니면 DB 오류가 아니라
                             // 검증 실패로 둔다.
