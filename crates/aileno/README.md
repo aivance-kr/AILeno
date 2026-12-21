@@ -136,7 +136,7 @@ touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
 
 ```toml
 [dependencies]
-aileno = "0.1"
+aileno = "0.2"
 tokio = { version = "1", features = ["full"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "mysql", "migrate"] }
 minijinja = "2"
@@ -154,7 +154,7 @@ axum = "0.7"
 PostgreSQL 을 쓰려면 위의 두 줄을 아래처럼 바꿉니다.
 
 ```toml
-aileno = { version = "0.1", default-features = false, features = ["postgres"] }
+aileno = { version = "0.2", default-features = false, features = ["postgres"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "migrate"] }
 ```
 
