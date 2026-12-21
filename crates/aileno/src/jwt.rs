@@ -43,20 +43,19 @@ pub fn create_jwt(user_id: i64, email: &str) -> Result<String, AppError> {
     Ok(encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(cfg.jwt_secret.as_bytes()),
+        &EncodingKey::from_secret(cfg.jwt_secret.as_bytes())?,
     )?)
 }
 
 /// JWT 검증: 서명 + 만료 + 알고리즘(HS256 고정)
 pub fn verify_jwt(token: &str) -> Result<Claims, String> {
     let cfg = AppConfig::get();
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(cfg.jwt_secret.as_bytes()),
-        &Validation::new(Algorithm::HS256),
-    )
-    .map(|d| d.claims)
-    .map_err(|_| "유효하지 않거나 만료된 토큰입니다.".to_string())
+    // jsonwebtoken 12 부터 빈 시크릿은 키 생성 단계에서 거부된다.
+    let key = DecodingKey::from_secret(cfg.jwt_secret.as_bytes())
+        .map_err(|_| "유효하지 않거나 만료된 토큰입니다.".to_string())?;
+    decode::<Claims>(token, &key, &Validation::new(Algorithm::HS256))
+        .map(|d| d.claims)
+        .map_err(|_| "유효하지 않거나 만료된 토큰입니다.".to_string())
 }
 
 /// 토큰을 만료 시각까지 폐기한다. 폐기 표시는 토큰 잔여 수명만큼만 캐시에 남는다.
@@ -183,7 +182,7 @@ mod tests {
         encode(
             &Header::new(alg),
             claims,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .expect("서명")
     }
@@ -193,6 +192,13 @@ mod tests {
         let token = create_jwt(7, "a@b.co").expect("발급");
         let c = verify_jwt(&token).expect("검증");
         assert_eq!((c.sub, c.email.as_str()), (7, "a@b.co"));
+    }
+
+    /// jsonwebtoken 12 는 빈 HMAC 키를 키 생성 단계에서 거부한다(빈 시크릿으로 서명·검증 불가).
+    #[test]
+    fn empty_hmac_secret_is_rejected() {
+        assert!(EncodingKey::from_secret(b"").is_err());
+        assert!(DecodingKey::from_secret(b"").is_err());
     }
 
     #[test]
@@ -228,7 +234,7 @@ mod tests {
         let forged = encode(
             &Header::new(Algorithm::HS256),
             &claims(3600),
-            &EncodingKey::from_secret(b"another-secret"),
+            &EncodingKey::from_secret(b"another-secret").unwrap(),
         )
         .expect("서명");
         assert!(verify_jwt(&forged).is_err());
@@ -251,7 +257,7 @@ mod tests {
         let token = encode(
             &Header::new(Algorithm::HS256),
             &legacy,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .unwrap();
         assert_eq!(verify_jwt(&token).unwrap().jti, "");
@@ -285,7 +291,7 @@ mod tests {
         let token = encode(
             &Header::new(Algorithm::HS256),
             &legacy,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .unwrap();
         let mut req = axum::http::Request::builder()

@@ -799,7 +799,7 @@ async fn migrate_rollback_undoes_only_latest() {
     let exists = |table: &'static str| {
         let pool = db.pool.clone();
         async move {
-            sqlx::query_scalar::<_, i64>(&crate::dialect::sql(TABLE_EXISTS_SQL))
+            crate::dialect::query_scalar::<i64>(TABLE_EXISTS_SQL)
                 .bind(table)
                 .fetch_one(&pool)
                 .await
