@@ -77,14 +77,14 @@ impl DbSessionStore {
             .execute(&mut *tx)
             .await?;
         for stmt in CREATE_TABLE_SQL {
-            sqlx::query(stmt).execute(&mut *tx).await?;
+            sqlx::query(*stmt).execute(&mut *tx).await?;
         }
         tx.commit().await
     }
 
     /// 만료된 세션 물리 삭제. 삭제 건수를 반환한다.
     pub async fn delete_expired(&self) -> std::result::Result<u64, sqlx::Error> {
-        let res = sqlx::query(&dialect::sql("DELETE FROM sessions WHERE expiry_date < ?"))
+        let res = dialect::query("DELETE FROM sessions WHERE expiry_date < ?")
             .bind(OffsetDateTime::now_utc().unix_timestamp())
             .execute(&self.pool)
             .await?;
@@ -93,7 +93,7 @@ impl DbSessionStore {
 
     async fn upsert(&self, record: &Record) -> Result<()> {
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
-        sqlx::query(&dialect::sql(UPSERT_SQL))
+        dialect::query(UPSERT_SQL)
             .bind(id_key(&record.id))
             .bind(data)
             .bind(expiry_to_ts(record.expiry_date))
@@ -111,7 +111,8 @@ impl SessionStore for DbSessionStore {
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
         loop {
             let insert = dialect::insert_ignore("sessions", "id, data, expiry_date", "?, ?, ?");
-            let res = sqlx::query(&dialect::sql(&insert))
+            // 테이블·컬럼명은 상수다(값은 bind).
+            let res = dialect::query(sqlx::AssertSqlSafe(insert))
                 .bind(id_key(&record.id))
                 .bind(&data)
                 .bind(expiry_to_ts(record.expiry_date))
@@ -130,9 +131,9 @@ impl SessionStore for DbSessionStore {
     }
 
     async fn load(&self, session_id: &Id) -> Result<Option<Record>> {
-        let row: Option<(Vec<u8>, i64)> = sqlx::query_as(&dialect::sql(
+        let row: Option<(Vec<u8>, i64)> = dialect::query_as(
             "SELECT data, expiry_date FROM sessions WHERE id = ? AND expiry_date >= ?",
-        ))
+        )
         .bind(id_key(session_id))
         .bind(OffsetDateTime::now_utc().unix_timestamp())
         .fetch_optional(&self.pool)
@@ -149,7 +150,7 @@ impl SessionStore for DbSessionStore {
     }
 
     async fn delete(&self, session_id: &Id) -> Result<()> {
-        sqlx::query(&dialect::sql("DELETE FROM sessions WHERE id = ?"))
+        dialect::query("DELETE FROM sessions WHERE id = ?")
             .bind(id_key(session_id))
             .execute(&self.pool)
             .await

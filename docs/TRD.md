@@ -10,10 +10,10 @@
 | 언어 | Rust stable, edition 2021 | |
 | HTTP | axum 0.7 (+`multipart`, `ws`) | tower 0.5 기반 |
 | 런타임 | tokio (full) | |
-| DB | sqlx 0.8, MySQL, `migrate` | 컴파일 타임 쿼리 매크로 미사용(DB 없이 빌드) |
+| DB | sqlx 0.9, MySQL·PostgreSQL, `migrate` | 컴파일 타임 쿼리 매크로 미사용(DB 없이 빌드) |
 | 템플릿 | minijinja 2 (`loader`) | |
 | 세션 | tower-sessions 0.13 `MemoryStore` | 영속화 과제(§11) |
-| 인증 | jsonwebtoken 9(HS256), argon2 0.5 | |
+| 인증 | jsonwebtoken 12(HS256, `rust_crypto` 백엔드), argon2 0.5 | |
 | 임베딩 | rust-embed 8, mime_guess | |
 | 스케줄 | cron 0.12 + chrono | |
 | CLI | clap 4 (derive) | `cargo spark` = `run --` 별칭 |

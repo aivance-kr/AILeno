@@ -16,7 +16,7 @@ use chrono::Local;
 use cron::Schedule;
 use futures_util::future::BoxFuture;
 use serde::{de::DeserializeOwned, Serialize};
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::{
     collections::HashMap,
     str::FromStr,
@@ -105,7 +105,7 @@ pub async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
         .execute(&mut *tx)
         .await?;
     for stmt in CREATE_TABLES_SQL {
-        sqlx::query(stmt).execute(&mut *tx).await?;
+        sqlx::query(*stmt).execute(&mut *tx).await?;
     }
     tx.commit().await
 }
@@ -194,7 +194,8 @@ impl JobQueue {
         );
         let max_retries = job.max_retries() as RawCount;
         #[cfg(feature = "mysql")]
-        let id = sqlx::query(&dialect::sql(&insert))
+        // 보간 값은 상수 EPOCH_NOW 뿐이다(입력값은 모두 bind).
+        let id = dialect::query(AssertSqlSafe(insert))
             .bind(J::name())
             .bind(payload)
             .bind(max_retries)
@@ -203,7 +204,7 @@ impl JobQueue {
             .last_insert_id();
         #[cfg(feature = "postgres")]
         let id = {
-            let id: i64 = sqlx::query_scalar(&dialect::sql(&format!("{insert} RETURNING id")))
+            let id: i64 = dialect::query_scalar(AssertSqlSafe(format!("{insert} RETURNING id")))
                 .bind(J::name())
                 .bind(payload)
                 .bind(max_retries)
@@ -231,7 +232,8 @@ impl JobQueue {
                 OR (status = 'running' AND locked_until < {EPOCH_NOW})
              ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED"
         );
-        let rows = sqlx::query(&dialect::sql(&select))
+        // 보간 값은 상수 EPOCH_NOW 뿐이다.
+        let rows = dialect::query(AssertSqlSafe(select))
             .bind(limit as RawId)
             // 구문을 캐시하지 않는다: MySQL 8.0 은 재사용한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행
             // 시각으로 굳혀, 부팅 뒤 투입한 작업이 재시작 전까지 점유되지 않는다.
@@ -247,7 +249,7 @@ impl JobQueue {
                 "UPDATE queue_jobs SET status = 'running', attempts = attempts + 1,
                  locked_until = {EPOCH_NOW} + ? WHERE id = ?"
             );
-            sqlx::query(&dialect::sql(&lock))
+            dialect::query(AssertSqlSafe(lock))
                 .bind(JOB_LOCK_SECS)
                 .bind(id)
                 .execute(&mut *tx)
@@ -276,7 +278,7 @@ impl JobQueue {
     }
 
     async fn complete(&self, id: u64) -> Result<(), sqlx::Error> {
-        sqlx::query(&dialect::sql("DELETE FROM queue_jobs WHERE id = ?"))
+        dialect::query("DELETE FROM queue_jobs WHERE id = ?")
             .bind(id as RawId)
             .execute(&self.db)
             .await?;
@@ -284,13 +286,11 @@ impl JobQueue {
     }
 
     async fn mark_dead(&self, id: u64, error: &str) -> Result<(), sqlx::Error> {
-        sqlx::query(&dialect::sql(
-            "UPDATE queue_jobs SET status = 'dead', last_error = ? WHERE id = ?",
-        ))
-        .bind(truncate(error))
-        .bind(id as RawId)
-        .execute(&self.db)
-        .await?;
+        dialect::query("UPDATE queue_jobs SET status = 'dead', last_error = ? WHERE id = ?")
+            .bind(truncate(error))
+            .bind(id as RawId)
+            .execute(&self.db)
+            .await?;
         Ok(())
     }
 
@@ -304,7 +304,7 @@ impl JobQueue {
             "UPDATE queue_jobs SET status = 'pending', available_at = {EPOCH_NOW} + ?,
              last_error = ? WHERE id = ?"
         );
-        sqlx::query(&dialect::sql(&retry))
+        dialect::query(AssertSqlSafe(retry))
             .bind(delay_secs)
             .bind(truncate(error))
             .bind(id as RawId)
@@ -430,20 +430,19 @@ pub async fn acquire_cron_lock(db: &DbPool, name: &str, fire_at: i64) -> Result<
         "name, fire_at, created_at",
         &format!("?, ?, {EPOCH_NOW}"),
     );
-    let res = sqlx::query(&dialect::sql(&insert))
+    // 테이블·컬럼명과 EPOCH_NOW 는 모두 상수다(입력값은 bind).
+    let res = dialect::query(AssertSqlSafe(insert))
         .bind(name)
         .bind(fire_at)
         .execute(db)
         .await?;
     if res.rows_affected() == 1 {
         // 오래된 락 행 정리(실패해도 실행에는 영향 없음)
-        let _ = sqlx::query(&dialect::sql(
-            "DELETE FROM cron_locks WHERE name = ? AND fire_at < ?",
-        ))
-        .bind(name)
-        .bind(fire_at - CRON_LOCK_RETENTION_SECS)
-        .execute(db)
-        .await;
+        let _ = dialect::query("DELETE FROM cron_locks WHERE name = ? AND fire_at < ?")
+            .bind(name)
+            .bind(fire_at - CRON_LOCK_RETENTION_SECS)
+            .execute(db)
+            .await;
         Ok(true)
     } else {
         Ok(false)
@@ -555,7 +554,10 @@ mod tests {
     }
 
     async fn count_rows(db: &DbPool, sql: &str) -> i64 {
-        sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_one(db)
+            .await
+            .unwrap()
     }
 
     static HTTP_RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -786,9 +788,9 @@ mod tests {
         assert_eq!(queue.claim(5).await.unwrap().len(), 0);
 
         // 점유가 만료되면 되찾는다(시도 횟수는 누적)
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "UPDATE queue_jobs SET locked_until = {EPOCH_NOW} - 1"
-        ))
+        )))
         .execute(&db.pool)
         .await
         .unwrap();
