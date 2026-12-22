@@ -47,27 +47,26 @@ fn normalize_mime(mime: &str) -> String {
         .map_or(base, |(_, name)| name.to_string())
 }
 
-/// 내용의 시그니처로 반드시 식별되어야 하는 형식인지.
-/// 이미지·음성·영상은 `infer`가 모르는 형식이라도 확인할 수 없으므로 거부 대상으로 본다.
-fn has_signature(mime: &str) -> bool {
+/// 브라우저가 내용을 직접 해석하는 형식(이미지·음성·영상)인지. 시그니처까지 허용 목록에 있어야 한다.
+fn is_media(mime: &str) -> bool {
     ["image/", "audio/", "video/"]
         .iter()
         .any(|kind| mime.starts_with(kind))
-        || (infer::is_mime_supported(mime) && !mime.starts_with("text/"))
 }
 
-/// 문서 형식이 일반 컨테이너(ZIP, OLE)로만 감지된 경우인지. 예: docx → ZIP, hwp → OLE
-fn is_container_of(detected: &str, declared: &str) -> bool {
-    let office = |names: &[&str]| names.iter().any(|name| declared.contains(name));
-    // `infer`가 직접 구분하는 형식(pdf 등)을 컨테이너로 위장한 경우는 통과시키지 않는다
-    let unknown = declared.starts_with("application/") && !infer::is_mime_supported(declared);
-    match detected {
-        "application/zip" => unknown || office(&["openxmlformats", "opendocument", "epub"]),
-        "application/x-ole-storage" => {
-            unknown || office(&["msword", "ms-excel", "ms-powerpoint", "ms-outlook"])
-        }
-        _ => false,
-    }
+/// 실행 파일(바이너리)인지.
+///
+/// `infer`는 앞 2바이트가 `MZ`면 exe로 보므로, "MZ세대"로 시작하는 텍스트를 막지 않도록
+/// DOS 헤더(64바이트)에 항상 있는 NUL까지 확인한다.
+fn is_executable(bytes: &[u8]) -> bool {
+    use infer::app;
+    let dos_header = &bytes[..bytes.len().min(64)];
+    (app::is_exe(bytes) && dos_header.contains(&0))
+        || app::is_elf(bytes)
+        || app::is_mach(bytes)
+        || app::is_java(bytes)
+        || app::is_dex(bytes)
+        || app::is_wasm(bytes)
 }
 
 #[derive(Clone, Debug)]
@@ -102,21 +101,24 @@ impl UploadedFile {
         infer::get(&self.bytes).map(|kind| kind.mime_type())
     }
 
-    /// 클라이언트가 보낸 MIME과 파일 내용이 모두 허용 목록에 맞는지 검사한다.
+    /// 클라이언트가 보낸 MIME이 허용 목록에 있고 파일 내용이 그와 어긋나지 않는지 검사한다.
     ///
-    /// 내용에서 형식을 알아낼 수 없으면 선언된 MIME이 시그니처 없는 형식(csv, txt 등)일 때만 통과한다.
+    /// - 이미지·음성·영상: 내용의 시그니처도 허용 목록에 있어야 한다.
+    /// - 그 밖(문서, 텍스트, `application/octet-stream`): 실행 파일만 거부한다. 같은 문서도 PC 환경에
+    ///   따라 MIME이 다르게 오므로(csv → ms-excel, hwp → octet-stream) 내용과 일치하기를 요구하지 않는다.
+    ///   특정 형식이어야 하면 `detected_mime()`으로 따로 확인한다.
     pub fn is_valid_mime(&self, allowed: &[&str]) -> bool {
         let declared = normalize_mime(&self.content_type);
         let is_allowed = |mime: &str| allowed.iter().any(|a| normalize_mime(a) == mime);
         if !is_allowed(&declared) {
             return false;
         }
-        match self.detected_mime() {
-            Some(detected) => {
-                is_allowed(&normalize_mime(detected)) || is_container_of(detected, &declared)
-            }
-            None => !has_signature(&declared),
+        if is_media(&declared) {
+            return self
+                .detected_mime()
+                .is_some_and(|detected| is_allowed(&normalize_mime(detected)));
         }
+        !is_executable(&self.bytes)
     }
 
     /// `public/<sub_dir>/<uuid>.<ext>`로 저장하고 웹 경로(`/public/<sub_dir>/<uuid>.<ext>`)를 반환한다.
@@ -192,8 +194,6 @@ mod tests {
         assert!(!upload("image/png", b"<?php system('id');").is_valid_mime(images));
         assert!(!upload("image/png", PDF).is_valid_mime(images));
         assert!(!upload("image/png", b"").is_valid_mime(images));
-        assert!(!upload("application/pdf", ZIP).is_valid_mime(&["application/pdf"]));
-        assert!(!upload("text/plain", ZIP).is_valid_mime(&["text/plain"]));
     }
 
     #[test]
@@ -208,9 +208,47 @@ mod tests {
     }
 
     #[test]
-    fn office_documents_in_generic_containers_are_accepted() {
-        assert!(upload(DOCX_MIME, ZIP).is_valid_mime(&[DOCX_MIME]));
-        assert!(upload("application/msword", OLE).is_valid_mime(&["application/msword"]));
-        assert!(upload("application/x-hwp", OLE).is_valid_mime(&["application/x-hwp"]));
+    fn documents_are_accepted_whatever_mime_the_browser_sends() {
+        let xls = "application/vnd.ms-excel";
+        let xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        let octet = "application/octet-stream";
+        let cases: &[(&str, &str, &'static [u8])] = &[
+            ("docx", DOCX_MIME, ZIP),
+            ("doc", "application/msword", OLE),
+            ("hwp", "application/x-hwp", OLE),
+            ("한글 미설치 PC의 hwp", octet, OLE),
+            ("엑셀 설치 PC의 csv", xls, b"name,age\nkim,3\n"),
+            ("암호 걸린 xlsx", xlsx, OLE),
+            ("암호 걸린 xlsx(octet-stream)", octet, OLE),
+            ("HTML 표를 저장한 xls", xls, b"<html><table></table></html>"),
+            ("RTF를 저장한 doc", "application/msword", b"{\\rtf1 x}"),
+            ("BM으로 시작하는 txt", "text/plain", b"BMW list"),
+            (
+                "MZ로 시작하는 txt",
+                "text/plain",
+                "MZ세대 설문 결과".as_bytes(),
+            ),
+        ];
+        for (label, mime, bytes) in cases {
+            assert!(upload(mime, bytes).is_valid_mime(&[mime]), "{label}");
+        }
+    }
+
+    #[test]
+    fn executables_are_rejected_for_every_declared_type() {
+        let mut exe = [0u8; 64];
+        exe[..4].copy_from_slice(b"MZ\x90\0");
+        let mut elf = [0u8; 64];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        for content in [&exe[..], &elf[..], &b"\0asm\x01\0\0\0"[..]] {
+            for mime in ["application/octet-stream", "application/pdf", "text/plain"] {
+                let file = UploadedFile {
+                    filename: "file".into(),
+                    content_type: mime.into(),
+                    bytes: Bytes::copy_from_slice(content),
+                };
+                assert!(!file.is_valid_mime(&[mime]), "{mime}");
+            }
+        }
     }
 }

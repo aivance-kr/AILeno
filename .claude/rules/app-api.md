@@ -21,7 +21,7 @@ paths:
   - `ctx.header("name")` -> `Option<&str>` (request header; clients can forge it, so trust only headers that a filter strips and sets)
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
-  - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires both the client-declared MIME **and** the content signature to be allowed (types without a signature, e.g. csv/txt/json, pass on the declared MIME). `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
+  - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires the client-declared MIME to be allowed; for image/audio/video the content signature must be allowed too, and for everything else (documents, text, `application/octet-stream`) only executables are rejected, so a fake PDF passes — check `detected_mime()` when the exact type matters. `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
 - **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
 - **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
