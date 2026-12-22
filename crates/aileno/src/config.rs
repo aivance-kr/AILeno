@@ -144,6 +144,8 @@ pub struct AppConfig {
     pub cors_credentials: bool,
     pub cors_max_age_secs: u64,
     pub max_body_mb: usize,
+    /// 종료 신호 뒤 처리 중인 요청을 기다리는 최대 시간(초) (`SHUTDOWN_TIMEOUT_SECS`)
+    pub shutdown_timeout_secs: u64,
     pub jwt_secret: String,
     /// 폐기 목록 조회 실패 시 JWT 인증을 통과시킬지 (`JWT_REVOCATION_FAIL_OPEN`, 기본: 개발 환경만 true)
     pub jwt_revocation_fail_open: bool,
@@ -286,6 +288,7 @@ impl AppConfig {
                 cors_credentials,
                 cors_max_age_secs,
                 max_body_mb: env_num("MAX_BODY_MB", 20),
+                shutdown_timeout_secs: env_num("SHUTDOWN_TIMEOUT_SECS", 10),
                 jwt_secret,
                 jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),
                 jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),

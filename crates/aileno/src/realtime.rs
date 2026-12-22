@@ -2,7 +2,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::Stream;
 use serde::Serialize;
 use std::{convert::Infallible, time::Duration};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 
 /// 실시간으로 전달되는 이벤트
@@ -16,12 +16,20 @@ pub struct RealtimeMessage {
 #[derive(Clone)]
 pub struct RealtimeHub {
     sender: broadcast::Sender<RealtimeMessage>,
+    /// 서버 종료 여부. true가 되면 열린 SSE 스트림이 모두 끝난다
+    closed: watch::Sender<bool>,
 }
 
 impl RealtimeHub {
     pub fn new(capacity: usize) -> Self {
         let (sender, _) = broadcast::channel(capacity);
-        Self { sender }
+        let (closed, _) = watch::channel(false);
+        Self { sender, closed }
+    }
+
+    /// 열린 SSE 스트림을 모두 끝낸다. 서버 종료 시 호출한다(끝나지 않는 연결이 종료를 막지 않도록).
+    pub(crate) fn close(&self) {
+        self.closed.send_replace(true);
     }
 
     /// 텍스트/HTML 조각 발행 (수신자 0명이어도 무시)
@@ -49,6 +57,10 @@ impl RealtimeHub {
                 return None;
             }
             Some(Ok(Event::default().event(msg.event).data(msg.data)))
+        });
+        let mut closed = self.closed.subscribe();
+        let stream = futures_util::StreamExt::take_until(stream, async move {
+            let _ = closed.wait_for(|closed| *closed).await;
         });
         Sse::new(stream).keep_alive(
             KeepAlive::new()
@@ -103,6 +115,13 @@ mod tests {
         ctx.sse(Some("chat"))
     }
 
+    async fn boom(ctx: Ctx) -> AppResult {
+        if ctx.path == "/boom" {
+            panic!("테스트 패닉");
+        }
+        ctx.redirect("/")
+    }
+
     async fn count(ctx: Ctx) -> AppResult {
         Ok(ctx
             .state
@@ -120,6 +139,7 @@ mod tests {
             )
             .unwrap();
         App::with_pool(AppConfig::get(), pool)
+            .get("/boom", boom)
             .get("/push", push)
             .get("/sse", sse_all)
             .get("/sse/chat", sse_chat)
@@ -186,6 +206,18 @@ mod tests {
             sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    #[tokio::test]
+    async fn handler_panic_becomes_500_with_outer_headers() {
+        let router = test_router();
+        let res = send(&router, "/boom").await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        // 요청 로그·보안 헤더 레이어가 패닉 응답에도 적용된다
+        assert!(res.headers().contains_key("x-request-id"));
+        assert!(res.headers().contains_key("x-content-type-options"));
+        // 다음 요청은 정상 처리된다
+        assert_eq!(send(&router, "/count").await.status(), StatusCode::OK);
     }
 
     #[tokio::test]
