@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- `App::ws_with_limits` 와 `WsLimits`: WebSocket 수신 메시지·프레임의 최대 크기를 지정한다. 기존 `App::ws` 는 그대로다(메시지 64MB, 프레임 16MB).
+
 ## [0.3.0] - 2026-12-22
 
 ### ⚠️ 호환성 깨짐 (Breaking)

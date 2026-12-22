@@ -84,7 +84,7 @@ impl RealtimeHub {
 mod tests {
     use super::*;
     use crate::config::AppConfig;
-    use crate::core::{App, AppResult, Ctx};
+    use crate::core::{App, AppResult, Ctx, WsLimits};
     use axum::{
         body::{Body, BodyDataStream},
         extract::ws::Message,
@@ -92,10 +92,16 @@ mod tests {
         response::IntoResponse,
         Router,
     };
-    use futures_util::StreamExt as FuturesStreamExt;
+    use futures_util::{SinkExt as FuturesSinkExt, StreamExt as FuturesStreamExt};
     use sqlx::pool::PoolOptions;
     use tokio::time::{sleep, timeout};
-    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    use tokio_tungstenite::tungstenite::{
+        protocol::frame::{
+            coding::{Data, OpCode},
+            Frame,
+        },
+        Message as ClientMessage,
+    };
     use tower::ServiceExt;
 
     const WAIT: Duration = Duration::from_secs(3);
@@ -336,5 +342,123 @@ mod tests {
             eventually(|| async { receiver_count(&router).await == 0 }).await,
             "WS 연결 종료 후 수신자가 정리되지 않음"
         );
+    }
+
+    type WsClient = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    /// 핸들러가 받은 결과: 메시지 길이 또는 수신 오류
+    type Received = tokio::sync::mpsc::UnboundedReceiver<Result<usize, String>>;
+
+    /// 받은 메시지를 기록하는 WS 서버를 띄우고 연결한다. 한도가 없으면 기존 `App::ws` 를 쓴다.
+    async fn connect_recorder(limits: Option<WsLimits>) -> (WsClient, Received) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let handler = move |mut socket: axum::extract::ws::WebSocket, _state| {
+            let tx = tx.clone();
+            async move {
+                while let Some(incoming) = socket.recv().await {
+                    match incoming {
+                        Ok(msg) => {
+                            let _ = tx.send(Ok(msg.into_data().len()));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e.to_string()));
+                            break;
+                        }
+                    }
+                }
+            }
+        };
+        let pool = PoolOptions::<crate::db::Db>::new()
+            .connect_lazy(
+                &crate::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
+            )
+            .unwrap();
+        let app = App::with_pool(AppConfig::get(), pool);
+        let app = match limits {
+            Some(l) => app.ws_with_limits("/ws", l, handler),
+            None => app.ws("/ws", handler),
+        };
+        let addr = spawn_server(app.into_router()).await;
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("WS 연결 실패");
+        (ws, rx)
+    }
+
+    async fn next_received(rx: &mut Received) -> Result<usize, String> {
+        timeout(WAIT, rx.recv())
+            .await
+            .expect("핸들러 수신 타임아웃")
+            .expect("핸들러가 기록 없이 종료")
+    }
+
+    /// 핸들러가 메시지 대신 오류를 받고 연결이 끊겼는지 확인한다
+    async fn assert_cut(ws: &mut WsClient, rx: &mut Received) {
+        let got = next_received(rx).await;
+        assert!(
+            got.is_err(),
+            "한도를 넘는 메시지가 핸들러에 전달됨: {got:?}"
+        );
+        let end = timeout(WAIT, FuturesStreamExt::next(ws))
+            .await
+            .expect("연결이 끊기지 않음");
+        assert!(
+            matches!(end, None | Some(Err(_)) | Some(Ok(ClientMessage::Close(_)))),
+            "연결 종료 대신 메시지를 받음: {end:?}"
+        );
+    }
+
+    fn fragment(len: usize, opcode: Data, fin: bool) -> ClientMessage {
+        ClientMessage::Frame(Frame::message(vec![b'a'; len], OpCode::Data(opcode), fin))
+    }
+
+    #[tokio::test]
+    async fn ws_limits_pass_message_at_limit_and_cut_over_limit() {
+        let (mut ws, mut rx) = connect_recorder(Some(WsLimits::new(1024))).await;
+        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024)))
+            .await
+            .unwrap();
+        assert_eq!(next_received(&mut rx).await, Ok(1024));
+
+        // 서버가 먼저 끊으면 전송이 실패할 수 있으므로 결과는 보지 않는다
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025))).await;
+        assert_cut(&mut ws, &mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn ws_limits_cut_fragmented_message_over_message_size() {
+        // 프레임 각각은 한도 이내지만 합치면 메시지 한도를 넘는다
+        let limits = WsLimits {
+            max_message_size: 1024,
+            max_frame_size: 800,
+        };
+        let (mut ws, mut rx) = connect_recorder(Some(limits)).await;
+        let _ = FuturesSinkExt::send(&mut ws, fragment(700, Data::Text, false)).await;
+        let _ = FuturesSinkExt::send(&mut ws, fragment(700, Data::Continue, true)).await;
+        assert_cut(&mut ws, &mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn ws_limits_cut_single_frame_over_frame_size() {
+        // 메시지 한도 이내라도 프레임 한도를 넘으면 끊는다
+        let limits = WsLimits {
+            max_message_size: 4096,
+            max_frame_size: 1024,
+        };
+        let (mut ws, mut rx) = connect_recorder(Some(limits)).await;
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; 2048])).await;
+        assert_cut(&mut ws, &mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn ws_without_limits_keeps_default_size() {
+        let (mut ws, mut rx) = connect_recorder(None).await;
+        let len = 1024 * 1024;
+        FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; len]))
+            .await
+            .unwrap();
+        assert_eq!(next_received(&mut rx).await, Ok(len));
     }
 }

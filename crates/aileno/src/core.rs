@@ -789,6 +789,25 @@ fn filter_names(filters: &[BoxedFilter]) -> Vec<&'static str> {
     filters.iter().map(|f| f.name()).collect()
 }
 
+/// WebSocket 수신 크기 한도(바이트). [`App::ws_with_limits`] 에 넘긴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WsLimits {
+    /// 메시지 하나의 최대 크기. 여러 프레임으로 나뉜 메시지는 합친 크기로 센다.
+    pub max_message_size: usize,
+    /// 프레임 하나의 최대 크기
+    pub max_frame_size: usize,
+}
+
+impl WsLimits {
+    /// 메시지와 프레임에 같은 한도를 건다.
+    pub const fn new(max_bytes: usize) -> Self {
+        Self {
+            max_message_size: max_bytes,
+            max_frame_size: max_bytes,
+        }
+    }
+}
+
 pub struct App {
     routes: Vec<RouteInfo>,
     router: Router<AppState>,
@@ -935,8 +954,31 @@ impl App {
         self.record("DELETE", path)
     }
 
-    /// WebSocket 라우트 (양방향 실시간)
-    pub fn ws<F, Fut>(mut self, path: &str, handler: F) -> Self
+    /// WebSocket 라우트 (양방향 실시간). 크기 한도는 axum 기본값(메시지 64MB, 프레임 16MB)이다.
+    /// 외부에 공개하는 라우트는 [`App::ws_with_limits`] 로 한도를 낮춘다.
+    pub fn ws<F, Fut>(self, path: &str, handler: F) -> Self
+    where
+        F: Fn(WebSocket, AppState) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.ws_route(path, None, handler)
+    }
+
+    /// 수신 크기 한도를 지정한 WebSocket 라우트.
+    ///
+    /// 한도를 넘는 메시지는 핸들러에 전달되지 않는다. `socket.recv()` 가 `Some(Err(_))` 를
+    /// 반환하므로 핸들러는 이때 루프를 끝내야 한다. 클라이언트에 별도 안내는 보내지 않는다.
+    ///
+    /// 예: `app.ws_with_limits("/ws", WsLimits::new(64 * 1024), |socket, state| async move { .. })`
+    pub fn ws_with_limits<F, Fut>(self, path: &str, limits: WsLimits, handler: F) -> Self
+    where
+        F: Fn(WebSocket, AppState) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.ws_route(path, Some(limits), handler)
+    }
+
+    fn ws_route<F, Fut>(mut self, path: &str, limits: Option<WsLimits>, handler: F) -> Self
     where
         F: Fn(WebSocket, AppState) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
@@ -945,6 +987,12 @@ impl App {
             path,
             get(
                 move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
+                    let ws = match limits {
+                        Some(l) => ws
+                            .max_message_size(l.max_message_size)
+                            .max_frame_size(l.max_frame_size),
+                        None => ws,
+                    };
                     ws.on_upgrade(move |socket| handler(socket, state))
                 },
             ),
