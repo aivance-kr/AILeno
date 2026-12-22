@@ -21,6 +21,7 @@ paths:
   - `ctx.header("name")` -> `Option<&str>` (request header; clients can forge it, so trust only headers that a filter strips and sets)
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
+  - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires both the client-declared MIME **and** the content signature to be allowed (types without a signature, e.g. csv/txt/json, pass on the declared MIME). `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
 - **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
 - **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
@@ -117,6 +118,7 @@ paths:
 ### ⑤ Error handling (`AppError`)
 - With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
 - Set a status code: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`; construct directly: `AppError::msg("..")`, `AppError::Status(code, msg)`.
+- A panic in a handler or filter becomes a logged 500 (message shown only in development) and session changes from that request are not saved. Do not rely on it: return `AppError` instead.
 - `ctx.validate_or_back(..).await?` returns early with a **redirect to the previous page** on failure (errors and old input are flashed → `errors.field`, `old('field')`).
 
 ### ⑥ REST API and JWT
@@ -127,6 +129,7 @@ paths:
 ### ⑦ Realtime, queue and cron
 - SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`.
 - **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the `queue_jobs` table of the app's DB (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
+- **Shutdown:** on SIGTERM/Ctrl+C the server stops accepting connections, closes SSE streams at once and waits up to `SHUTDOWN_TIMEOUT_SECS` (10) for in-flight requests. Running jobs and cron tasks are not waited for (unfinished jobs are re-claimed after their lease).
 - **Cron:** `Scheduler::new().cron("name", "0 0 3 * * *", |state| async move {..})`, then `app.with_scheduler(s)`. Expressions have **6–7 fields including seconds**. A `(name, scheduled time)` lock in the `cron_locks` table (auto-created) runs each occurrence once even with multiple instances (if the lock or DB fails, that occurrence is skipped).
 
 ### ⑧ More on models and the builder
@@ -138,7 +141,7 @@ paths:
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 
 ### ⑨ Configuration (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` (default: false only in development environments) `MAX_BODY_MB` (default 20) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year outside development environments when SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
+`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` (default: false only in development environments) `MAX_BODY_MB` (default 20) `SHUTDOWN_TIMEOUT_SECS` (default 10) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year outside development environments when SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
 
 ---
 

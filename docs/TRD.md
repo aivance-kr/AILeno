@@ -41,7 +41,8 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `validation.rs` | 파이프 규칙 검증기(ko/en 메시지·필드 라벨·커스텀 규칙·`unique` DB 규칙) |
 | `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 시도 횟수 원자 카운터, 초과·캐시 오류 시 거부), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
-| `upload.rs` | `UploadedFile`, 확장자 차단 목록, `store()` |
+| `upload.rs` | `UploadedFile`, 확장자 차단 목록, 내용 시그니처 검사(`is_valid_mime`, `detected_mime`), `store()` |
+| `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`), 패닉 → 500 변환 |
 | `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
 | `realtime.rs` | `RealtimeHub`(broadcast 채널), SSE 스트림 |
 | `worker.rs` | `Job`, `JobQueue`, `spawn_worker`, `Scheduler` |
@@ -87,7 +88,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | 경로 탐색 | `/public/*path`에서 `..` 세그먼트 거부 |
 | 정보 노출 | production 500 상세 숨김, 비밀번호 해시 `#[serde(skip_serializing)]` |
 
-**알려진 보안 한계(과제):** 로그인 시도 제한 없음, 세션 고정 방어(로그인 시 세션 ID 재발급) 미구현, CSRF 토큰 세션당 고정, 업로드 MIME 매직바이트 검증 없음, `Referer` 기반 `redirect_back`(동일 출처 검증 없음). 
+**알려진 보안 한계(과제):** CSRF 토큰 세션당 고정, `UploadedFile::store()` 단독으로는 파일 내용을 검사하지 않음(컨트롤러가 `is_valid_mime` 호출), `Referer` 기반 `redirect_back`(동일 출처 검증 없음). 
 
 ## 7. 실시간 · 백그라운드
 
