@@ -461,4 +461,187 @@ mod tests {
             .unwrap();
         assert_eq!(next_received(&mut rx).await, Ok(len));
     }
+
+    async fn login(ctx: Ctx) -> AppResult {
+        ctx.session.set("user_id", 7_i64).await?;
+        ctx.session.set_flashdata("success", "저장됨").await?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    /// POST 는 플래시를 자동으로 소비하지 않으므로 세션에 남아 있는지 그대로 볼 수 있다
+    async fn take_flash(ctx: Ctx) -> AppResult {
+        let flash: Option<String> = ctx.session.get_flashdata("success").await;
+        Ok(flash.unwrap_or_default().into_response())
+    }
+
+    #[derive(Default)]
+    struct DenyFilter;
+
+    #[async_trait::async_trait]
+    impl crate::core::Filter for DenyFilter {
+        async fn before(
+            &self,
+            _req: &mut axum::extract::Request,
+            _session: &crate::core::AppSession,
+        ) -> Result<(), axum::response::Response> {
+            Err(StatusCode::UNAUTHORIZED.into_response())
+        }
+    }
+
+    /// 연결되면 `방|사용자|IP|x-test 헤더` 를 보내고, 이후 받은 메시지 길이를 돌려주는 라우터
+    fn ctx_router() -> Router {
+        use crate::core::Filter;
+        async fn handler(mut socket: axum::extract::ws::WebSocket, ctx: Ctx) {
+            let uid: Option<i64> = ctx.session.get("user_id").await;
+            let hello = format!(
+                "{}|{uid:?}|{}|{}",
+                ctx.param("room").cloned().unwrap_or_default(),
+                ctx.ip,
+                ctx.header("x-test").unwrap_or("-"),
+            );
+            let _ = socket.send(Message::Text(hello)).await;
+            while let Some(Ok(msg)) = socket.recv().await {
+                let len = msg.into_data().len().to_string();
+                if socket.send(Message::Text(len)).await.is_err() {
+                    break;
+                }
+            }
+        }
+        let pool = PoolOptions::<crate::db::Db>::new()
+            .connect_lazy(
+                &crate::dialect::dummy_url("none").replace("localhost", "u:p@127.0.0.1:1"),
+            )
+            .unwrap();
+        App::with_pool(AppConfig::get(), pool)
+            .post("/login", login)
+            .post("/flash", take_flash)
+            .ws_with_ctx("/ws/:room", WsLimits::new(1024), handler)
+            .group("/deny", &[DenyFilter::boxed()], |g| {
+                g.ws_with_ctx("/ws/:room", WsLimits::new(1024), handler)
+            })
+            .into_router()
+    }
+
+    async fn post(router: &Router, uri: &str, cookie: &str) -> axum::response::Response {
+        let req = Request::post(uri)
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        router.clone().oneshot(req).await.unwrap()
+    }
+
+    async fn login_cookie(router: &Router) -> String {
+        let res = post(router, "/login", "").await;
+        let raw = res.headers()[header::SET_COOKIE].to_str().unwrap();
+        raw.split(';').next().unwrap().to_string()
+    }
+
+    /// 헤더를 붙여 연결한다. 거부되면 HTTP 상태 코드를 돌려준다.
+    async fn connect_with(
+        addr: std::net::SocketAddr,
+        path: &str,
+        headers: &[(&'static str, &str)],
+    ) -> Result<(WsClient, axum::http::HeaderMap), StatusCode> {
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+        let mut req = format!("ws://{addr}{path}").into_client_request().unwrap();
+        for (name, value) in headers {
+            req.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        match tokio_tungstenite::connect_async(req).await {
+            Ok((ws, res)) => Ok((ws, res.headers().clone())),
+            Err(Error::Http(res)) => Err(res.status()),
+            Err(e) => panic!("WS 연결 오류: {e}"),
+        }
+    }
+
+    async fn next_text(ws: &mut WsClient) -> String {
+        timeout(WAIT, FuturesStreamExt::next(ws))
+            .await
+            .expect("WS 수신 타임아웃")
+            .expect("WS 종료됨")
+            .expect("WS 오류")
+            .into_text()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_reads_session_user_ip_header_and_param() {
+        let router = ctx_router();
+        let cookie = login_cookie(&router).await;
+        let addr = spawn_server(router).await;
+        let (mut ws, _) = connect_with(addr, "/ws/lobby", &[("cookie", &cookie), ("x-test", "h")])
+            .await
+            .unwrap();
+        assert_eq!(next_text(&mut ws).await, "lobby|Some(7)|127.0.0.1|h");
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_does_not_consume_flash() {
+        let router = ctx_router();
+        let cookie = login_cookie(&router).await;
+        let addr = spawn_server(router.clone()).await;
+        let (mut ws, _) = connect_with(addr, "/ws/a", &[("cookie", &cookie)])
+            .await
+            .unwrap();
+        next_text(&mut ws).await;
+
+        let res = post(&router, "/flash", &cookie).await;
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        assert_eq!(body, "저장됨", "WS 연결이 다음 화면의 플래시를 지움");
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_anonymous_connection_creates_no_session() {
+        let addr = spawn_server(ctx_router()).await;
+        let (mut ws, headers) = connect_with(addr, "/ws/a", &[]).await.unwrap();
+        assert_eq!(next_text(&mut ws).await, "a|None|127.0.0.1|-");
+        assert!(!headers.contains_key(header::SET_COOKIE));
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_rejects_cross_site_origin() {
+        let addr = spawn_server(ctx_router()).await;
+        let same = format!("http://{addr}");
+        assert!(connect_with(addr, "/ws/a", &[("origin", &same)])
+            .await
+            .is_ok());
+        for origin in ["https://evil.example", "null"] {
+            assert_eq!(
+                connect_with(addr, "/ws/a", &[("origin", origin)])
+                    .await
+                    .err(),
+                Some(StatusCode::FORBIDDEN),
+                "{origin}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_runs_group_filters_before_upgrade() {
+        let addr = spawn_server(ctx_router()).await;
+        assert_eq!(
+            connect_with(addr, "/deny/ws/a", &[]).await.err(),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+    }
+
+    #[tokio::test]
+    async fn ws_ctx_applies_limits() {
+        let addr = spawn_server(ctx_router()).await;
+        let (mut ws, _) = connect_with(addr, "/ws/a", &[]).await.unwrap();
+        next_text(&mut ws).await;
+        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024)))
+            .await
+            .unwrap();
+        assert_eq!(next_text(&mut ws).await, "1024");
+
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025))).await;
+        let end = timeout(WAIT, FuturesStreamExt::next(&mut ws))
+            .await
+            .expect("연결이 끊기지 않음");
+        assert!(
+            matches!(end, None | Some(Err(_)) | Some(Ok(ClientMessage::Close(_)))),
+            "한도를 넘는 메시지가 처리됨: {end:?}"
+        );
+    }
 }

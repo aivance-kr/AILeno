@@ -3,7 +3,7 @@
 //! 레이어는 전역 필터(CSRF·rate limit)와 세션 바깥에 붙으므로 preflight(`OPTIONS`)는
 //! 필터에 막히지 않고 `CorsLayer`가 바로 응답한다.
 
-use axum::http::{HeaderValue, Method};
+use axum::http::{header, HeaderMap, HeaderValue, Method};
 use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 
@@ -66,6 +66,32 @@ pub fn parse_origins(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// 쿠키 인증을 쓰는 WebSocket 연결을 받아도 되는 출처인지 판단한다.
+///
+/// 브라우저는 WebSocket 에 CORS 를 적용하지 않으므로 서버가 `Origin` 을 직접 확인해야 한다.
+/// - `Origin` 이 없으면 허용: 브라우저는 항상 보내므로 브라우저가 아닌 클라이언트다.
+/// - `Host` 와 호스트·포트가 같으면 허용. TLS 를 프록시가 끝내면 스킴을 알 수 없어 비교하지 않는다.
+/// - `credentials` 가 켜져 있으면 `origins` 에 적힌 출처도 허용한다(`*` 는 해당 없음).
+pub(crate) fn ws_origin_allowed(
+    headers: &HeaderMap,
+    origins: &[String],
+    credentials: bool,
+) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let same_host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .zip(host)
+        .is_some_and(|(origin, host)| origin.eq_ignore_ascii_case(host));
+    same_host || (credentials && origins.iter().any(|o| o == origin))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +122,35 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "x-csrf-token")
             .body(Body::empty())
             .unwrap()
+    }
+
+    #[test]
+    fn ws_origin_must_match_host_or_credentialed_cors_list() {
+        let check = |origin: Option<&str>, list: &[&str], credentials: bool| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, "app.example:8080".parse().unwrap());
+            if let Some(o) = origin {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            ws_origin_allowed(&h, &origins(list), credentials)
+        };
+        assert!(check(None, &[], false));
+        assert!(check(Some("https://app.example:8080"), &[], false));
+        assert!(check(Some("http://APP.example:8080"), &[], false));
+
+        assert!(!check(Some("null"), &[], false));
+        assert!(!check(Some("https://app.example"), &[], false), "포트 다름");
+        assert!(!check(
+            Some("https://app.example:8080.evil.com"),
+            &[],
+            false
+        ));
+
+        let front = "https://front.example";
+        assert!(check(Some(front), &[front], true));
+        assert!(!check(Some(front), &[front], false), "자격 증명 꺼짐");
+        assert!(!check(Some("https://evil.example"), &[front], true));
+        assert!(!check(Some(front), &["*"], true));
     }
 
     #[test]
