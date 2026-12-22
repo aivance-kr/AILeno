@@ -6,7 +6,7 @@ members = ["crates/aileno", "crates/ainex-core", "crates/aileno-wasm", "apps/ail
 default-members = ["crates/aileno", "apps/aileno"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/aivance-kr/AILeno"
