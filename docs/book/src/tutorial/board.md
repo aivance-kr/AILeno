@@ -96,7 +96,9 @@ pub async fn store(ctx: Ctx) -> AppResult {
     let mut image_path = String::new();
     if let Some(file) = ctx.file("thumbnail") {
         if !file.filename.is_empty() {
-            if !file.is_valid_ext(&["jpg", "jpeg", "png", "gif", "webp"]) {
+            if !file.is_valid_ext(&["jpg", "jpeg", "png", "gif", "webp"])
+                || !file.is_valid_mime(&["image/jpeg", "image/png", "image/gif", "image/webp"])
+            {
                 return ctx.api_fail(StatusCode::UNPROCESSABLE_ENTITY, "이미지 파일만 올릴 수 있습니다.");
             }
             image_path = file.store("uploads/posts").await?;

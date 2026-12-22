@@ -39,7 +39,7 @@ if let Some(file) = ctx.file("thumbnail") {
 }
 ```
 
-저장 전에 `is_valid_ext`, `is_valid_mime`으로 허용 확장자·MIME을 먼저 검사하세요. 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422입니다.
+저장 전에 `is_valid_ext`, `is_valid_mime`으로 허용 확장자·MIME을 먼저 검사하세요. `is_valid_mime`은 클라이언트가 보낸 MIME을 확인하고, 이미지·음성·영상은 파일 내용(시그니처)까지 확인하므로 이름만 `.png`인 스크립트는 걸러집니다. 문서·텍스트·`application/octet-stream`은 PC 환경에 따라 MIME이 달라져서 내용이 실행 파일일 때만 거부합니다. 가짜 PDF까지 막으려면 `detected_mime()`을 직접 비교하세요. 실제 형식은 `file.detected_mime()`으로 얻습니다(txt·csv처럼 시그니처가 없으면 `None`). 확장자 차단 목록(html, svg, xml, js, php 등)에 걸리면 422입니다.
 
 ## 에러 처리 (`AppError`)
 

@@ -11,6 +11,7 @@ use crate::{
     rate_limit::client_ip,
     realtime::RealtimeHub,
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
+    server::{panic_response, serve_until, shutdown_signal},
     session_file::FileSessionStore,
     session_redis::RedisSessionStore,
     session_store::DbSessionStore,
@@ -43,6 +44,7 @@ use std::{
     sync::Arc,
 };
 use time::Duration;
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_sessions::{
     cookie::SameSite, Expiry, MemoryStore, Session, SessionManagerLayer, SessionStore,
 };
@@ -1021,7 +1023,10 @@ impl App {
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
-            .layer(session_layer);
+            .layer(session_layer)
+            // 패닉은 연결을 끊는 대신 500으로 바꾼다. 세션 바깥이라 중단된 요청의 세션 변경은 저장되지 않고,
+            // CORS·보안 헤더·요청 로그보다 안쪽이라 500 응답에도 그대로 적용된다.
+            .layer(CatchPanicLayer::custom(panic_response));
 
         // CORS는 필터·세션 바깥에 둔다: preflight(OPTIONS)가 CSRF/rate limit에 막히지 않도록.
         // 설정 검증은 AppConfig::init에서 끝났으므로 여기서는 실패하지 않는다.
@@ -1075,6 +1080,7 @@ impl App {
 
     pub async fn run(self, addr: &str) {
         let config = AppConfig::get();
+        let realtime = self.state.realtime.clone();
 
         let app = match config.session_driver {
             SessionDriver::Memory => {
@@ -1138,9 +1144,8 @@ impl App {
             name = %config.app_name,
             "서버 시작: http://{addr}"
         );
-        // 클라이언트 소켓 주소(ConnectInfo)를 노출해 rate limit 이 IP 를 식별하게 한다
-        let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-        if let Err(e) = axum::serve(listener, service).await {
+        let grace = std::time::Duration::from_secs(config.shutdown_timeout_secs);
+        if let Err(e) = serve_until(listener, app, realtime, grace, shutdown_signal()).await {
             tracing::error!(error = %e, "서버 오류");
         }
     }

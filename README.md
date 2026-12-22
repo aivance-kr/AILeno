@@ -125,6 +125,7 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
+| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청을 기다리는 최대 시간(초) |
 | `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상** |
 | `JWT_EXPIRE_HOURS` | 24 | JWT 만료 |
 
