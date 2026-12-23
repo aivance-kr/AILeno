@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- `App::ws_with_ctx`: WebSocket 핸들러가 `Ctx`(헤더·세션·IP·경로 파라미터)를 받는다. 다른 사이트에서 연 연결은 `Origin` 검사로 403 거부한다. 기존 `App::ws`, `App::ws_with_limits` 는 그대로다.
+
 ## [0.3.1] - 2026-12-22
 
 ### 추가
