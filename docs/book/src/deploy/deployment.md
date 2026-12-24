@@ -36,16 +36,18 @@ FORCE_HTTPS_HOSTS=example.com
 
 `main` 에 push 되면 `.github/workflows/deploy.yml` 이 러너의 `rust:1-bookworm` 컨테이너에서 릴리즈 빌드해 바이너리를 서버의 `~/AILeno/incoming/` 으로 보냅니다. 이어서 `~/AILeno` 를 같은 커밋으로 맞추고 `deploy/deploy.sh`(바이너리 교체 → 재시작 → `/readyz` 확인)를 실행합니다. 서버에서는 컴파일하지 않습니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
 
-저장소 secrets: `SSH_HOST`, `SSH_USER`(배포 계정), `SSH_KEY`, `SSH_PORT`.
+저장소 secrets: `SSH_USER`(배포 계정), `SSH_KEY`, `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE`, `SSH_TAILNET_HOST`(서버의 Tailscale IP), `SSH_HOST_FINGERPRINT`(서버 SSH 호스트 키의 ECDSA 지문).
 
-### 러너 리소스 제한
+### 러너와 서버 연결
 
-러너는 운영 서버와 **같은 머신**입니다. 릴리즈 빌드(thin LTO)가 코어를 전부 쓰면 배포 중 서비스가 느려지므로, 러너 컨테이너의 compose 설정에서 다음을 둡니다. 이 설정은 저장소 밖(러너 호스트)에 있어 `deploy.yml` 에는 나타나지 않습니다.
+빌드와 배포는 GitHub 호스팅 러너(`ubuntu-latest`)에서 돕니다. 공개 저장소이므로 조직 self-hosted 러너로 되돌리지 않습니다. 빌드가 운영 서버의 CPU 를 쓰지 않습니다.
 
-- CPU 상한 `cpus: 1.5`. 빌드 컨테이너도 이 한도 안에서 돌기 때문에 빌드가 그만큼 느려집니다(`timeout-minutes: 40`).
-- 빌드 캐시 디렉터리. 설정을 바꾸거나 러너를 다시 만들 때 함께 옮겨야 합니다.
+**Tailscale 연결 설정** — 러너는 매 실행 새로 만들어지는 VM 이라, 배포 때만 사설망에 임시로 붙습니다. 저장해 두는 장기 키는 없습니다.
 
-러너를 재생성하거나 서버를 옮기면 위 두 가지를 다시 적용하세요. 배포 중 `docker stats` 로 CPU 가 상한 근처에서 멈추는지 확인할 수 있습니다.
+- Tailscale 자격 증명(Settings → Trust credentials → OpenID Connect, GitHub)은 `aivance-kr` 저장소들이 하나를 함께 씁니다. Subject `repo:aivance-kr@308968254/*:environment:production`, scope `auth_keys`(쓰기), 태그 `tag:aicopia-deploy`(운영 서버 22번 포트만 허용).
+- `TS_OAUTH_CLIENT_ID` · `TS_AUDIENCE` · `SSH_TAILNET_HOST` · `SSH_HOST_FINGERPRINT` 중 하나라도 없으면 배포는 서버에 접속하기 전에 실패합니다.
+- Subject 에 브랜치가 없으므로 GitHub `production` 환경의 배포 브랜치를 `main` 으로 제한해 둡니다.
+- 지문은 서버에서 `ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub` 로 확인합니다. SSH 포트는 22 고정입니다.
 
 ### 서버 최초 1회 준비 (배포 계정으로)
 
