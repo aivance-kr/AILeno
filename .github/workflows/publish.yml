@@ -7,7 +7,7 @@ on:
 
 jobs:
   publish:
-    runs-on: [self-hosted, Linux, X64, docker]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 

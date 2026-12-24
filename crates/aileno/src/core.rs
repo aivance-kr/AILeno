@@ -3,7 +3,7 @@ use crate::{
     assets::{configure_jinja_loader, serve_public},
     cache::Cache,
     config::{AppConfig, SessionDriver},
-    cors::build_cors_layer,
+    cors::{build_cors_layer, ws_origin_allowed},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     force_https::force_https,
     jwt::Claims,
@@ -628,6 +628,7 @@ impl FromRequest<AppState> for Ctx {
             .unwrap_or_default();
         let jwt_user = parts.extensions.remove::<Claims>();
         let csrf_pending = parts.extensions.remove::<CsrfPending>();
+        let is_ws = parts.extensions.remove::<WsRequest>().is_some();
 
         let mut post_data = HashMap::new();
         let mut files: HashMap<String, Vec<UploadedFile>> = HashMap::new();
@@ -687,7 +688,10 @@ impl FromRequest<AppState> for Ctx {
         let session = AppSession { inner: session };
         // 세션 기반 웹 요청만: CSRF 토큰 준비. GET 요청에서만 플래시를 소비(리다이렉트 사이에 소실 방지)
         let mut shared = ViewShared::default();
-        if !is_api_path(&path) {
+        if is_ws {
+            // 화면이 없으므로 CSRF·플래시는 건드리지 않는다. 세션은 지금 읽어 연결 시점 값으로 고정한다
+            let _ = session.get::<i64>(SESSION_TOUCHED_KEY).await;
+        } else if !is_api_path(&path) {
             shared.csrf = get_or_create_csrf_token(&session).await;
             if let Err(e) = session.touch(chrono::Utc::now().timestamp()).await {
                 tracing::warn!(error = %e, "세션 만료 갱신 실패");
@@ -806,7 +810,16 @@ impl WsLimits {
             max_frame_size: max_bytes,
         }
     }
+
+    fn apply(self, ws: WebSocketUpgrade) -> WebSocketUpgrade {
+        ws.max_message_size(self.max_message_size)
+            .max_frame_size(self.max_frame_size)
+    }
 }
+
+/// `App::ws_with_ctx` 가 업그레이드 요청에 남기는 표식. `Ctx` 를 만들 때 세션을 바꾸지 않게 한다.
+#[derive(Clone)]
+struct WsRequest;
 
 pub struct App {
     routes: Vec<RouteInfo>,
@@ -988,12 +1001,52 @@ impl App {
             get(
                 move |ws: WebSocketUpgrade, State(state): State<AppState>| async move {
                     let ws = match limits {
-                        Some(l) => ws
-                            .max_message_size(l.max_message_size)
-                            .max_frame_size(l.max_frame_size),
+                        Some(l) => l.apply(ws),
                         None => ws,
                     };
                     ws.on_upgrade(move |socket| handler(socket, state))
+                },
+            ),
+        );
+        self.record("WS", path)
+    }
+
+    /// 핸들러가 [`Ctx`](헤더·쿠키 세션·IP·경로 파라미터)를 받는 WebSocket 라우트.
+    ///
+    /// - 다른 사이트에서 연 연결은 403 으로 거부한다. `Origin` 이 `Host` 와 같거나
+    ///   `CORS_CREDENTIALS=true` 일 때 `CORS_ORIGINS` 에 적힌 출처여야 한다. `Origin` 이 없는
+    ///   요청(브라우저가 아닌 클라이언트)은 통과한다.
+    /// - 세션은 연결 시점의 값이다. 이후 로그아웃해도 연결은 끊기지 않고, 핸들러에서 바꾼 세션
+    ///   값은 저장되지 않는다.
+    /// - 연결 자체는 플래시를 소비하거나 새 세션을 만들지 않는다.
+    ///
+    /// 예: `app.ws_with_ctx("/ws/:room", WsLimits::new(64 * 1024), |socket, ctx| async move { .. })`
+    pub fn ws_with_ctx<F, Fut>(mut self, path: &str, limits: WsLimits, handler: F) -> Self
+    where
+        F: Fn(WebSocket, Ctx) -> Fut + Clone + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.router = self.router.route(
+            path,
+            get(
+                move |ws: WebSocketUpgrade, State(state): State<AppState>, mut req: Request| async move {
+                    let config = AppConfig::get();
+                    if !ws_origin_allowed(
+                        req.headers(),
+                        &config.cors_origins,
+                        config.cors_credentials,
+                    ) {
+                        tracing::warn!("다른 출처의 WebSocket 연결 거부");
+                        return (StatusCode::FORBIDDEN, "허용되지 않은 출처입니다.").into_response();
+                    }
+                    req.extensions_mut().insert(WsRequest);
+                    let ctx = match Ctx::from_request(req, &state).await {
+                        Ok(ctx) => ctx,
+                        Err(rejection) => return rejection,
+                    };
+                    limits
+                        .apply(ws)
+                        .on_upgrade(move |socket| handler(socket, ctx))
                 },
             ),
         );
