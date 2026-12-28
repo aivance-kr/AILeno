@@ -18,7 +18,7 @@ use sqlx::mysql::MySqlConnectOptions as ConnectOptions;
 #[cfg(feature = "postgres")]
 use sqlx::postgres::PgConnectOptions as ConnectOptions;
 use sqlx::AssertSqlSafe;
-use std::{collections::BTreeMap, str::FromStr};
+use std::{cell::RefCell, collections::BTreeMap, str::FromStr};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -27,7 +27,12 @@ const CSRF_INPUT_MARKER: &str = "name=\"_csrf_token\" value=\"";
 
 // ───────────────────────────── 테스트 DB ─────────────────────────────
 
-/// 격리된 테스트 스키마. `Drop` 시 스키마를 삭제한다(패닉으로 끝난 테스트도 정리된다).
+/// 격리된 테스트 스키마. `Drop` 은 삭제를 예약만 하고, 실제 삭제는 테스트 런타임이 사라진 뒤
+/// (테스트 스레드가 끝날 때 또는 같은 스레드의 다음 [`test_db`] 호출 때) 실행한다.
+/// 패닉으로 끝난 테스트도 정리된다.
+///
+/// 예약은 drop 한 스레드에 묶인다. 블로킹 풀이나 다른 스레드에서 drop 하면 그 스레드가 끝날
+/// 때까지 스키마가 남으므로 테스트 스레드에서 drop 해야 한다.
 pub struct TestDb {
     pub pool: DbPool,
     base_options: ConnectOptions,
@@ -37,6 +42,8 @@ pub struct TestDb {
 /// 테스트 DB를 쓸 수 없는 환경이면 `None`을 돌려준다.
 /// `TEST_DATABASE_URL`이 없을 때 로컬에서는 건너뛰고, CI(`CI` 환경변수)에서는 실패로 처리한다.
 pub async fn test_db() -> Option<TestDb> {
+    // `--test-threads=1` 처럼 한 스레드가 여러 테스트를 돌리면 앞 테스트의 예약이 남아 있다.
+    flush_pending_drops().await;
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         assert!(
             std::env::var("CI").is_err(),
@@ -109,24 +116,85 @@ impl TestDb {
 
 impl Drop for TestDb {
     fn drop(&mut self) {
-        let options = self.base_options.clone();
-        let schema = self.schema.clone();
-        // 비동기 정리를 위해 별도 스레드·런타임을 쓴다(테스트 런타임이 이미 종료 중일 수 있다).
-        let _ = std::thread::spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        let pending = PendingDrop {
+            options: self.base_options.clone(),
+            schema: self.schema.clone(),
+        };
+        // 스레드 로컬이 이미 파괴 중이면 예약할 곳이 없다. 여기서 패닉하면 프로세스가 중단된다.
+        if PENDING_DROPS
+            .try_with(|drops| drops.borrow_mut().0.push(pending))
+            .is_err()
+        {
+            eprintln!(
+                "⚠️  테스트 스키마 '{}' 삭제를 예약하지 못했습니다",
+                self.schema
+            );
+        }
+    }
+}
+
+/// 삭제를 기다리는 임시 스키마.
+struct PendingDrop {
+    options: ConnectOptions,
+    schema: String,
+}
+
+/// 이 스레드에서 drop 된 [`TestDb`] 의 삭제 예약 목록. 스레드가 끝날 때 남은 스키마를 지운다.
+///
+/// drop 하는 자리에서 바로 지우면 테스트 런타임이 막혀, 백그라운드 태스크가 인증 도중이던 연결을
+/// 닫지 못한다. PostgreSQL 의 `DROP DATABASE` 는 모든 백엔드의 응답을 기다리므로 그런 연결 하나가
+/// 병렬로 도는 삭제를 전부 `authentication_timeout`(기본 60초)까지 막는다.
+struct PendingDrops(Vec<PendingDrop>);
+
+thread_local! {
+    static PENDING_DROPS: RefCell<PendingDrops> = const { RefCell::new(PendingDrops(Vec::new())) };
+}
+
+impl Drop for PendingDrops {
+    /// 스레드 로컬 소멸자에서 실행되므로 패닉하지 않아야 한다(패닉하면 프로세스가 중단된다).
+    fn drop(&mut self) {
+        let drops = std::mem::take(&mut self.0);
+        if drops.is_empty() {
+            return;
+        }
+        // 파괴 중인 스레드에서는 tokio 의 스레드 로컬을 쓸 수 없어 새 스레드·런타임에서 지운다.
+        // 마지막 테스트의 삭제가 프로세스 종료와 경합하지 않도록 끝날 때까지 기다린다.
+        let worker = std::thread::Builder::new().spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-            else {
-                return;
-            };
-            rt.block_on(async move {
-                if let Ok(admin) = DbPool::connect_with(options).await {
-                    drop_schema(&admin, &schema).await;
-                    admin.close().await;
-                }
-            });
-        })
-        .join();
+            {
+                Ok(rt) => rt.block_on(drop_schemas(drops)),
+                Err(e) => eprintln!("⚠️  테스트 스키마 삭제용 런타임 생성 실패: {e}"),
+            }
+        });
+        match worker {
+            Ok(handle) => {
+                let _ = handle.join();
+            }
+            Err(e) => eprintln!("⚠️  테스트 스키마 삭제용 스레드 생성 실패: {e}"),
+        }
+    }
+}
+
+/// 이 스레드에 예약된 삭제를 지금 실행한다. 목록을 먼저 비워 같은 스키마를 두 번 지우지 않는다.
+async fn flush_pending_drops() {
+    let drops = PENDING_DROPS
+        .try_with(|drops| std::mem::take(&mut drops.borrow_mut().0))
+        .unwrap_or_default();
+    drop_schemas(drops).await;
+}
+
+/// 예약된 스키마를 차례로 지운다. 하나가 실패해도 나머지는 계속 지운다.
+async fn drop_schemas(drops: Vec<PendingDrop>) {
+    for PendingDrop { options, schema } in drops {
+        match DbPool::connect_with(options).await {
+            Ok(admin) => {
+                drop_schema(&admin, &schema).await;
+                admin.close().await;
+            }
+            Err(e) => eprintln!("⚠️  테스트 스키마 '{schema}' 삭제용 접속 실패: {e}"),
+        }
     }
 }
 
@@ -142,9 +210,9 @@ fn create_database_sql(schema: &str) -> String {
 
 /// 임시 스키마를 삭제한다.
 ///
-/// 호출 시점에 테스트 런타임은 `join`에 막혀 있어 테스트 풀이 연결을 닫지 못한다. 남은 연결이
-/// 락을 쥐면 `DROP DATABASE`가 끝없이 기다리므로 먼저 서버에서 끊고, 그래도 막히면
-/// 스키마를 남기고 포기한다.
+/// 보통은 테스트 런타임이 사라져 연결이 모두 닫힌 뒤에 호출된다. 그래도 남은 연결이 락을 쥐면
+/// `DROP DATABASE`가 끝없이 기다리므로 안전망으로 먼저 서버에서 끊고, 그래도 막히면 스키마를
+/// 남기고 포기한다.
 #[cfg(feature = "mysql")]
 async fn drop_schema(admin: &DbPool, schema: &str) {
     // 세션 변수와 DROP이 같은 연결에서 실행되어야 한다.
@@ -580,6 +648,7 @@ pub fn extract_csrf_token(html: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn extracts_csrf_token_from_html() {
@@ -606,9 +675,27 @@ mod tests {
         assert_test_database_name("aileno_test");
     }
 
+    /// 서버에 스키마가 남아 있는지 관리용 연결로 확인한다.
+    async fn schema_exists(options: ConnectOptions, schema: &str) -> bool {
+        #[cfg(feature = "mysql")]
+        const SQL: &str = "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?";
+        #[cfg(feature = "postgres")]
+        const SQL: &str = "SELECT COUNT(*) FROM pg_database WHERE datname = $1";
+        let admin = DbPool::connect_with(options).await.unwrap();
+        let count: i64 = sqlx::query_scalar(SQL)
+            .bind(schema)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+        admin.close().await;
+        count > 0
+    }
+
     #[tokio::test]
     async fn drop_does_not_hang_while_a_connection_holds_a_lock() {
         let Some(db) = test_db().await else { return };
+        let options = db.base_options.clone();
+        let schema = db.schema().to_string();
         db.exec_script("CREATE TABLE held (id INT)").await;
         // 열린 트랜잭션이 메타데이터 락을 쥔 상태를 만든다
         let mut tx = db.pool.begin().await.unwrap();
@@ -617,9 +704,78 @@ mod tests {
             .await
             .unwrap();
 
-        let dropped = tokio::task::spawn_blocking(move || drop(db));
-        let result = tokio::time::timeout(std::time::Duration::from_secs(15), dropped).await;
-        drop(tx); // 실패해도 락을 풀어 테스트 프로세스가 끝나게 한다
-        assert!(result.is_ok(), "TestDb 삭제가 메타데이터 락에 막혔습니다");
+        // 예약은 drop 한 스레드에 묶이므로 테스트 스레드에서 직접 drop 한다.
+        let started = Instant::now();
+        drop(db);
+        let elapsed = started.elapsed();
+        tx.rollback().await.unwrap();
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "TestDb drop 이 메타데이터 락에 막혔습니다: {elapsed:?}"
+        );
+
+        tokio::time::timeout(Duration::from_secs(15), flush_pending_drops())
+            .await
+            .expect("임시 스키마 삭제가 끝나지 않았습니다");
+        assert!(!schema_exists(options, &schema).await);
+    }
+
+    /// 인증 도중 멈춘 연결이 있으면 PostgreSQL 의 `DROP DATABASE` 는 `authentication_timeout`
+    /// (기본 60초)까지 기다린다. drop 이 그 자리에서 삭제하면 테스트 런타임이 막혀 소켓도 닫지 못한다.
+    ///
+    /// trust 인증 서버에서는 연결이 바로 완성돼 이 상황이 재현되지 않는다(테스트는 통과한다).
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn drop_does_not_wait_for_a_connection_stuck_in_authentication() {
+        use tokio::io::AsyncWriteExt;
+
+        let Some(db) = test_db().await else { return };
+        let options = db.base_options.clone();
+        let schema = db.schema().to_string();
+        if options.get_socket().is_some() {
+            eprintln!("⏭️  유닉스 소켓 접속 → 인증 중단 테스트 건너뜀");
+            return;
+        }
+
+        // StartupMessage: 길이(자기 자신 포함) + 프로토콜 3.0 + 이름/값 쌍
+        let mut body = 196_608_i32.to_be_bytes().to_vec();
+        for part in ["user", options.get_username(), "database", &schema] {
+            body.extend_from_slice(part.as_bytes());
+            body.push(0);
+        }
+        body.push(0);
+        let mut message = i32::try_from(body.len() + 4)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        message.extend(body);
+
+        let address = (options.get_host().to_string(), options.get_port());
+        let (sent_tx, sent_rx) = tokio::sync::oneshot::channel();
+        let stuck = tokio::spawn(async move {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            socket.write_all(&message).await.unwrap();
+            // 인증 요청이 온 것만 확인하고 답하지 않은 채 소켓을 쥐고 있는다.
+            socket.readable().await.unwrap();
+            sent_tx.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        sent_rx.await.unwrap();
+
+        let started = Instant::now();
+        drop(db);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "TestDb drop 이 인증 중인 연결을 기다렸습니다: {elapsed:?}"
+        );
+
+        // 소켓이 닫힌 뒤에 삭제해야 한다(테스트 런타임이 사라진 상태와 같다).
+        stuck.abort();
+        let _ = stuck.await;
+        tokio::time::timeout(Duration::from_secs(10), flush_pending_drops())
+            .await
+            .expect("임시 스키마 삭제가 끝나지 않았습니다");
+        assert!(!schema_exists(options, &schema).await);
     }
 }
