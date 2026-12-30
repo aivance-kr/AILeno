@@ -11,9 +11,11 @@
 - **생성기(`cargo spark make:*`)가 만드는 코드의 import 경로가 바뀌었다.** `use axum::…`, `use argon2::…`, `use async_trait::…` 대신 `use crate::framework::axum::…` 처럼 aileno 가 재노출한 crate 를 쓴다. 이미 생성한 코드가 있는 앱은 둘 중 하나를 고르면 되고, 둘 다 동작한다. (#348)
   - import 를 `crate::framework::…` 로 바꾸고 `Cargo.toml` 에서 `axum`·`argon2`·`async-trait` 를 지운다.
   - 기존 import 와 의존성을 그대로 둔다. 이때 버전은 지금처럼 aileno 와 같아야 한다.
+- **앱에서 `AppConfig { .. }` 리터럴로 설정을 만들 수 없다** (`#[non_exhaustive]`). `..base` 로 나머지를 채우는 방식도 컴파일되지 않는다. `let mut config = AppConfig::from_env();` 로 받아 필드를 바꾼다. 앞으로 설정 필드가 늘어도 앱 코드는 깨지지 않는다. `AppConfig::init()`·`AppConfig::get()` 과 필드 읽기는 그대로다. (#350)
 
 ### 추가
 
+- `AppConfig::from_env()`: 전역 설정을 건드리지 않고 `.env`·환경변수로 새 설정 값을 만든다. (#350)
 - `aileno::{axum, argon2, async_trait}` 재노출: 앱이 이 crate 들의 버전을 맞춰 적지 않아도 된다. (#348)
 - `aileno::prelude`: 컨트롤러가 매번 쓰는 `App`·`AppError`·`AppResult`·`Ctx`·`Model` 을 한 번에 가져온다. (#348)
 - SQLite 백엔드 (`sqlite` feature). DB 서버 없이 `sqlite://storage/app.db` 로 시작할 수 있다. WAL·외래 키·잠금 대기 5초를 기본으로 켜고 파일이 없으면 소유자 전용(0600)으로 만든다. `public/` 아래에는 만들지 않는다. 기본 feature 는 그대로 `mysql` 이다. (#346)

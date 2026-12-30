@@ -35,7 +35,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 
 | 파일 | 책임 |
 |------|------|
-| `config.rs` | `.env` 로드, `AppConfig`(OnceLock), `env/env_bool/env_num`, production 필수값 검증 |
+| `config.rs` | `.env` 로드, `AppConfig`(OnceLock, `#[non_exhaustive]`, 사본은 `from_env()`), `env/env_bool/env_num`, production 필수값 검증 |
 | `core.rs` | `AppError`, `AppSession`, `AppState`, `Ctx`(+`FromRequest`), `Filter`, `App` 빌더 |
 | `db.rs` | `Model` 트레이트, `ModelBuilder`, `Pager`(MiniJinja Object), `MIGRATOR` |
 | `validation.rs` | 파이프 규칙 검증기(ko/en 메시지·필드 라벨·커스텀 규칙·`unique` DB 규칙) |
