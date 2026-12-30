@@ -1,5 +1,4 @@
-use crate::framework::{core::AppState, worker::Job};
-use async_trait::async_trait;
+use crate::framework::{async_trait::async_trait, core::AppState, worker::Job};
 use serde::{Deserialize, Serialize};
 
 /// 영속 큐(DB)에 JSON으로 저장되므로 Serialize/Deserialize가 필요하다.

@@ -1,11 +1,11 @@
 use crate::app::models::user::User;
-use crate::framework::core::{AppError, AppResult, Ctx};
-use crate::framework::db::Model;
-use crate::framework::rate_limit::LoginThrottle;
-use argon2::{
+use crate::framework::argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
 };
+use crate::framework::core::{AppError, AppResult, Ctx};
+use crate::framework::db::Model;
+use crate::framework::rate_limit::LoginThrottle;
 use minijinja::context;
 
 /// 로그인 폼 (GET /login)

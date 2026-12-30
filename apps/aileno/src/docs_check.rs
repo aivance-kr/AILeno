@@ -132,9 +132,8 @@ fn dependency_versions(manifest: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// 생성 코드가 앱에서 컴파일되려면 stub 이 쓰는 crate 가 앱에도 같은 버전으로 있어야 한다
-#[test]
-fn app_has_every_crate_used_by_generator_stubs() {
+/// stub 이 `use` 로 직접 가져오는 외부 crate 이름
+fn crates_used_by_stubs() -> BTreeSet<String> {
     fn visit(dir: &Path, out: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -156,19 +155,57 @@ fn app_has_every_crate_used_by_generator_stubs() {
     for builtin in ["crate", "std", "super", "self"] {
         used.remove(builtin);
     }
-    assert!(used.contains("axum"), "stub 을 읽지 못함: {used:?}");
+    assert!(used.contains("sqlx"), "stub 을 읽지 못함: {used:?}");
+    used
+}
 
-    let app = dependency_versions(&read(&app_dir().join("Cargo.toml")));
-    let core = dependency_versions(&read(&root().join("crates/aileno/Cargo.toml")));
-    for name in &used {
+/// 프레임워크가 재노출하는 crate 는 생성 코드도 `crate::framework::` 경로로 써야
+/// 앱이 버전을 맞춰 의존성에 적을 필요가 없다
+#[test]
+fn stubs_use_reexported_crates_through_framework() {
+    let lib = read(&root().join("crates/aileno/src/lib.rs"));
+    let used = crates_used_by_stubs();
+    for name in ["argon2", "async_trait", "axum"] {
         assert!(
-            app.contains_key(name),
-            "apps/aileno/Cargo.toml 에 {name} 없음"
+            lib.lines().any(|l| l == format!("pub use {name};")),
+            "lib.rs 가 {name} 을 재노출하지 않음"
         );
-        assert_eq!(
-            app.get(name),
-            core.get(name),
-            "{name} 버전이 프레임워크와 다름"
-        );
+        assert!(!used.contains(name), "stub 이 {name} 을 직접 가져옴");
+    }
+}
+
+/// 재노출하지 않는 crate 는 앱과 README 빈 프로젝트 절차에 프레임워크와 같은 버전으로 있어야 한다
+#[test]
+fn app_and_readme_have_every_crate_used_by_stubs() {
+    let core = dependency_versions(&read(&root().join("crates/aileno/Cargo.toml")));
+    let readme = read(&root().join("crates/aileno/README.md"));
+    let steps = readme
+        .split_once("### 빈 프로젝트에서 직접 설치하기")
+        .and_then(|(_, s)| s.split_once("```toml"))
+        .and_then(|(_, s)| s.split_once("```"))
+        .map(|(toml, _)| toml)
+        .expect("README 에 빈 프로젝트 의존성 목록이 없음");
+    for (label, manifest) in [
+        (
+            "apps/aileno/Cargo.toml",
+            read(&app_dir().join("Cargo.toml")),
+        ),
+        ("README 빈 프로젝트 절차", steps.to_string()),
+    ] {
+        let deps = dependency_versions(&manifest);
+        for name in crates_used_by_stubs() {
+            assert!(deps.contains_key(&name), "{label} 에 {name} 없음");
+            assert_eq!(
+                deps.get(&name),
+                core.get(&name),
+                "{label} 의 {name} 버전이 프레임워크와 다름"
+            );
+        }
+        for name in ["argon2", "async_trait", "axum"] {
+            assert!(
+                !deps.contains_key(name),
+                "{label} 에 재노출된 {name} 이 남아 있음"
+            );
+        }
     }
 }

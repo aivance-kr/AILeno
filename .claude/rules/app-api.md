@@ -11,6 +11,8 @@ paths:
 
 ## 3. Core API Reference
 
+**Imports:** `axum`, `argon2` and `async_trait` are re-exported by the framework: write `use crate::framework::axum::http::StatusCode;`, never `use axum::..`, and do not add them to the app's `Cargo.toml`. `use crate::framework::prelude::*;` brings in `App`, `AppError`, `AppResult`, `Ctx` and `Model` only.
+
 ### ① `Ctx` (unified request/response context)
 - **Query and form parameters:**
   - `ctx.get("key")` -> `Option<&String>` (URL query string `?key=val`)
@@ -152,9 +154,9 @@ Follow these patterns when building a new board or domain feature. Keep code com
 ### Example 1: controller (`src/app/controllers/post_controller.rs`)
 ```rust
 use crate::app::models::post::Post;
+use crate::framework::axum::http::StatusCode;
 use crate::framework::core::{AppResult, Ctx};
 use crate::framework::db::Model; // find/insert/query 등 사용 시 필수
-use axum::http::StatusCode;
 
 /// 목록 조회 (페이지네이션)
 pub async fn index(ctx: Ctx) -> AppResult {

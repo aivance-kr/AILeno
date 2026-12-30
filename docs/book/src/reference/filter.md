@@ -24,12 +24,12 @@ app.global_filter(CsrfFilter::boxed())
 `cargo spark make:filter Auth` 후 `before`/`after`를 구현하고 `AuthFilter::boxed()`로 바인딩합니다. 배열의 **첫 필터가 먼저** 실행됩니다.
 
 ```rust
-use crate::framework::core::{AppSession, Filter};
-use async_trait::async_trait;
-use axum::{
+use crate::framework::async_trait::async_trait;
+use crate::framework::axum::{
     extract::Request,
     response::{IntoResponse, Redirect, Response},
 };
+use crate::framework::core::{AppSession, Filter};
 
 /// 세션 로그인 필수 필터 (`make:auth`가 생성하는 AuthFilter와 같은 형태)
 #[derive(Default)]

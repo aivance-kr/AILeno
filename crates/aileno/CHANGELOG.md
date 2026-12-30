@@ -6,8 +6,16 @@
 
 ## [Unreleased]
 
+### ⚠️ 호환성 깨짐 (Breaking)
+
+- **생성기(`cargo spark make:*`)가 만드는 코드의 import 경로가 바뀌었다.** `use axum::…`, `use argon2::…`, `use async_trait::…` 대신 `use crate::framework::axum::…` 처럼 aileno 가 재노출한 crate 를 쓴다. 이미 생성한 코드가 있는 앱은 둘 중 하나를 고르면 되고, 둘 다 동작한다. (#348)
+  - import 를 `crate::framework::…` 로 바꾸고 `Cargo.toml` 에서 `axum`·`argon2`·`async-trait` 를 지운다.
+  - 기존 import 와 의존성을 그대로 둔다. 이때 버전은 지금처럼 aileno 와 같아야 한다.
+
 ### 추가
 
+- `aileno::{axum, argon2, async_trait}` 재노출: 앱이 이 crate 들의 버전을 맞춰 적지 않아도 된다. (#348)
+- `aileno::prelude`: 컨트롤러가 매번 쓰는 `App`·`AppError`·`AppResult`·`Ctx`·`Model` 을 한 번에 가져온다. (#348)
 - SQLite 백엔드 (`sqlite` feature). DB 서버 없이 `sqlite://storage/app.db` 로 시작할 수 있다. WAL·외래 키·잠금 대기 5초를 기본으로 켜고 파일이 없으면 소유자 전용(0600)으로 만든다. `public/` 아래에는 만들지 않는다. 기본 feature 는 그대로 `mysql` 이다. (#346)
 - `db::connect`, `dialect::{utc_ago, utc_after, begin_write}`: 세 DB 에서 같은 코드로 쓰는 연결·시각 계산·쓰기 트랜잭션 함수. SQLite 에는 `dialect::interval` 이 없으므로 시각 계산은 `utc_ago`·`utc_after` 를 쓴다. (#346)
 - 생성기(`make:migration`·`make:auth`·`make:resource`)가 `migrations-<DB>` 폴더가 있으면 그 폴더에 마이그레이션을 만든다. 전에는 PostgreSQL 앱도 `migrations/` 에 만들어 적용되지 않았다. (#346)
