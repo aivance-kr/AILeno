@@ -13,7 +13,7 @@
 | `APP_PORT` | 3000 | 바인딩 포트 |
 | `VIEW_DIR` | views | 개발 모드 템플릿 경로 (운영은 바이너리 내장) |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
-| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청을 기다리는 최대 시간(초) |
+| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청과 실행 중인 큐 작업·크론을 기다리는 최대 시간(초). 컨테이너·systemd 의 강제 종료 시간은 이보다 3초 이상 길게 둔다 |
 
 ## 데이터베이스
 

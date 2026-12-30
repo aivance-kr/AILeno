@@ -1177,6 +1177,7 @@ impl App {
     pub async fn run(self, addr: &str) {
         let config = AppConfig::get();
         let realtime = self.state.realtime.clone();
+        let background = self.state.queue.background();
 
         let app = match config.session_driver {
             SessionDriver::Memory => {
@@ -1241,7 +1242,16 @@ impl App {
             "서버 시작: http://{addr}"
         );
         let grace = std::time::Duration::from_secs(config.shutdown_timeout_secs);
-        if let Err(e) = serve_until(listener, app, realtime, grace, shutdown_signal()).await {
+        if let Err(e) = serve_until(
+            listener,
+            app,
+            realtime,
+            background,
+            grace,
+            shutdown_signal(),
+        )
+        .await
+        {
             tracing::error!(error = %e, "서버 오류");
         }
     }
