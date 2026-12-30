@@ -31,4 +31,5 @@ ainex-core = { path = "../../crates/ainex-core", optional = true }
 default = ["mysql"]
 mysql = ["aileno/mysql", "sqlx/mysql"]
 postgres = ["aileno/postgres", "sqlx/postgres"]
+sqlite = ["aileno/sqlite", "sqlx/sqlite"]
 wasm = ["dep:aileno-wasm", "dep:ainex-core"]
