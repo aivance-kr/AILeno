@@ -124,7 +124,7 @@ PostgreSQL 은 `DATABASE_URL` 을 `postgres://…` 로 바꾸고 `cargo run --no
 │   ├── views/                MiniJinja 템플릿 (layouts/base.html)
 │   ├── public/               정적 파일, uploads/
 │   └── migrations/           SQL 마이그레이션 (바이너리에 내장)
-└── docs/                     PRD.md · TRD.md
+└── docs/                     PRD.md · TRD.md · ROADMAP.md
 ```
 
 ## 설정 (`.env`)
@@ -191,6 +191,7 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno s
 - [`.claude/rules/`](.claude/rules/) — API 레퍼런스·구현 예제 (작업 경로별 로드)
 - [`docs/PRD.md`](docs/PRD.md) — 제품 요구사항
 - [`docs/TRD.md`](docs/TRD.md) — 기술 설계
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — 0.4.0에서 1.0.0까지 로드맵
 
 ## 라이선스
 

@@ -23,7 +23,7 @@ When implementing new features, **use only the framework APIs and architecture p
 
 ```text
 ├── Cargo.toml               # workspace: crates/aileno (framework lib), apps/aileno (reference app)
-├── docs/                    # PRD.md, TRD.md
+├── docs/                    # PRD.md, TRD.md, ROADMAP.md
 ├── crates/aileno/           # framework crate (avoid modifying)
 │   ├── src/                 # core engine + spark CLI (cli.rs) + resources.rs (app-injected embeds)
 │   └── stubs/               # spark generator templates (*.stub, embedded in the binary)
