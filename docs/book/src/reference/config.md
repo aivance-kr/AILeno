@@ -19,7 +19,7 @@
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`. 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
+| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`, SQLite 빌드는 `sqlite://storage/app.db`(실행 폴더 기준. 절대 경로는 `sqlite:///var/lib/app/app.db`) 또는 `sqlite::memory:`(재시작하면 사라짐, 연결 1개). 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | production만 true | 부팅 시 마이그레이션 자동 적용 |
 | `TEST_DATABASE_URL` | - | 통합 테스트 DB. 이름이 `_test`로 끝나야 하며 없으면 DB 테스트는 건너뜀 |

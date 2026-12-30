@@ -19,7 +19,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 |------|------|
 | 관측성 | `tracing` 로그(`RUST_LOG`/`LOG_LEVEL`, `LOG_FORMAT=pretty\|json`), 요청당 1줄 로그 + `X-Request-Id`, `GET /healthz`(생존)·`/readyz`(DB 핑) |
 | 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 DB 저장, `SESSION_DRIVER=database\|redis\|file\|memory`)·응답 처리 |
-| DB | SQLx(MySQL·MariaDB·PostgreSQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
+| DB | SQLx(SQLite·MySQL·MariaDB·PostgreSQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
 | 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝 |
 | 뷰 | MiniJinja 템플릿, 개발 중 F5 즉시 반영, 운영은 바이너리 내장 |
@@ -49,13 +49,13 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | **코어 비대화** — 기능이 늘면 "좁은 표면" 장점이 사라짐 | `crates/aileno/`는 얇게 유지하고, 기능 추가는 실제 서비스에서 필요가 확인된 뒤에만 합니다. 사용자 코드는 코어를 수정하지 않습니다(부족하면 먼저 논의). |
 | **이득이 증명되지 않음** | 기능 완성 후 같은 CRUD 기능을 생 Axum과 AILeno로 각각 구현해 개발 시간·버그 수·토큰 사용량을 비교합니다. 결과가 불리하면 범위를 축소하거나 "스캐폴드·규약"으로 재정의합니다. |
 | **단일 프로세스 한계** — 큐·크론·SSE가 프로세스 내장, 다중 인스턴스 시 제약 | 세션과 작업 큐는 DB 테이블, 크론은 실행 시각별 분산 락으로 다중 인스턴스에서도 동작하도록 보강했습니다. SSE/WebSocket 브로드캐스트처럼 남은 한계는 [TRD](docs/TRD.md)에 명시하고 필요 시 Redis 등 외부 브로커로 확장합니다. |
-| **빌드당 DB 하나** — 실행 중 DB 전환 불가 | MySQL·MariaDB 는 기본 빌드, PostgreSQL 은 `--no-default-features --features postgres` 로 빌드합니다(프레임워크와 `apps/aileno` 지원, AINoto 는 별도 저장소). 한 바이너리는 한 DB 만 지원하며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다. |
+| **빌드당 DB 하나** — 실행 중 DB 전환 불가 | MySQL·MariaDB 는 기본 빌드, PostgreSQL·SQLite 는 `--no-default-features --features postgres`(또는 `sqlite`)로 빌드합니다(프레임워크와 `apps/aileno` 지원, AINoto 는 별도 저장소). 한 바이너리는 한 DB 만 지원하며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다. |
 | **AI 일관성 의존** — 규약을 AI가 어길 수 있음 | `pre-push` 훅(`fmt`·`clippy -D warnings`·`check --release`·`test`·`audit`)과 CI로 기계적으로 막고, 규약 위반은 리뷰에서 `CLAUDE.md` 규칙으로 환원합니다. |
 
 ## 요구사항
 
 - Rust (stable, edition 2021) — [rustup](https://rustup.rs)
-- MySQL 8.x, MariaDB 10.6 이상 또는 PostgreSQL 16 (로컬 또는 Docker). 세 DB 모두 CI 에서 같은 테스트로 검증합니다(AINoto 는 별도 저장소).
+- DB: SQLite(설치할 서버 없음, C 컴파일러 필요), MySQL 8.x, MariaDB 10.6 이상, PostgreSQL 16 중 하나. 모두 CI 에서 같은 테스트로 검증합니다(AINoto 는 별도 저장소).
 - (선택) `wasm` feature: Rust 1.97 이상. 테스트에는 `rustup target add wasm32-wasip2` ([Wasm 필터](docs/book/src/reference/filter.md#wasm-필터))
 - (선택) `cargo install cargo-watch` — `serve --watch`용
 
@@ -64,19 +64,32 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git && cd AILeno
 cd apps/aileno                  # 앱 명령은 앱 폴더에서 실행합니다
-cp .env.example .env            # DATABASE_URL 등 수정
+cp .env.example .env            # 기본값은 SQLite (sqlite://storage/app.db)
 ```
 
-DB가 없다면 Docker로 바로 띄울 수 있습니다.
+```bash
+cargo spark-sqlite migrate      # 마이그레이션 적용 (storage/app.db 를 만든다)
+cargo spark-sqlite serve        # http://127.0.0.1:3000 (Ctrl+C로 종료)
+```
+
+`cargo spark-sqlite` 는 SQLite 로 빌드하는 `cargo spark` 입니다(`.cargo/config.toml` 의 별칭). 생성기의 마이그레이션 SQL 이 DB 마다 다르므로 SQLite 로 개발하는 동안에는 문서의 `cargo spark …` 를 모두 `cargo spark-sqlite …` 로 바꿔 실행하세요.
+
+### MySQL·MariaDB·PostgreSQL 로 실행하기
+
+기본 빌드(`cargo spark`)는 MySQL·MariaDB 입니다. DB 가 없다면 Docker 로 띄웁니다.
 
 ```bash
 docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=aileno -p 3306:3306 mysql:8.0
 ```
 
+`.env` 의 `DATABASE_URL` 을 `mysql://root:password@127.0.0.1:3306/aileno` 로 바꾸고 `cargo spark` 로 실행합니다.
+
 ```bash
 cargo spark migrate             # 마이그레이션 적용
 cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 ```
+
+PostgreSQL 은 `DATABASE_URL` 을 `postgres://…` 로 바꾸고 `cargo run --no-default-features --features postgres -- migrate`(이어서 `-- serve`)로 실행합니다.
 
 자동 재시작(`serve --watch`)은 [설치와 첫 실행](docs/book/src/guide/getting-started.md)을 보세요.
 
@@ -120,7 +133,7 @@ cargo spark serve               # http://127.0.0.1:3000 (Ctrl+C로 종료)
 |----|--------|------|
 | `APP_ENV` | development | `production`이면 `AUTO_MIGRATE` 기본 true. 개발용 값(`development`/`dev`/`local`/`test`) 외에는 `SESSION_SECURE` 기본 true·`JWT_SECRET` 필수 |
 | `APP_HOST` / `APP_PORT` | 127.0.0.1 / 3000 | 바인딩 주소 |
-| `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://…`) |
+| `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://…`, SQLite 빌드는 `sqlite://storage/app.db`) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
@@ -139,7 +152,13 @@ cargo test             # 유닛 테스트 + (TEST_DATABASE_URL 지정 시) DB �
 
 ### 테스트 실행
 
-통합 테스트(가입/로그인, CSRF, 업로드, 페이지네이션, JWT API, 마이그레이션 롤백)는 **테스트 전용 MySQL**이 필요합니다. `TEST_DATABASE_URL`(또는 `.env`)로 지정하세요.
+통합 테스트(가입/로그인, CSRF, 업로드, 페이지네이션, JWT API, 마이그레이션 롤백)는 SQLite 빌드라면 준비 없이 바로 돕니다(테스트마다 임시 파일).
+
+```bash
+cargo test -p aileno --all-targets --no-default-features --features sqlite
+```
+
+MySQL(기본 빌드)·PostgreSQL 빌드는 **테스트 전용 DB**가 필요합니다. `TEST_DATABASE_URL`(또는 `.env`)로 지정하세요.
 
 ```bash
 docker run -d --name aileno-test-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=aileno_test \

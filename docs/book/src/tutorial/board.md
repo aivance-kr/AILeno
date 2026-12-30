@@ -7,7 +7,7 @@
 
 ## 1. 스캐폴딩
 
-생성기를 먼저 씁니다. 파일을 손으로 만들지 마세요.
+생성기를 먼저 씁니다. 파일을 손으로 만들지 마세요. SQLite로 시작했다면 이 문서의 `cargo spark`를 모두 `cargo spark-sqlite`로 바꿔 실행합니다.
 
 ```bash
 cargo spark make:auth                      # 로그인/회원가입 + AuthFilter + users 마이그레이션
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS posts (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-> 위 SQL은 MySQL·MariaDB용입니다. PostgreSQL로 빌드했다면 생성된 스텁의 `id`·`created_at` 줄은 그대로 두고 `title`, `content`, `image_path` 세 줄만 사이에 추가합니다.
+> 위 SQL은 MySQL·MariaDB용입니다. SQLite(`cargo spark-sqlite`)나 PostgreSQL로 빌드했다면 `migrations-sqlite/`(또는 `migrations-postgres/`)에 생성된 스텁의 `id`·`created_at` 줄은 그대로 두고 `title`, `content`, `image_path` 세 줄만 사이에 추가합니다.
 
 `.down.sql`에는 `DROP TABLE IF EXISTS posts;`를 넣고 적용합니다.
 
