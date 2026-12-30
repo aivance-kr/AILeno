@@ -136,19 +136,25 @@ touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
 ```toml
 [dependencies]
 aileno = { version = "0.4", default-features = false, features = ["sqlite"] }
+# #[tokio::main] 비동기 런타임
 tokio = { version = "1", features = ["full"] }
+# migrate!() 매크로와 모델의 FromRow derive (매크로가 앱에서 sqlx 경로를 직접 찾는다)
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "migrate"] }
+# 뷰에 값을 넘기는 context! 매크로
 minijinja = "2"
+# views/ · public/ 을 바이너리에 내장하는 derive
 rust-embed = "8"
+# 모델·작업의 Serialize/Deserialize derive
 serde = { version = "1", features = ["derive"] }
+# JSON API 를 만들 때 쓰는 json! 매크로와 Value (안 쓰면 빼도 된다)
 serde_json = "1"
+# 모델의 날짜 컬럼 타입 DateTime<Utc>
 chrono = { version = "0.4", features = ["serde"] }
+# 로그 매크로 (info!, error! 등)
 tracing = "0.1"
-# cargo spark make:* 가 만드는 코드가 사용 (버전은 aileno 와 같아야 함)
-argon2 = "0.5"
-async-trait = "0.1"
-axum = "0.7"
 ```
+
+axum·argon2·async-trait 는 적지 않아도 됩니다. aileno 가 재노출하므로 `crate::framework::axum::…` 처럼 씁니다.
 
 `sqlite` feature 는 0.4.0 부터 있습니다. MySQL·MariaDB 를 쓰려면 위의 두 줄에서 `sqlite` 를 `mysql` 로, PostgreSQL 은 `postgres` 로 바꿉니다.
 

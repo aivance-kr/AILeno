@@ -4,15 +4,16 @@
 //! 템플릿은 디버그 빌드의 디스크 로더를 쓰므로 이 모듈은 디버그 프로파일 전용이다.
 
 use crate::framework::{
+    async_trait::async_trait,
+    axum::{
+        extract::Request,
+        http::StatusCode,
+        response::{IntoResponse, Redirect, Response},
+    },
     config::AppConfig,
-    core::{App, AppResult, AppSession, Ctx, Filter},
-    db::Model,
+    core::{AppSession, Filter},
+    prelude::*,
     testing::{test_db, TestClient, TestDb},
-};
-use axum::{
-    extract::Request,
-    http::StatusCode,
-    response::{IntoResponse, Redirect, Response},
 };
 use minijinja::context;
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,7 @@ impl Model for Post {
 #[derive(Default)]
 struct AuthFilter;
 
-#[async_trait::async_trait]
+#[async_trait]
 impl Filter for AuthFilter {
     async fn before(&self, _req: &mut Request, session: &AppSession) -> Result<(), Response> {
         match session.get::<i64>("user_id").await {

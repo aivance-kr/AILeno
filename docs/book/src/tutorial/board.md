@@ -67,9 +67,9 @@ impl Model for Post {
 
 ```rust
 use crate::app::models::post::Post;
+use crate::framework::axum::http::StatusCode;
 use crate::framework::core::{AppResult, Ctx};
 use crate::framework::db::Model;
-use axum::http::StatusCode;
 
 /// 목록 (페이지네이션)
 pub async fn index(ctx: Ctx) -> AppResult {

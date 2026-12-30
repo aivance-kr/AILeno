@@ -13,6 +13,11 @@ compile_error!(
 #[cfg(not(any(feature = "mysql", feature = "postgres", feature = "sqlite")))]
 compile_error!("DB 백엔드 feature(`mysql`, `postgres`, `sqlite`)를 하나 켜세요.");
 
+// 생성 코드(`stubs/`)가 쓰는 crate 를 재노출한다. 앱이 버전을 맞춰 직접 의존하지 않아도 된다.
+pub use argon2;
+pub use async_trait;
+pub use axum;
+
 pub mod assets;
 pub mod cache;
 pub mod cli;
@@ -26,6 +31,7 @@ pub mod dialect;
 pub mod force_https;
 pub mod jwt;
 pub mod observability;
+pub mod prelude;
 pub mod rate_limit;
 pub mod realtime;
 pub mod resources;
