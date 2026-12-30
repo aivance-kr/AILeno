@@ -19,6 +19,7 @@
 - [REST API · JWT](reference/api-jwt.md)
 - [실시간 (SSE · WebSocket)](reference/realtime.md)
 - [설정 (.env)](reference/config.md)
+- [테스트 (TestClient · TestDb)](reference/testing.md)
 
 # 튜토리얼
 
