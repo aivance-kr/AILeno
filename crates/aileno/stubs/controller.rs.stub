@@ -10,6 +10,5 @@ pub async fn index(ctx: Ctx) -> AppResult {
 
 /// 저장 처리 (POST /__SNAKE__/store)
 pub async fn store(ctx: Ctx) -> AppResult {
-    ctx.session.set_flashdata("success", "저장되었습니다.").await?;
-    ctx.redirect("/__SNAKE__")
+    ctx.redirect_with("/__SNAKE__", "success", "저장되었습니다.").await
 }

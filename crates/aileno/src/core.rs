@@ -40,6 +40,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     future::Future,
+    str::FromStr,
     sync::Arc,
 };
 use time::Duration;
@@ -362,6 +363,18 @@ impl Ctx {
         self.params.get(key)
     }
 
+    /// 경로 파라미터를 `T` 로 변환한다. 없거나 변환할 수 없으면 `error` 를 돌려준다.
+    /// 예: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;`
+    pub fn param_or<T: FromStr>(
+        &self,
+        key: &str,
+        error: impl Into<AppError>,
+    ) -> Result<T, AppError> {
+        self.param(key)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| error.into())
+    }
+
     pub fn file(&self, key: &str) -> Option<&UploadedFile> {
         self.files.get(key).and_then(|v| v.first())
     }
@@ -476,6 +489,23 @@ impl Ctx {
 
     pub fn redirect_back(&self) -> AppResult {
         self.redirect(self.back_url())
+    }
+
+    /// 플래시 메시지를 남기고 이동한다(CI4 `redirect()->to()->with()` 대응).
+    /// `key` 는 뷰의 `flash.success`·`flash.error` 에 맞춰 `"success"` 또는 `"error"` 를 쓴다.
+    pub async fn redirect_with(
+        &self,
+        uri: &str,
+        key: &str,
+        message: impl Into<String>,
+    ) -> AppResult {
+        self.session.set_flashdata(key, message.into()).await?;
+        self.redirect(uri)
+    }
+
+    /// 플래시 메시지를 남기고 이전 페이지로 이동한다(CI4 `redirect()->back()->with()` 대응).
+    pub async fn redirect_back_with(&self, key: &str, message: impl Into<String>) -> AppResult {
+        self.redirect_with(self.back_url(), key, message).await
     }
 
     pub fn json<S: Serialize>(&self, data: S) -> AppResult {

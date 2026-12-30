@@ -29,6 +29,7 @@ pub mod db;
 pub mod db_value;
 pub mod dialect;
 pub mod force_https;
+pub mod helpers;
 pub mod jwt;
 pub mod observability;
 pub mod prelude;

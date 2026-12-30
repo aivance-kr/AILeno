@@ -111,16 +111,14 @@ pub async fn store(ctx: Ctx) -> AppResult {
     )
     .await?;
 
-    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
-    ctx.redirect("/posts")
+    ctx.redirect_with("/posts", "success", "게시글이 등록되었습니다.").await
 }
 
 /// 상세
 pub async fn show(ctx: Ctx) -> AppResult {
-    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let post = Post::find(&ctx.db, id)
-        .await?
-        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+    let not_found = (StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다.");
+    let id: i64 = ctx.param_or("id", not_found)?;
+    let post = Post::find(&ctx.db, id).await?.ok_or(not_found)?;
     ctx.view("post/show.html", minijinja::context! { post })
 }
 ```

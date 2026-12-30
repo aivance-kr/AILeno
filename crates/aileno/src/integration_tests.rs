@@ -138,6 +138,31 @@ async fn form_submit(ctx: Ctx) -> AppResult {
     ctx.redirect("/form")
 }
 
+const NO_ITEM: (StatusCode, &str) = (StatusCode::NOT_FOUND, "항목이 없습니다.");
+
+async fn param_page(ctx: Ctx) -> AppResult {
+    let id: i64 = ctx.param_or("id", NO_ITEM)?;
+    ctx.api_ok(id, "ok")
+}
+
+async fn param_missing_page(ctx: Ctx) -> AppResult {
+    let id = ctx.param_or::<i64>("no_such_param", NO_ITEM)?;
+    ctx.api_ok(id, "ok")
+}
+
+async fn redirect_with_action(ctx: Ctx) -> AppResult {
+    ctx.redirect_with("/form", "success", "옮겼습니다.").await
+}
+
+async fn redirect_back_with_action(ctx: Ctx) -> AppResult {
+    ctx.redirect_back_with("error", format!("{}번 실패", 3))
+        .await
+}
+
+async fn size_page(ctx: Ctx) -> AppResult {
+    ctx.view("size.html", context! { size => 1536_i64 })
+}
+
 async fn register(ctx: Ctx) -> AppResult {
     ctx.validate_or_back(&[
         ("name", "required|min_length[2]"),
@@ -260,6 +285,7 @@ impl TempViews {
         fs::write(dir.join("form.html"), FORM_VIEW).expect("뷰 작성 실패");
         fs::write(dir.join("items.html"), ITEMS_VIEW).expect("뷰 작성 실패");
         fs::write(dir.join("vg.html"), VG_VIEW).expect("뷰 작성 실패");
+        fs::write(dir.join("size.html"), "[{{ size | size_label }}]").expect("뷰 작성 실패");
         Self(dir)
     }
 }
@@ -290,6 +316,11 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/vg", vg_page)
         .get("/vg-override", vg_override_page)
         .post("/form", form_submit)
+        .get("/param/:id", param_page)
+        .get("/param-missing", param_missing_page)
+        .post("/redirect-with", redirect_with_action)
+        .post("/redirect-back-with", redirect_back_with_action)
+        .get("/size", size_page)
         .post("/register", register)
         .post("/login", login)
         .get("/logout", logout)
@@ -486,6 +517,61 @@ async fn validation_success_sets_flash_once() {
         .await
         .text()
         .contains("저장되었습니다."));
+}
+
+#[tokio::test]
+async fn param_or_parses_or_returns_the_given_error() {
+    let mut app = app!();
+    let res = app.client.get("/param/42").await;
+    assert_eq!(res.json()["data"], 42);
+    for path in [
+        "/param/abc",
+        "/param/99999999999999999999",
+        "/param-missing",
+    ] {
+        let res = app.client.get(path).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{path}");
+        assert!(res.text().contains("항목이 없습니다."), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn redirect_with_flashes_once_at_the_target() {
+    let mut app = app!();
+    let res = app.client.post_form("/redirect-with", &[]).await;
+    assert!(res.is_redirect());
+    assert_eq!(res.location(), Some("/form"));
+    let page = app.client.get("/form").await.text();
+    assert!(
+        page.contains(r#"<p class="flash">옮겼습니다.</p>"#),
+        "{page}"
+    );
+    assert!(!app.client.get("/form").await.text().contains("옮겼습니다."));
+}
+
+#[tokio::test]
+async fn redirect_back_with_returns_to_the_previous_page() {
+    let mut app = app!();
+    app.client.get("/form?from=list").await; // 직전 페이지(Referer) 기록
+    let res = app.client.post_form("/redirect-back-with", &[]).await;
+    assert!(res.is_redirect());
+    assert!(
+        res.location()
+            .is_some_and(|l| l.ends_with("/form?from=list")),
+        "{:?}",
+        res.location()
+    );
+    let page = app.client.get("/form").await.text();
+    assert!(
+        page.contains(r#"<p class="flash-error">3번 실패</p>"#),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn size_label_filter_works_in_views() {
+    let mut app = app!();
+    assert_eq!(app.client.get("/size").await.text(), "[1.5 KB]");
 }
 
 #[tokio::test]

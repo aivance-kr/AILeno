@@ -24,7 +24,7 @@ paths:
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
   - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires the client-declared MIME to be allowed; for image/audio/video the content signature must be allowed too, and for everything else (documents, text, `application/octet-stream`) only executables are rejected, so a fake PDF passes — check `detected_mime()` when the exact type matters. `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
-- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
+- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`). Typed: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;` (any `FromStr` type; missing or unparsable returns the given error)
 - **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
   - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
@@ -53,6 +53,7 @@ paths:
 - **Responses (`AppResult`):**
   - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
   - Redirect: `ctx.redirect("/board")` / previous page: `ctx.redirect_back()`
+  - Redirect with a flash message: `ctx.redirect_with("/posts", "success", "저장되었습니다.").await` / previous page: `ctx.redirect_back_with("error", msg).await` (key is `"success"` or `"error"`, the ones views expose as `flash.*`). Prefer these over `set_flashdata` + `redirect`.
   - REST API success: `ctx.api_ok(data, "조회 성공")`
   - REST API failure: `ctx.api_fail(StatusCode::UNAUTHORIZED, "인증이 필요합니다.")`
 - **Realtime push and async queue:**
@@ -194,16 +195,14 @@ pub async fn store(ctx: Ctx) -> AppResult {
         ("image_path", &image_path),
     ]).await?;
 
-    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
-    ctx.redirect("/posts")
+    ctx.redirect_with("/posts", "success", "게시글이 등록되었습니다.").await
 }
 
 /// 상세 조회
 pub async fn show(ctx: Ctx) -> AppResult {
-    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let post = Post::find(&ctx.db, id)
-        .await?
-        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+    let not_found = (StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다.");
+    let id: i64 = ctx.param_or("id", not_found)?;
+    let post = Post::find(&ctx.db, id).await?.ok_or(not_found)?;
 
     ctx.view("posts/show.html", minijinja::context! { post })
 }
@@ -263,3 +262,8 @@ Themes swap templates and static assets at runtime without a restart. The overla
 - `TestClient`: `get`, `post_form` (CSRF added), `post_form_no_csrf`, `post_multipart`, `json`, `bearer`, `peer`, `cookie`, `follow_redirects(true)` (default off: check `res.location()`). `TestResponse`: `status`, `headers`, `body`, `text()`, `json()`, `is_redirect()`.
 - `test_db()` gives each test its own migrated DB: a temp file on SQLite, otherwise `TEST_DATABASE_URL` (name must end with `_test`; unset = `None` locally, failure when `CI` is set). Extra tables: `db.exec_script(sql)`. Drop `TestDb` on the test thread.
 - Working example: `apps/aileno/src/feature_tests.rs`.
+
+### ⑭ Helpers (`crates/aileno/src/helpers/`)
+
+Pure functions with no request state; there is no CI4-style `helper()` loader, just call them by path. Anything that needs the request is a `Ctx` method instead.
+- `helpers::number::size_label(bytes: i64) -> String`: `1536` → `"1.5 KB"` (B/KB/MB/GB, negative = 0). In views use the filter `{{ file.size | size_label }}`.
