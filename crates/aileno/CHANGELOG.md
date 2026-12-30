@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### ⚠️ 호환성 깨짐 (Breaking)
 
 - **생성기(`cargo spark make:*`)가 만드는 코드의 import 경로가 바뀌었다.** `use axum::…`, `use argon2::…`, `use async_trait::…` 대신 `use crate::framework::axum::…` 처럼 aileno 가 재노출한 crate 를 쓴다. 이미 생성한 코드가 있는 앱은 둘 중 하나를 고르면 되고, 둘 다 동작한다. (#348)
@@ -22,7 +24,7 @@
 - `db::connect`, `dialect::{utc_ago, utc_after, begin_write}`: 세 DB 에서 같은 코드로 쓰는 연결·시각 계산·쓰기 트랜잭션 함수. SQLite 에는 `dialect::interval` 이 없으므로 시각 계산은 `utc_ago`·`utc_after` 를 쓴다. (#346)
 - 생성기(`make:migration`·`make:auth`·`make:resource`)가 `migrations-<DB>` 폴더가 있으면 그 폴더에 마이그레이션을 만든다. 전에는 PostgreSQL 앱도 `migrations/` 에 만들어 적용되지 않았다. (#346)
 - `testing` feature: 프레임워크 내부에서만 쓰던 `TestClient`·`TestDb`·`TestResponse`·`FilePart`·`test_db` 를 앱 테스트에 공개한다. 앱의 `routes()` 를 포트 없이 호출하고 CSRF 토큰·쿠키·리다이렉트를 처리한다. `[dev-dependencies]` 에서 켜며, 끄면 기존 빌드와 같다. (#347)
-- `App::ws_with_ctx`: WebSocket 핸들러가 `Ctx`(헤더·세션·IP·경로 파라미터)를 받는다. 다른 사이트에서 연 연결은 `Origin` 검사로 403 거부한다. 기존 `App::ws`, `App::ws_with_limits` 는 그대로다.
+- `App::ws_with_ctx`: WebSocket 핸들러가 `Ctx`(헤더·세션·IP·경로 파라미터)를 받는다. 다른 사이트에서 연 연결은 `Origin` 검사로 403 거부한다. 기존 `App::ws`, `App::ws_with_limits` 는 그대로다. (#336)
 - `Ctx::param_or`: 라우트 파라미터를 원하는 타입으로 변환하고, 없거나 변환할 수 없으면 넘긴 에러를 돌려준다. (#352)
 - `Ctx::redirect_with`, `Ctx::redirect_back_with`: 플래시 메시지 저장과 이동을 한 번에 한다. 생성기(`make:controller`·`make:resource`·`make:auth`)도 이 메서드를 쓴다. (#352)
 - `helpers::number::size_label` 과 뷰 필터 `size_label`: 바이트 수를 `1.5 KB` 처럼 표시한다. (#352)
@@ -33,6 +35,10 @@
   - 시간 안에 못 끝난 작업은 중단하고 바로 다시 실행할 수 있게 큐로 되돌린다. 끊긴 실행은 재시도 횟수에 넣지 않는다. 처음부터 다시 실행되므로 작업은 지금처럼 멱등해야 한다.
   - 시간 안에 못 끝난 크론은 중단하고 그 회차의 락을 지운다. 끊긴 회차를 다시 실행하지는 않으며 다음 회차부터 정상 실행된다.
   - 되돌리는 데 최대 2초가 더 걸릴 수 있다. 컨테이너·systemd 의 강제 종료 시간은 `SHUTDOWN_TIMEOUT_SECS` 보다 3초 이상 길게 둔다(Docker 기본값은 10초).
+
+### 수정
+
+- `TestDb` 의 임시 DB 삭제를 테스트 런타임이 끝난 뒤로 미뤘다. PostgreSQL 에서 인증 중이던 연결 하나 때문에 병렬 테스트가 60초까지 멈추던 문제를 해소한다. (#341)
 
 ## [0.3.1] - 2026-12-22
 
