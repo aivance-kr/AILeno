@@ -14,7 +14,7 @@
   충족했을 때 낸다. 일정 압박으로 게이트를 건너뛰지 않는다.
 - **버전 정책** (CHANGELOG 기존 정책 유지): 0.x 동안 breaking은
   minor, 호환 수정은 patch. 1.0 이후 SemVer.
-- **1.0 게이트에 외부 사용자를 필수로 넣지 않는다.** AINoto와 비공개 실전 앱
+- **1.0 게이트에 외부 사용자를 필수로 넣지 않는다.** AINoto·AIVoca
   도그푸딩으로 판단한다. 외부 피드백이 들어오면 0.8·0.9에 반영하되,
   1.0 시점이 통제 밖으로 나가지 않게 한다.
 - 새 기능 표면을 넓히는 항목은 이 로드맵에 없다. 아래 "1.0 이후"
@@ -40,7 +40,7 @@ DB 서버 없이(SQLite) 회원가입→로그인→글쓰기가 동작한다.
 이슈: [#354](https://github.com/aivance-kr/AILeno/issues/354)
 
 목표: 1.0 이후 줄일 수 없는 공개 표면을 지금 정리한다.
-현재 `pub mod` 23개. CHANGELOG 정책상 사용처가 적은 모듈
+현재 `pub mod` 25개. CHANGELOG 정책상 사용처가 적은 모듈
 (assets, cors, force_https, jwt, security_headers, session_file,
 session_redis, session_store, validation)은 minor에서 축소가
 가능하다고 이미 선언돼 있다. 선언을 실행으로 옮기는 버전이다.
@@ -67,7 +67,7 @@ session_redis, session_store, validation)은 minor에서 축소가
 목표: minor 업그레이드가 실제로 얼마나 아픈지 측정하고, 아픔을
 예측 가능하게 만든다.
 
-- AINoto와 비공개 실전 앱을 최신 0.x로 올려 마이그레이션 비용(수정
+- AINoto와 AIVoca를 최신 0.x로 올려 마이그레이션 비용(수정
   파일 수, 소요 시간)을 기록한다.
 - minor마다 업그레이드 가이드 문서화: 이전 버전에서 뭘 바꿔야
   하는지, 자동 치환 가능한 항목은 명령어까지.
