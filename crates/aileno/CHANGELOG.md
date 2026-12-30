@@ -23,6 +23,9 @@
 - 생성기(`make:migration`·`make:auth`·`make:resource`)가 `migrations-<DB>` 폴더가 있으면 그 폴더에 마이그레이션을 만든다. 전에는 PostgreSQL 앱도 `migrations/` 에 만들어 적용되지 않았다. (#346)
 - `testing` feature: 프레임워크 내부에서만 쓰던 `TestClient`·`TestDb`·`TestResponse`·`FilePart`·`test_db` 를 앱 테스트에 공개한다. 앱의 `routes()` 를 포트 없이 호출하고 CSRF 토큰·쿠키·리다이렉트를 처리한다. `[dev-dependencies]` 에서 켜며, 끄면 기존 빌드와 같다. (#347)
 - `App::ws_with_ctx`: WebSocket 핸들러가 `Ctx`(헤더·세션·IP·경로 파라미터)를 받는다. 다른 사이트에서 연 연결은 `Origin` 검사로 403 거부한다. 기존 `App::ws`, `App::ws_with_limits` 는 그대로다.
+- `Ctx::param_or`: 라우트 파라미터를 원하는 타입으로 변환하고, 없거나 변환할 수 없으면 넘긴 에러를 돌려준다. (#352)
+- `Ctx::redirect_with`, `Ctx::redirect_back_with`: 플래시 메시지 저장과 이동을 한 번에 한다. 생성기(`make:controller`·`make:resource`·`make:auth`)도 이 메서드를 쓴다. (#352)
+- `helpers::number::size_label` 과 뷰 필터 `size_label`: 바이트 수를 `1.5 KB` 처럼 표시한다. (#352)
 
 ### 변경
 
