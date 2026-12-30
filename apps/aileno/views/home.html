@@ -47,7 +47,7 @@
     <h2>특징</h2>
     <dl class="features">
         <div><dt>요청/응답</dt><dd>쿼리·폼·JSON·파일·세션·응답을 <code>Ctx</code> 하나로 처리</dd></div>
-        <div><dt>DB</dt><dd>MySQL·MariaDB·PostgreSQL, <code>Model</code>과 체이닝 쿼리 빌더, 자동 페이지네이션</dd></div>
+        <div><dt>DB</dt><dd>SQLite·MySQL·MariaDB·PostgreSQL, <code>Model</code>과 체이닝 쿼리 빌더, 자동 페이지네이션</dd></div>
         <div><dt>폼</dt><dd>파이프(<code>|</code>) 규칙 검증, 실패 시 자동 리다이렉트와 입력값 복원</dd></div>
         <div><dt>보안</dt><dd>CSRF, JWT, Argon2, 업로드 확장자 차단</dd></div>
         <div><dt>뷰</dt><dd>MiniJinja 템플릿, 개발 중 새로고침 즉시 반영, 운영은 바이너리 내장</dd></div>
@@ -70,7 +70,7 @@
 
 <section class="home-section">
     <h2>빠른 시작</h2>
-    <p>Rust stable과 MySQL 8, MariaDB 10.6 이상, PostgreSQL 16 중 하나가 필요합니다.</p>
+    <p>Rust stable과 SQLite, MySQL 8, MariaDB 10.6 이상, PostgreSQL 16 중 하나가 필요합니다.</p>
 <pre tabindex="0"><code>git clone https://github.com/aivance-kr/AILeno.git &amp;&amp; cd AILeno/apps/aileno
 cp .env.example .env            # DATABASE_URL 등 수정
 cargo spark migrate             # 마이그레이션 적용

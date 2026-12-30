@@ -36,7 +36,6 @@ use axum::{
 use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
-use sqlx::pool::PoolOptions;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -831,11 +830,7 @@ pub struct App {
 impl App {
     pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
         let url = config.require_database_url();
-        crate::dialect::check_url_scheme(url).map_err(|e| sqlx::Error::Configuration(e.into()))?;
-        let db = PoolOptions::<crate::db::Db>::new()
-            .max_connections(config.db_max_connections)
-            .connect(url)
-            .await?;
+        let db = crate::db::connect(url, config.db_max_connections).await?;
 
         if config.auto_migrate {
             tracing::info!("AUTO_MIGRATE: 마이그레이션 적용 중");

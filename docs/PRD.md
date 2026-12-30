@@ -20,7 +20,7 @@ PHP/CI4는 생산성이 높지만 요청마다 프로세스가 소멸하는 구�
 
 ### 비목표 (현 단계)
 - CI4와의 100% API 호환 / PHP 코드 변환
-- MySQL 외 DB(PostgreSQL, SQLite) 지원
+- MySQL·MariaDB·PostgreSQL·SQLite 외 DB 지원
 - 대규모 분산 큐·워크플로 엔진(Kafka, Temporal 등) 대체
 - 프론트엔드 SPA 프레임워크 번들 (SSR + HTMX 지향)
 

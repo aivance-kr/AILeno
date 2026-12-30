@@ -89,5 +89,5 @@ Read [`docs/ai-working-notes.md`](docs/ai-working-notes.md) **before** touching:
 Always-on essentials:
 - Do not add features to `crates/aileno/` without telling the user and getting approval; solve in `src/app/` first.
 - No guessing Axum/SQLx syntax: use only documented APIs. Verify with `cargo check`, `clippy -D warnings`, `cargo test`.
-- SQL must stay valid on MySQL 8 / MariaDB 10.6+ / PostgreSQL; DB-specific SQL only in `dialect`/`cfg`; use `where_eq_ci` for emails/tags.
+- SQL must stay valid on MySQL 8 / MariaDB 10.6+ / PostgreSQL / SQLite; DB-specific SQL only in `dialect`/`cfg`; use `where_eq_ci` for emails/tags.
 - Pre-push hook enables with `git config core.hooksPath .githooks`; CI runs only on `dev → main`.

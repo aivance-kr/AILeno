@@ -149,9 +149,10 @@ impl Validator {
                         let mut q = crate::dialect::query_scalar::<i64>(sqlx::AssertSqlSafe(sql))
                             .bind(val.to_string());
                         if let Some(id) = ignore_id {
-                            // PostgreSQL 은 숫자 컬럼에 문자열 바인딩을 거부한다. 숫자가 아니면 DB 오류가 아니라
+                            // PostgreSQL 은 숫자 컬럼에 문자열 바인딩을 거부하고 SQLite 는 타입이 다르면 항상 다르다고
+                            // 본다. 숫자가 아니면 DB 오류가 아니라
                             // 검증 실패로 둔다.
-                            #[cfg(feature = "postgres")]
+                            #[cfg(not(feature = "mysql"))]
                             let id = match id.parse::<i64>() {
                                 Ok(n) => n,
                                 Err(_) => {

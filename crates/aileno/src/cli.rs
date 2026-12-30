@@ -27,11 +27,15 @@ const STUB_SEEDER: &str = include_str!("../stubs/seeder.rs.stub");
 const STUB_MIGRATION_UP: &str = include_str!("../stubs/migration.up.sql.stub");
 #[cfg(feature = "postgres")]
 const STUB_MIGRATION_UP: &str = include_str!("../stubs/postgres/migration.up.sql.stub");
+#[cfg(feature = "sqlite")]
+const STUB_MIGRATION_UP: &str = include_str!("../stubs/sqlite/migration.up.sql.stub");
 const STUB_MIGRATION_DOWN: &str = include_str!("../stubs/migration.down.sql.stub");
 #[cfg(feature = "mysql")]
 pub(crate) const STUB_USERS_UP: &str = include_str!("../stubs/auth/users.up.sql.stub");
 #[cfg(feature = "postgres")]
 pub(crate) const STUB_USERS_UP: &str = include_str!("../stubs/postgres/auth/users.up.sql.stub");
+#[cfg(feature = "sqlite")]
+pub(crate) const STUB_USERS_UP: &str = include_str!("../stubs/sqlite/auth/users.up.sql.stub");
 const STUB_USERS_DOWN: &str = include_str!("../stubs/auth/users.down.sql.stub");
 const STUB_USER_MODEL: &str = include_str!("../stubs/auth/user_model.rs.stub");
 const STUB_AUTH_FILTER: &str = include_str!("../stubs/auth/auth_filter.rs.stub");
@@ -43,6 +47,8 @@ const STUB_REGISTER_VIEW: &str = include_str!("../stubs/auth/register.html.stub"
 const STUB_RESOURCE_UP: &str = include_str!("../stubs/resource/up.sql.stub");
 #[cfg(feature = "postgres")]
 const STUB_RESOURCE_UP: &str = include_str!("../stubs/postgres/resource/up.sql.stub");
+#[cfg(feature = "sqlite")]
+const STUB_RESOURCE_UP: &str = include_str!("../stubs/sqlite/resource/up.sql.stub");
 const STUB_RESOURCE_MODEL: &str = include_str!("../stubs/resource/model.rs.stub");
 const STUB_RESOURCE_CONTROLLER: &str = include_str!("../stubs/resource/controller.rs.stub");
 const STUB_RESOURCE_INDEX: &str = include_str!("../stubs/resource/index.html.stub");
@@ -203,6 +209,24 @@ where
 }
 
 // ───────────────────────────── 유틸 ─────────────────────────────
+
+/// 이 빌드의 DB 전용 마이그레이션 폴더. 없으면 공용 `migrations` 를 쓴다.
+#[cfg(feature = "mysql")]
+const BACKEND_MIGRATIONS_DIR: &str = "migrations-mysql";
+#[cfg(feature = "postgres")]
+const BACKEND_MIGRATIONS_DIR: &str = "migrations-postgres";
+#[cfg(feature = "sqlite")]
+const BACKEND_MIGRATIONS_DIR: &str = "migrations-sqlite";
+
+/// 생성기가 마이그레이션을 쓸 폴더 이름. 여러 DB 를 지원하는 앱은 DB 별 폴더를 따로 두므로
+/// (`migrations-postgres` 등) 그 폴더가 있으면 앱이 실제로 읽는 곳에 만든다.
+fn migrations_dir(root: &Path) -> &'static str {
+    if root.join(BACKEND_MIGRATIONS_DIR).is_dir() {
+        BACKEND_MIGRATIONS_DIR
+    } else {
+        "migrations"
+    }
+}
 
 /// "UserProfile" → "user_profile"
 fn to_snake_case(s: &str) -> String {
@@ -399,8 +423,9 @@ fn generate_migration(name: &str) -> Option<(String, String)> {
     }
     let snake = to_snake_case(name);
     let ts = Local::now().format("%Y%m%d%H%M%S");
-    let up = format!("migrations/{ts}_{snake}.up.sql");
-    let down = format!("migrations/{ts}_{snake}.down.sql");
+    let dir = migrations_dir(Path::new("."));
+    let up = format!("{dir}/{ts}_{snake}.up.sql");
+    let down = format!("{dir}/{ts}_{snake}.down.sql");
     // `create_posts` → 테이블 `posts` 생성 스텁, 그 외 이름은 빈 SQL 파일(직접 작성)
     let (up_sql, down_sql) = match snake.strip_prefix("create_") {
         Some(table) if !table.is_empty() => (
@@ -467,17 +492,18 @@ fn scaffold_resource(root: &Path, name: &str, ts: &str) -> Result<Vec<String>, S
     let table = format!("{snake}s");
 
     // 같은 테이블을 만드는 마이그레이션이 이미 있으면(타임스탬프 무관) 중단
+    let dir = migrations_dir(root);
     let suffix = format!("_create_{table}.up.sql");
-    if let Ok(entries) = fs::read_dir(root.join("migrations")) {
+    if let Ok(entries) = fs::read_dir(root.join(dir)) {
         for entry in entries.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
             if file.ends_with(&suffix) {
-                return Err(format!("이미 존재합니다: migrations/{file}"));
+                return Err(format!("이미 존재합니다: {dir}/{file}"));
             }
         }
     }
 
-    let migration = format!("migrations/{ts}_create_{table}");
+    let migration = format!("{dir}/{ts}_create_{table}");
     let files = [
         (format!("{migration}.up.sql"), STUB_RESOURCE_UP),
         (format!("{migration}.down.sql"), STUB_MIGRATION_DOWN),
@@ -575,8 +601,9 @@ fn generate_auth_scaffold() {
     }
     println!("🔐 인증(Auth) 스타터 킷을 생성합니다...\n");
     let ts = Local::now().format("%Y%m%d%H%M%S");
-    let up = format!("migrations/{ts}_create_users.up.sql");
-    let down = format!("migrations/{ts}_create_users.down.sql");
+    let dir = migrations_dir(Path::new("."));
+    let up = format!("{dir}/{ts}_create_users.up.sql");
+    let down = format!("{dir}/{ts}_create_users.down.sql");
 
     let files: [(&str, &str); 7] = [
         (&up, STUB_USERS_UP),
@@ -650,9 +677,12 @@ fn print_routes(build_routes: fn(App, &AppConfig) -> App) {
 
 // ───────────────────────────── DB 명령 ─────────────────────────────
 
+/// CLI 명령은 한 번에 하나씩 실행하므로 연결이 많이 필요하지 않다.
+const DB_COMMAND_CONNECTIONS: u32 = 2;
+
 async fn connect_db() -> Option<DbPool> {
     let url = AppConfig::init().require_database_url();
-    match DbPool::connect(url).await {
+    match crate::db::connect(url, DB_COMMAND_CONNECTIONS).await {
         Ok(pool) => Some(pool),
         Err(e) => {
             eprintln!("❌ DB 연결 실패: {e}");
@@ -893,5 +923,13 @@ mod tests {
             format_routes(&routes),
             "METHOD  PATH        FILTERS\nGET     /           -\nDELETE  /posts/:id  A, B\n"
         );
+    }
+
+    #[test]
+    fn migrations_go_to_the_backend_folder_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(migrations_dir(dir.path()), "migrations");
+        fs::create_dir(dir.path().join(BACKEND_MIGRATIONS_DIR)).unwrap();
+        assert_eq!(migrations_dir(dir.path()), BACKEND_MIGRATIONS_DIR);
     }
 }
