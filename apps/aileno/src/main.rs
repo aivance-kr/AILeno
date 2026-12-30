@@ -1,6 +1,8 @@
 mod app;
 #[cfg(test)]
 mod docs_check;
+#[cfg(all(test, debug_assertions))]
+mod feature_tests;
 mod resources;
 
 // 생성기(`cargo spark make:*`)가 만드는 코드는 `crate::framework::..` 경로를 쓴다
