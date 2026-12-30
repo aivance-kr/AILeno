@@ -1,6 +1,80 @@
 {% extends "layouts/base.html" %}
-{% block title %}{{ title }}{% endblock %}
+{% block title %}{{ title }} — Rust 풀스택 웹 프레임워크{% endblock %}
+{% block head %}
+<style>
+    .intro { padding: 28px 0 8px; }
+    .intro h1 { font-size: 2.6rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 14px; }
+    .intro p { margin: 0 0 12px; max-width: 40em; word-break: keep-all; }
+    .intro .lead { font-size: 1.2rem; }
+    .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 0; padding: 0; list-style: none; }
+    .links a { display: block; padding: 9px 16px; border: 1px solid #ccc; border-radius: 6px; color: #333; text-decoration: none; }
+    .links a:hover { border-color: #0066cc; color: #0066cc; }
+    .links a.primary { background: #0066cc; border-color: #0066cc; color: #fff; }
+    .links a.primary:hover { background: #0052a3; }
+    .links a:focus-visible, .more:focus-visible { outline: 3px solid #99c2eb; outline-offset: 2px; }
+    .home-section { margin-top: 44px; }
+    .home-section h2 { font-size: 1.35rem; margin: 0 0 12px; }
+    .features { margin: 0; border-top: 1px solid #ddd; }
+    .features > div { display: grid; grid-template-columns: 9em 1fr; gap: 16px; padding: 11px 0; border-bottom: 1px solid #eee; }
+    .features dt { font-weight: bold; }
+    .features dd { margin: 0; color: #444; word-break: keep-all; }
+    .reasons { margin: 0; padding-left: 1.2em; }
+    .reasons li { margin-bottom: 8px; word-break: keep-all; }
+    .home-section pre { margin: 0 0 12px; padding: 16px; background: #f5f7f9; border: 1px solid #e1e5e9; border-radius: 6px; overflow-x: auto; line-height: 1.7; }
+    .home-section code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+    .more { color: #0066cc; }
+    @media (max-width: 560px) {
+        .intro { padding-top: 12px; }
+        .intro h1 { font-size: 2.1rem; }
+        .features > div { grid-template-columns: 1fr; gap: 2px; }
+    }
+</style>
+{% endblock %}
 {% block content %}
-<h2>{{ title }}</h2>
-<p>AILeno 프레임워크가 정상 동작 중입니다. <code>cargo spark make:controller</code> 로 개발을 시작하세요.</p>
+<section class="intro">
+    <h1>{{ title }}</h1>
+    <p class="lead">Rust의 성능과 CodeIgniter 4의 간결함을 담은 초경량 풀스택 웹 프레임워크</p>
+    <p>CI4에 익숙한 개발자가 PHP 감성 그대로 Rust의 성능과 안전성을 쓸 수 있습니다. 서버에는 실행 파일 1개만 올리면 웹 서버, 큐 워커, 크론, 마이그레이션이 함께 동작합니다.</p>
+    <ul class="links">
+        <li><a class="primary" href="https://leno.aivance.kr/docs/">문서 보기</a></li>
+        <li><a href="https://leno.aivance.kr/public/docs/tutorial/board.html">게시판 튜토리얼</a></li>
+        <li><a href="https://noto.aivance.kr">데모 (AINoto)</a></li>
+        <li><a href="https://github.com/aivance-kr/AILeno">GitHub</a></li>
+    </ul>
+</section>
+
+<section class="home-section">
+    <h2>특징</h2>
+    <dl class="features">
+        <div><dt>요청/응답</dt><dd>쿼리·폼·JSON·파일·세션·응답을 <code>Ctx</code> 하나로 처리</dd></div>
+        <div><dt>DB</dt><dd>MySQL·MariaDB·PostgreSQL, <code>Model</code>과 체이닝 쿼리 빌더, 자동 페이지네이션</dd></div>
+        <div><dt>폼</dt><dd>파이프(<code>|</code>) 규칙 검증, 실패 시 자동 리다이렉트와 입력값 복원</dd></div>
+        <div><dt>보안</dt><dd>CSRF, JWT, Argon2, 업로드 확장자 차단</dd></div>
+        <div><dt>뷰</dt><dd>MiniJinja 템플릿, 개발 중 새로고침 즉시 반영, 운영은 바이너리 내장</dd></div>
+        <div><dt>실시간·백그라운드</dt><dd>SSE·WebSocket, 재시도되는 작업 큐, 코드 기반 크론</dd></div>
+        <div><dt>관측성</dt><dd>요청당 1줄 로그와 <code>X-Request-Id</code>, <code>/healthz</code>·<code>/readyz</code></dd></div>
+        <div><dt>개발 도구</dt><dd><code>cargo spark</code> CLI로 스캐폴딩, 마이그레이션, 시더, 로그인 생성</dd></div>
+    </dl>
+</section>
+
+<section class="home-section">
+    <h2>왜 AILeno인가</h2>
+    <p>AI가 안전하고 일관되게 코드를 쓰도록 좁은 길을 깔아주는 규약 계층입니다.</p>
+    <ul class="reasons">
+        <li><strong>좁은 API 표면</strong>: <code>Ctx</code>·<code>AppResult</code>·<code>Model</code> 위주라 코드 스타일이 흔들리지 않습니다.</li>
+        <li><strong>보안 기본값</strong>: CSRF, 세션 ID 재발급, 로그인 시도 제한이 내장되어 있습니다.</li>
+        <li><strong>컴파일러가 리뷰어</strong>: Rust 타입 검사와 <code>clippy</code>가 실수를 바로 잡습니다.</li>
+        <li><strong>단순한 배포</strong>: 뷰·정적 파일·마이그레이션을 내장한 단일 바이너리입니다.</li>
+    </ul>
+</section>
+
+<section class="home-section">
+    <h2>빠른 시작</h2>
+    <p>Rust stable과 MySQL 8, MariaDB 10.6 이상, PostgreSQL 16 중 하나가 필요합니다.</p>
+<pre tabindex="0"><code>git clone https://github.com/aivance-kr/AILeno.git &amp;&amp; cd AILeno/apps/aileno
+cp .env.example .env            # DATABASE_URL 등 수정
+cargo spark migrate             # 마이그레이션 적용
+cargo spark serve               # http://127.0.0.1:3000</code></pre>
+    <p>서버가 뜨면 <code>cargo spark make:controller &lt;Name&gt;</code>으로 첫 컨트롤러를 만들어 보세요. 자세한 내용은 <a class="more" href="https://github.com/aivance-kr/AILeno#readme">README 전문</a>에 있습니다.</p>
+</section>
 {% endblock %}
