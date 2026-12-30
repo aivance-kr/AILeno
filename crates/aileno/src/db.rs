@@ -38,6 +38,23 @@ pub async fn connect(url: &str, max_connections: u32) -> Result<DbPool, sqlx::Er
     }
 }
 
+/// DB 파일을 소유자 전용(0600)으로 미리 만든다. 비밀번호 해시와 세션이 들어 있고,
+/// SQLite 는 `-wal`·`-shm` 을 DB 파일과 같은 권한으로 만든다. 이미 있으면 그대로 둔다.
+#[cfg(feature = "sqlite")]
+fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        crate::session_file::create_private_dir(dir, "DATABASE_URL")?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(feature = "sqlite")]
 async fn connect_sqlite(pool: PoolOptions<Db>, url: &str) -> Result<DbPool, sqlx::Error> {
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
@@ -70,10 +87,8 @@ async fn connect_sqlite(pool: PoolOptions<Db>, url: &str) -> Result<DbPool, sqlx
         return pool.connect_with(options).await;
     }
     let mut options = options.journal_mode(SqliteJournalMode::Wal);
-    if mode.is_none() {
-        if let Some(dir) = options.get_filename().parent() {
-            tokio::fs::create_dir_all(dir).await?;
-        }
+    if mode.is_none() || mode == Some("rwc") {
+        create_private_file(options.get_filename())?;
         options = options.create_if_missing(true);
     }
     pool.connect_with(options).await
@@ -741,6 +756,39 @@ mod tests {
             assert_eq!(pragma(&db, "PRAGMA foreign_keys").await, "1");
             assert_eq!(pragma(&db, "PRAGMA busy_timeout").await, "5000");
             db.close().await;
+        }
+
+        /// 비밀번호 해시와 세션이 들어 있어 다른 OS 사용자가 읽을 수 없어야 한다
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn created_folder_and_files_are_private() {
+            use std::os::unix::fs::PermissionsExt;
+            for params in ["", "?mode=rwc"] {
+                let root = tempfile::tempdir().unwrap();
+                let dir = root.path().join("storage");
+                let url = format!("sqlite://{}/app.db{params}", dir.display());
+                let db = connect(&url, 1).await.unwrap();
+                sqlx::query("CREATE TABLE t (id INTEGER)")
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                let mode = |p: std::path::PathBuf| {
+                    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+                };
+                for name in ["app.db", "app.db-wal", "app.db-shm"] {
+                    assert_eq!(mode(dir.join(name)), 0o600, "{name}{params}");
+                }
+                assert_eq!(mode(dir), 0o700);
+                db.close().await;
+            }
+        }
+
+        #[tokio::test]
+        async fn file_under_public_is_rejected() {
+            let dir = format!("public/_db_test_{}", uuid::Uuid::new_v4());
+            let url = format!("sqlite://{dir}/app.db");
+            assert!(connect(&url, 1).await.is_err());
+            assert!(!std::path::Path::new(&dir).exists());
         }
 
         #[tokio::test]
