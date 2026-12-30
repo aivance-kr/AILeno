@@ -1,8 +1,65 @@
-//! 통합 테스트 헬퍼 (`#[cfg(test)]` 전용).
+//! 앱 통합 테스트 키트 (`testing` feature).
 //!
 //! - [`TestClient`]: 라우터를 메모리에서 직접 호출하는 HTTP 클라이언트. 쿠키 유지, CSRF 토큰 자동
 //!   추출/전송, 폼·multipart·JSON 요청, 리다이렉트 추적 옵션을 제공한다.
 //! - [`TestDb`]: 테스트마다 별도 스키마를 만들어 마이그레이션을 적용하고, 끝나면 삭제한다.
+//!
+//! 운영 바이너리에 들어가지 않도록 앱의 `[dev-dependencies]` 에서만 켠다.
+//!
+//! ```toml
+//! [dev-dependencies]
+//! aileno = { version = "0.4", default-features = false, features = ["testing"] }
+//! ```
+//!
+//! # 예제
+//!
+//! 앱의 `routes()` 결과를 포트 없이 호출한다. 마이그레이션과 내장 뷰를 쓰려면 [`test_db`] 보다 먼저
+//! 앱의 `resources::register()` 를 호출한다.
+//!
+//! ```no_run
+//! use aileno::{
+//!     config::AppConfig,
+//!     core::{App, AppResult, Ctx, Filter},
+//!     csrf::CsrfFilter,
+//!     testing::{test_db, TestClient},
+//! };
+//!
+//! # async fn login_form(ctx: Ctx) -> AppResult { ctx.redirect("/") }
+//! # async fn login(ctx: Ctx) -> AppResult { ctx.redirect("/posts") }
+//! # async fn store(ctx: Ctx) -> AppResult { ctx.redirect("/posts") }
+//! // 앱의 src/main.rs 에 있는 함수
+//! fn routes(app: App, _config: &AppConfig) -> App {
+//!     app.global_filter(CsrfFilter::boxed())
+//!         .get("/login", login_form)
+//!         .post("/login", login)
+//!         .post("/posts/store", store)
+//! }
+//!
+//! // 실제 테스트에는 #[tokio::test] 를 붙인다
+//! async fn login_then_write() {
+//!     // TEST_DATABASE_URL 이 없으면 건너뛴다(SQLite 는 항상 실행)
+//!     let Some(db) = test_db().await else { return };
+//!     let config = AppConfig::get();
+//!     let app = routes(App::with_pool(config, db.pool.clone()), config);
+//!     // CSRF 토큰은 csrf_field() 를 렌더링하는 /login 에서 읽어 자동으로 붙인다
+//!     let mut client = TestClient::new(app.into_router()).csrf_source("/login");
+//!
+//!     // 세션 쿠키는 다음 요청에도 유지된다
+//!     let res = client.post_form("/login", &[("password", "secret123")]).await;
+//!     assert_eq!(res.location(), Some("/posts"));
+//!
+//!     // 토큰이 없으면 403
+//!     let res = client.post_form_no_csrf("/posts/store", &[("title", "글")]).await;
+//!     assert_eq!(res.status.as_u16(), 403);
+//!
+//!     // 기본은 리다이렉트를 따라가지 않는다. 켜면 도착한 화면을 돌려준다
+//!     client.follow_redirects(true);
+//!     let res = client.post_form("/posts/store", &[("title", "글")]).await;
+//!     assert_eq!(res.status.as_u16(), 200);
+//! }
+//! ```
+//!
+//! # 테스트 DB
 //!
 //! 테스트 DB는 `TEST_DATABASE_URL`로만 지정한다. 운영 DB 보호를 위해 DB 이름이 `_test`로 끝나지
 //! 않으면 즉시 패닉하며, `DATABASE_URL`로는 절대 대체하지 않는다.
@@ -37,6 +94,7 @@ const CSRF_INPUT_MARKER: &str = "name=\"_csrf_token\" value=\"";
 /// 예약은 drop 한 스레드에 묶인다. 블로킹 풀이나 다른 스레드에서 drop 하면 그 스레드가 끝날
 /// 때까지 스키마가 남으므로 테스트 스레드에서 drop 해야 한다.
 pub struct TestDb {
+    /// 임시 스키마에 연결된 풀. `App::with_pool` 에 복제해 넘긴다.
     pub pool: DbPool,
     #[cfg(not(feature = "sqlite"))]
     base_options: ConnectOptions,
@@ -72,7 +130,7 @@ async fn server_test_db() -> Option<TestDb> {
 }
 
 /// `TEST_DATABASE_URL`의 DB 이름이 `_test`로 끝나는지 확인한다(운영 DB 오사용 방지).
-pub fn assert_test_database_name(db_name: &str) {
+pub(crate) fn assert_test_database_name(db_name: &str) {
     assert!(
         db_name.ends_with("_test"),
         "TEST_DATABASE_URL의 DB 이름은 '_test'로 끝나야 합니다(운영 DB 보호): '{db_name}'"
@@ -134,7 +192,7 @@ impl TestDb {
         }
     }
 
-    pub fn schema(&self) -> &str {
+    pub(crate) fn schema(&self) -> &str {
         &self.schema
     }
 
@@ -322,6 +380,7 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
 
 // ───────────────────────────── 응답 ─────────────────────────────
 
+/// 본문까지 모두 읽은 응답.
 #[derive(Debug)]
 pub struct TestResponse {
     pub status: StatusCode,
@@ -330,15 +389,18 @@ pub struct TestResponse {
 }
 
 impl TestResponse {
+    /// 본문 문자열(UTF-8 이 아닌 바이트는 대체 문자로 바꾼다)
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 
+    /// JSON 본문. JSON 이 아니면 패닉한다.
     pub fn json(&self) -> serde_json::Value {
         serde_json::from_slice(&self.body)
             .unwrap_or_else(|e| panic!("JSON 응답이 아닙니다: {e}\n{}", self.text()))
     }
 
+    /// 응답 헤더 값(없거나 ASCII 문자열이 아니면 `None`)
     pub fn header(&self, name: HeaderName) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
@@ -348,6 +410,7 @@ impl TestResponse {
         self.header(header::LOCATION)
     }
 
+    /// 3xx 이고 `Location` 이 있으면 `true`
     pub fn is_redirect(&self) -> bool {
         self.status.is_redirection() && self.location().is_some()
     }
@@ -363,6 +426,7 @@ pub struct FilePart<'a> {
     pub bytes: &'a [u8],
 }
 
+/// 라우터를 포트 없이 호출하는 클라이언트. 브라우저처럼 쿠키와 직전 페이지(Referer)를 유지한다.
 pub struct TestClient {
     router: Router,
     cookies: BTreeMap<String, String>,
@@ -374,6 +438,7 @@ pub struct TestClient {
 }
 
 impl TestClient {
+    /// `App::into_router()` 결과로 만든다.
     pub fn new(router: Router) -> Self {
         Self {
             router,
@@ -410,17 +475,20 @@ impl TestClient {
         self
     }
 
+    /// [`TestClient::bearer`] 로 지정한 토큰을 지운다.
     pub fn clear_bearer(&mut self) -> &mut Self {
         self.bearer = None;
         self
     }
 
+    /// 지금 가지고 있는 쿠키 값
     pub fn cookie(&self, name: &str) -> Option<&str> {
         self.cookies.get(name).map(String::as_str)
     }
 
     // ── 요청 ──
 
+    /// GET 요청
     pub async fn get(&mut self, path: &str) -> TestResponse {
         self.send(Method::GET, path, None, Vec::new()).await
     }
@@ -472,7 +540,8 @@ impl TestClient {
         self.post_multipart_raw(path, &texts, files).await
     }
 
-    pub async fn post_multipart_raw(
+    /// CSRF 토큰을 붙이지 않는 multipart POST
+    pub(crate) async fn post_multipart_raw(
         &mut self,
         path: &str,
         texts: &[(String, String)],
@@ -694,7 +763,7 @@ fn local_path(location: &str) -> String {
 }
 
 /// HTML에서 `<input type="hidden" name="_csrf_token" value="…">`의 값을 꺼낸다.
-pub fn extract_csrf_token(html: &str) -> Option<String> {
+pub(crate) fn extract_csrf_token(html: &str) -> Option<String> {
     let start = html.find(CSRF_INPUT_MARKER)? + CSRF_INPUT_MARKER.len();
     let end = html[start..].find('"')? + start;
     Some(html[start..end].to_string())

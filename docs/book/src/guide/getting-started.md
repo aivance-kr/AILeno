@@ -78,7 +78,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-DB가 필요한 테스트는 `TEST_DATABASE_URL`(스키마 이름이 `_test`로 끝나야 함)이 없으면 건너뜁니다. SQLite 빌드(`cargo test --no-default-features --features sqlite`)는 임시 파일을 써서 이 설정 없이 모두 돕니다.
+DB가 필요한 테스트는 `TEST_DATABASE_URL`(스키마 이름이 `_test`로 끝나야 함)이 없으면 건너뜁니다. SQLite 빌드(`cargo test --no-default-features --features sqlite`)는 임시 파일을 써서 이 설정 없이 모두 돕니다. 앱 테스트를 직접 작성하는 방법은 [테스트](../reference/testing.md)에 있습니다.
 
 ## 다음 단계
 

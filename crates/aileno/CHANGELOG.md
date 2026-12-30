@@ -11,6 +11,7 @@
 - SQLite 백엔드 (`sqlite` feature). DB 서버 없이 `sqlite://storage/app.db` 로 시작할 수 있다. WAL·외래 키·잠금 대기 5초를 기본으로 켜고 파일이 없으면 소유자 전용(0600)으로 만든다. `public/` 아래에는 만들지 않는다. 기본 feature 는 그대로 `mysql` 이다. (#346)
 - `db::connect`, `dialect::{utc_ago, utc_after, begin_write}`: 세 DB 에서 같은 코드로 쓰는 연결·시각 계산·쓰기 트랜잭션 함수. SQLite 에는 `dialect::interval` 이 없으므로 시각 계산은 `utc_ago`·`utc_after` 를 쓴다. (#346)
 - 생성기(`make:migration`·`make:auth`·`make:resource`)가 `migrations-<DB>` 폴더가 있으면 그 폴더에 마이그레이션을 만든다. 전에는 PostgreSQL 앱도 `migrations/` 에 만들어 적용되지 않았다. (#346)
+- `testing` feature: 프레임워크 내부에서만 쓰던 `TestClient`·`TestDb`·`TestResponse`·`FilePart`·`test_db` 를 앱 테스트에 공개한다. 앱의 `routes()` 를 포트 없이 호출하고 CSRF 토큰·쿠키·리다이렉트를 처리한다. `[dev-dependencies]` 에서 켜며, 끄면 기존 빌드와 같다. (#347)
 - `App::ws_with_ctx`: WebSocket 핸들러가 `Ctx`(헤더·세션·IP·경로 파라미터)를 받는다. 다른 사이트에서 연 연결은 `Origin` 검사로 403 거부한다. 기존 `App::ws`, `App::ws_with_limits` 는 그대로다.
 
 ## [0.3.1] - 2026-12-22

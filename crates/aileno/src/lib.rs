@@ -40,7 +40,7 @@ pub mod validation;
 pub mod view_globals;
 pub mod worker;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 // 템플릿이 디버그 빌드의 디스크 로더에 의존하므로 디버그 프로파일에서만 컴파일한다.

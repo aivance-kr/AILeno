@@ -27,6 +27,10 @@ axum = "0.7"
 aileno-wasm = { path = "../../crates/aileno-wasm", optional = true }
 ainex-core = { path = "../../crates/ainex-core", optional = true }
 
+[dev-dependencies]
+# 테스트에서만 `aileno::testing` 을 켠다. DB 백엔드는 아래 feature 가 고르므로 기본값을 끈다
+aileno = { path = "../../crates/aileno", default-features = false, features = ["testing"] }
+
 [features]
 default = ["mysql"]
 mysql = ["aileno/mysql", "sqlx/mysql"]

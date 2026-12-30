@@ -253,3 +253,11 @@ Themes swap templates and static assets at runtime without a restart. The overla
 - `view_globals::set(name, minijinja::Value)`, `remove(name)` and `all()` keep process-global values that `Ctx::view` merges into every render (also the overlay-free fallback render). Order: `app_name` default → globals → framework values (`errors`, `flash`, `csrf_*`, `old`) → controller data. So a global can replace `app_name`, but not framework values, and a controller still wins.
 - State is per process; with several instances the app must re-sync from its own store (AINoto: `services::site` + `SiteSyncFilter`, same pattern as the theme overlay).
 - Tests that set globals touch shared state: take the exclusive `APP_LOCK` write guard and clear the globals afterwards.
+
+### ⑬ Test kit (`crates/aileno/src/testing.rs`, `testing` feature)
+
+- Enable it only in the app's `[dev-dependencies]`: `aileno = { .., default-features = false, features = ["testing"] }`. Tests live inside the bin crate (`src/feature_tests.rs`, `#[cfg(all(test, debug_assertions))]`), because `tests/` cannot reach `routes()`.
+- Setup: `crate::resources::register()` → `let Some(db) = test_db().await else { return };` → `routes(App::with_pool(config, db.pool.clone()), config)` → `TestClient::new(app.into_router()).csrf_source("/login")` (a page that renders `csrf_field()`).
+- `TestClient`: `get`, `post_form` (CSRF added), `post_form_no_csrf`, `post_multipart`, `json`, `bearer`, `peer`, `cookie`, `follow_redirects(true)` (default off: check `res.location()`). `TestResponse`: `status`, `headers`, `body`, `text()`, `json()`, `is_redirect()`.
+- `test_db()` gives each test its own migrated DB: a temp file on SQLite, otherwise `TEST_DATABASE_URL` (name must end with `_test`; unset = `None` locally, failure when `CI` is set). Extra tables: `db.exec_script(sql)`. Drop `TestDb` on the test thread.
+- Working example: `apps/aileno/src/feature_tests.rs`.
