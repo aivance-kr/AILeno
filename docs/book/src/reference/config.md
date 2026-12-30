@@ -2,6 +2,13 @@
 
 `.env`는 커밋하지 않고 `.env.example`만 커밋합니다. 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`으로 읽습니다.
 
+일부 값만 바꾼 설정이 필요하면(테스트 등) `AppConfig { .. }` 리터럴 대신 `from_env()`로 받아 필드를 바꿉니다. 전역 설정은 바뀌지 않으므로, `AppConfig::get()`을 읽는 기능(JWT·로그인 제한 등)에는 적용되지 않고 이 값을 넘긴 함수에만 적용됩니다.
+
+```rust
+let mut config = AppConfig::from_env();
+config.db_max_connections = 1;
+```
+
 ## 애플리케이션
 
 | 키 | 기본값 | 설명 |

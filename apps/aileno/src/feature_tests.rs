@@ -162,3 +162,17 @@ async fn writing_a_post_requires_login_and_redirects_to_the_list() {
     assert!(res.text().contains("등록했습니다."));
     assert!(res.text().contains("<li>둘째 글</li>"));
 }
+
+/// 다른 crate 에서 설정을 만드는 방법: 리터럴 대신 `from_env()` 로 받아 필드만 바꾼다.
+/// 전역 설정(`AppConfig::get()`)은 그대로여야 한다.
+#[test]
+fn owned_config_can_be_changed_without_touching_global() {
+    let mut config = AppConfig::from_env();
+    assert_eq!(config.app_name, AppConfig::get().app_name);
+
+    config.app_name = "바꾼 이름".to_string();
+    config.db_max_connections = 1;
+
+    assert_eq!(config.app_name, "바꾼 이름");
+    assert_ne!(AppConfig::get().app_name, "바꾼 이름");
+}
