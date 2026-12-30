@@ -26,6 +26,7 @@ pub fn configure_jinja_loader(
             format!("{url}?v={rev}")
         }
     });
+    env.add_filter("size_label", crate::helpers::number::size_label);
 
     #[cfg(debug_assertions)]
     let view_dir = view_dir.to_string();

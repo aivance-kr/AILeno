@@ -7,6 +7,7 @@ ctx.session.remove("user_id").await?;
 ctx.session.regenerate().await?;   // 로그인 직후, user_id 저장 전에 호출 (세션 고정 방어)
 ctx.session.destroy().await;       // 로그아웃
 ctx.session.set_flashdata("success", "저장되었습니다.").await?; // 다음 1회 요청 후 소멸
+ctx.redirect_with("/posts", "success", "저장되었습니다.").await       // 플래시 + 이동을 한 번에
 ```
 
 템플릿에서는 `{{ flash.success }}` / `{{ flash.error }}`로 읽습니다.

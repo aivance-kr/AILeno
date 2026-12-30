@@ -10,6 +10,7 @@
 | `ctx.post("key")` | `Option<&String>` | urlencoded / multipart 텍스트 필드 |
 | `ctx.input("key")` | `Option<&String>` | POST 우선, 없으면 GET |
 | `ctx.param("id")` | `Option<&String>` | 라우트 파라미터 (`/posts/:id`) |
+| `ctx.param_or("id", err)?` | `T: FromStr` | 변환한 라우트 파라미터. 없거나 변환할 수 없으면 `err` 반환 (예: `(StatusCode::NOT_FOUND, "없음")`) |
 | `ctx.file("key")` | `Option<&UploadedFile>` | 업로드 파일(첫 번째) |
 | `ctx.files("key")` | `Option<&Vec<UploadedFile>>` | 같은 키의 모든 업로드 파일 |
 | `ctx.json_body` | `Option<serde_json::Value>` | JSON 본문 |
@@ -24,6 +25,8 @@
 ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })
 ctx.redirect("/board")
 ctx.redirect_back()
+ctx.redirect_with("/board", "success", "저장되었습니다.").await   // 플래시 메시지 + 이동
+ctx.redirect_back_with("error", "처리하지 못했습니다.").await      // 플래시 메시지 + 이전 페이지
 ctx.api_ok(data, "조회 성공")
 ctx.api_created(data, "생성됨")
 ctx.api_fail(StatusCode::UNAUTHORIZED, "인증이 필요합니다.")
@@ -54,4 +57,4 @@ AppError::Status(StatusCode::FORBIDDEN, "권한 없음".into());
 
 ## 템플릿 헬퍼
 
-`{{ csrf_field() | safe }}`, `{{ old('field', '기본값') }}`, `{{ errors.field }}`, `{{ flash.success }}` / `{{ flash.error }}`, `{{ pager.links() | safe }}`.
+`{{ csrf_field() | safe }}`, `{{ old('field', '기본값') }}`, `{{ errors.field }}`, `{{ flash.success }}` / `{{ flash.error }}`, `{{ pager.links() | safe }}`, `{{ file.size | size_label }}`(바이트 → `1.5 KB`).

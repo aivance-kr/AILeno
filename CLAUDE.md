@@ -74,8 +74,8 @@ You cannot know this framework from prior knowledge. **Read the matching documen
 
 Core shapes (details in the documents above):
 - Controller: `pub async fn x(ctx: Ctx) -> AppResult`
-- Input and validation: `ctx.input("k")`, `ctx.param("id")`, `ctx.validate_or_back(&[..]).await?`
-- Responses: `ctx.view(..)`, `ctx.redirect(..)`, `ctx.api_ok(..)`, `ctx.api_fail(..)`
+- Input and validation: `ctx.input("k")`, `ctx.param("id")`, `ctx.param_or("id", err)?`, `ctx.validate_or_back(&[..]).await?`
+- Responses: `ctx.view(..)`, `ctx.redirect(..)`, `ctx.redirect_with(uri, "success", msg).await`, `ctx.api_ok(..)`, `ctx.api_fail(..)`
 - DB: `use crate::framework::db::Model;` → `Post::find`, `Post::query().where_eq(..).get(&ctx.db)`
 
 ---
