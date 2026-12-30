@@ -9,9 +9,16 @@ use std::{
     any::Any,
     future::{Future, IntoFuture},
     net::SocketAddr,
+    sync::Arc,
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::oneshot};
+use tokio::{
+    net::TcpListener,
+    sync::{oneshot, watch},
+};
+
+/// 대기 시간이 끝난 뒤, 중단한 작업이 큐·크론 락을 되돌려 놓을 때까지 더 기다리는 최대 시간
+const RELEASE_WAIT: Duration = Duration::from_secs(2);
 
 /// 핸들러·필터의 패닉을 일반 서버 오류(500)로 바꾼다. 상세 메시지는 개발 환경에서만 노출된다.
 pub(crate) fn panic_response(payload: Box<dyn Any + Send + 'static>) -> Response {
@@ -54,12 +61,93 @@ pub(crate) async fn shutdown_signal() {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Running,
+    /// 새 작업은 시작하지 않고 실행 중인 작업만 마무리한다
+    Stopping,
+    /// 실행 중인 작업도 중단한다
+    Cancelled,
+}
+
+/// 큐 워커와 크론의 종료 단계·실행 수. 복제본은 같은 상태를 공유한다.
+#[derive(Clone)]
+pub(crate) struct Background {
+    phase: Arc<watch::Sender<Phase>>,
+    active: Arc<watch::Sender<usize>>,
+}
+
+/// 살아 있는 동안 실행 중으로 집계된다. 작업이 패닉해도 드롭되며 집계에서 빠진다.
+pub(crate) struct ActiveGuard(Arc<watch::Sender<usize>>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+impl Default for Background {
+    fn default() -> Self {
+        Self {
+            phase: Arc::new(watch::Sender::new(Phase::Running)),
+            active: Arc::new(watch::Sender::new(0)),
+        }
+    }
+}
+
+impl Background {
+    /// 종료가 기다려야 할 태스크로 등록한다. 태스크를 띄우기 전에 호출한다.
+    pub(crate) fn track(&self) -> ActiveGuard {
+        self.active.send_modify(|n| *n += 1);
+        ActiveGuard(self.active.clone())
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        *self.phase.borrow() != Phase::Running
+    }
+
+    /// 새 작업을 시작하지 말아야 할 때 끝난다.
+    pub(crate) async fn stopping(&self) {
+        let mut phase = self.phase.subscribe();
+        let _ = phase.wait_for(|p| *p != Phase::Running).await;
+    }
+
+    /// 실행 중인 작업을 중단해야 할 때 끝난다.
+    pub(crate) async fn cancelled(&self) {
+        let mut phase = self.phase.subscribe();
+        let _ = phase.wait_for(|p| *p == Phase::Cancelled).await;
+    }
+
+    fn stop(&self) {
+        self.phase.send_replace(Phase::Stopping);
+    }
+
+    async fn idle(&self) {
+        let mut active = self.active.subscribe();
+        let _ = active.wait_for(|n| *n == 0).await;
+    }
+
+    /// 실행 중인 작업을 중단시키고 점유를 되돌려 놓을 때까지 잠시 기다린다.
+    async fn cancel(&self) {
+        self.phase.send_replace(Phase::Cancelled);
+        if tokio::time::timeout(RELEASE_WAIT, self.idle())
+            .await
+            .is_err()
+        {
+            tracing::warn!("중단에 응답하지 않는 작업이 있습니다: 점유 만료 뒤 다시 실행됩니다");
+        }
+    }
+}
+
 /// `signal`이 끝날 때까지 서비스하고, 이후 새 연결을 막은 채 처리 중인 요청을 최대 `grace` 동안 기다린다.
+/// 큐 워커와 크론도 신호를 받으면 새 작업을 시작하지 않으며, 실행 중인 작업을 같은 `grace` 안에서 기다린다.
+/// 시간 안에 못 끝난 작업은 중단하고 큐로 되돌린다.
 /// SSE는 스스로 끝나지 않으므로 신호를 받는 즉시 닫는다(브라우저가 자동 재연결한다).
 pub(crate) async fn serve_until<F>(
     listener: TcpListener,
     app: Router,
     realtime: RealtimeHub,
+    background: Background,
     grace: Duration,
     signal: F,
 ) -> std::io::Result<()>
@@ -69,17 +157,25 @@ where
     let (draining_tx, draining_rx) = oneshot::channel::<()>();
     // 클라이언트 소켓 주소(ConnectInfo)를 노출해 rate limit 이 IP 를 식별하게 한다
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
+    let stopping = background.clone();
     let server = axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             signal.await;
             tracing::info!(
                 grace_secs = grace.as_secs(),
-                "종료 신호 수신: 처리 중인 요청을 마무리합니다"
+                "종료 신호 수신: 처리 중인 요청과 작업을 마무리합니다"
             );
+            stopping.stop();
             realtime.close();
             let _ = draining_tx.send(());
         })
         .into_future();
+
+    let finish = async {
+        server.await?;
+        background.idle().await;
+        Ok(())
+    };
 
     let deadline = async {
         if draining_rx.await.is_err() {
@@ -90,14 +186,15 @@ where
     };
 
     tokio::select! {
-        result = server => {
+        result = finish => {
             if result.is_ok() {
                 tracing::info!("서버 종료 완료");
             }
             result
         }
         _ = deadline => {
-            tracing::warn!("종료 대기 시간 초과: 남은 요청을 끊고 종료합니다");
+            tracing::warn!("종료 대기 시간 초과: 남은 요청과 작업을 끊고 종료합니다");
+            background.cancel().await;
             Ok(())
         }
     }
@@ -144,9 +241,16 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
-        let server = tokio::spawn(serve_until(listener, app, hub, grace, async move {
-            let _ = stopped.await;
-        }));
+        let server = tokio::spawn(serve_until(
+            listener,
+            app,
+            hub,
+            Background::default(),
+            grace,
+            async move {
+                let _ = stopped.await;
+            },
+        ));
         Running {
             addr,
             stop,

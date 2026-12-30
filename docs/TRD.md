@@ -42,7 +42,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 시도 횟수 원자 카운터, 초과·캐시 오류 시 거부), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, 내용 시그니처 검사(`is_valid_mime`, `detected_mime`), `store()` |
-| `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`), 패닉 → 500 변환 |
+| `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`, 요청·큐 작업·크론 대기), 패닉 → 500 변환 |
 | `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
 | `realtime.rs` | `RealtimeHub`(broadcast 채널), SSE 스트림 |
 | `worker.rs` | `Job`, `JobQueue`, `spawn_worker`, `Scheduler` |

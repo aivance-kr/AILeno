@@ -138,7 +138,7 @@ PostgreSQL 은 `DATABASE_URL` 을 `postgres://…` 로 바꾸고 `cargo run --no
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
-| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청을 기다리는 최대 시간(초) |
+| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청과 실행 중인 큐 작업·크론을 기다리는 최대 시간(초). 컨테이너·systemd 의 강제 종료 시간은 이보다 3초 이상 길게 둔다 |
 | `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상** |
 | `JWT_EXPIRE_HOURS` | 24 | JWT 만료 |
 

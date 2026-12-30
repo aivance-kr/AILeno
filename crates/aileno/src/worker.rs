@@ -11,6 +11,7 @@
 use crate::core::AppState;
 use crate::db::DbPool;
 use crate::dialect::{self, EPOCH_NOW, SKIP_LOCKED};
+use crate::server::Background;
 use async_trait::async_trait;
 use chrono::Local;
 use cron::Schedule;
@@ -172,6 +173,7 @@ pub struct JobQueue {
     registry: Arc<RwLock<HashMap<&'static str, JobFactory>>>,
     notify: Arc<Notify>,
     ready: Arc<OnceCell<()>>,
+    background: Background,
 }
 
 impl JobQueue {
@@ -181,7 +183,13 @@ impl JobQueue {
             registry: Arc::default(),
             notify: Arc::default(),
             ready: Arc::default(),
+            background: Background::default(),
         }
+    }
+
+    /// 이 큐와 크론이 공유하는 종료 상태
+    pub(crate) fn background(&self) -> Background {
+        self.background.clone()
     }
 
     /// 재시작 후에도 이 종류의 작업을 실행할 수 있도록 역직렬화기를 등록한다(멱등).
@@ -324,6 +332,28 @@ impl JobQueue {
         Ok(())
     }
 
+    /// 종료로 끝내지 못한 작업을 바로 다시 집을 수 있게 되돌린다. 끊긴 실행은 시도로 세지 않는다
+    /// (재시도 0회인 작업이 배포 때문에 dead 가 되지 않도록).
+    async fn release(&self, id: u64, name: &str, attempts: u32) {
+        let release = format!(
+            "UPDATE queue_jobs SET status = 'pending', available_at = {EPOCH_NOW},
+             locked_until = 0, attempts = attempts - 1
+             WHERE id = ? AND status = 'running' AND attempts = ?"
+        );
+        // attempts 조건: 점유가 만료돼 다른 워커가 이미 되찾은 작업은 건드리지 않는다
+        let result = dialect::query(AssertSqlSafe(release))
+            .bind(id as RawId)
+            .bind(attempts as RawCount)
+            .execute(&self.db)
+            .await;
+        match result {
+            Ok(_) => tracing::warn!(job = %name, id, "종료로 Job 중단 → 큐에 되돌림"),
+            Err(e) => {
+                tracing::error!(job = %name, id, error = %e, "Job 되돌리기 실패(점유 만료 뒤 재실행)")
+            }
+        }
+    }
+
     /// 점유한 작업 한 건을 실행하고 결과(삭제/재시도/dead)를 DB에 반영한다.
     async fn run_claimed(&self, job: ClaimedJob, state: &AppState) {
         let ClaimedJob {
@@ -341,9 +371,20 @@ impl JobQueue {
             return;
         }
 
-        let outcome = match self.build(&name, &payload) {
-            Ok(job) => job.handle(state).await,
-            Err(e) => Err(e),
+        let run = async {
+            match self.build(&name, &payload) {
+                Ok(job) => job.handle(state).await,
+                Err(e) => Err(e),
+            }
+        };
+        // 실행만 끊고 결과 기록은 끊지 않는다: 끝난 작업이 다시 실행되지 않도록
+        let outcome = tokio::select! {
+            biased;
+            outcome = run => outcome,
+            _ = self.background.cancelled() => {
+                self.release(id, &name, attempts).await;
+                return;
+            }
         };
 
         let result = match outcome {
@@ -387,14 +428,18 @@ fn truncate(error: &str) -> String {
 }
 
 /// 큐 워커 가동. DB를 폴링해 작업을 점유하고 독립 태스크로 실행한다.
+/// 종료가 시작되면 새 작업을 집지 않고 끝난다.
 pub fn spawn_worker(queue: JobQueue, state: AppState) {
+    let background = queue.background();
+    let guard = background.track();
     tokio::spawn(async move {
+        let _guard = guard;
         tracing::info!("영속 작업 큐 워커 시작");
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_JOBS));
-        loop {
+        while !background.is_stopping() {
             if let Err(e) = queue.ensure_ready().await {
                 tracing::warn!(error = %e, "작업 큐 테이블 준비 실패(재시도)");
-                tokio::time::sleep(POLL_INTERVAL * 5).await;
+                let _ = tokio::time::timeout(POLL_INTERVAL * 5, background.stopping()).await;
                 continue;
             }
 
@@ -413,8 +458,19 @@ pub fn spawn_worker(queue: JobQueue, state: AppState) {
 
             if claimed.is_empty() {
                 // 새 dispatch 신호 또는 폴링 주기까지 대기
-                let _ = tokio::time::timeout(POLL_INTERVAL, queue.notify.notified()).await;
+                tokio::select! {
+                    _ = tokio::time::timeout(POLL_INTERVAL, queue.notify.notified()) => {}
+                    _ = background.stopping() => {}
+                }
                 continue;
+            }
+
+            // 점유하는 사이에 종료가 시작됐으면 실행하지 않고 되돌린다
+            if background.is_stopping() {
+                for job in claimed {
+                    queue.release(job.id, &job.name, job.attempts).await;
+                }
+                return;
             }
 
             for job in claimed {
@@ -424,7 +480,9 @@ pub fn spawn_worker(queue: JobQueue, state: AppState) {
                 };
                 let queue = queue.clone();
                 let state = state.clone();
+                let guard = background.track();
                 tokio::spawn(async move {
+                    let _guard = guard;
                     queue.run_claimed(job, &state).await;
                     drop(permit);
                 });
@@ -457,6 +515,19 @@ pub async fn acquire_cron_lock(db: &DbPool, name: &str, fire_at: i64) -> Result<
         Ok(true)
     } else {
         Ok(false)
+    }
+}
+
+/// 종료로 끝내지 못한 회차의 락을 지운다. 이미 지난 회차라 보통은 다시 실행되지 않고 다음 회차부터 돈다.
+async fn release_cron_lock(db: &DbPool, name: &str, fire_at: i64) {
+    let result = dialect::query("DELETE FROM cron_locks WHERE name = ? AND fire_at = ?")
+        .bind(name)
+        .bind(fire_at)
+        .execute(db)
+        .await;
+    match result {
+        Ok(_) => tracing::warn!(task = %name, "종료로 Cron 중단 → 락 해제"),
+        Err(e) => tracing::error!(task = %name, error = %e, "Cron 락 해제 실패"),
     }
 }
 
@@ -496,7 +567,10 @@ impl Scheduler {
         tracing::info!(tasks = self.tasks.len(), "크론 스케줄러 가동");
         for (name, schedule, task) in self.tasks {
             let state = state.clone();
+            let background = state.queue.background();
+            let guard = background.track();
             tokio::spawn(async move {
+                let _guard = guard;
                 if let Err(e) = ensure_tables(&state.db).await {
                     tracing::warn!(task = %name, error = %e, "크론 락 테이블 준비 실패");
                 }
@@ -504,13 +578,30 @@ impl Scheduler {
                     let wait = (next - Local::now())
                         .to_std()
                         .unwrap_or(Duration::from_secs(1));
-                    tokio::time::sleep(wait).await;
+                    tokio::select! {
+                        biased;
+                        _ = background.stopping() => return,
+                        _ = tokio::time::sleep(wait) => {}
+                    }
 
                     // 락을 못 얻거나 DB 오류면 이번 회차는 건너뛴다(중복 실행보다 누락이 안전)
-                    match acquire_cron_lock(&state.db, &name, next.timestamp()).await {
+                    let fire_at = next.timestamp();
+                    match acquire_cron_lock(&state.db, &name, fire_at).await {
+                        // 락을 얻는 사이에 종료가 시작됐으면 실행하지 않고 락을 돌려준다
+                        Ok(true) if background.is_stopping() => {
+                            release_cron_lock(&state.db, &name, fire_at).await;
+                            return;
+                        }
                         Ok(true) => {
                             tracing::info!(task = %name, "Cron 실행");
-                            task(state.clone()).await;
+                            tokio::select! {
+                                biased;
+                                _ = task(state.clone()) => {}
+                                _ = background.cancelled() => {
+                                    release_cron_lock(&state.db, &name, fire_at).await;
+                                    return;
+                                }
+                            }
                         }
                         Ok(false) => {
                             tracing::debug!(task = %name, "Cron 다른 인스턴스가 실행 중 → 건너뜀");
@@ -808,5 +899,172 @@ mod tests {
         let again = queue.claim(5).await.unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].attempts, 2);
+    }
+
+    /// SIGTERM 은 프로세스 전체에 전달되므로 신호를 쓰는 테스트는 하나씩 실행한다.
+    #[cfg(unix)]
+    static SIGTERM_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// `app`을 실제 종료 신호로 서비스하고, `ready`가 참이 되면 SIGTERM 을 보내 종료까지 기다린다.
+    #[cfg(unix)]
+    async fn serve_and_sigterm<F, Fut>(app: App, grace: Duration, ready: F)
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        // 서버보다 먼저 핸들러를 걸어, 어떤 순서로도 SIGTERM 이 테스트 프로세스를 죽이지 않게 한다
+        let _handler = signal(SignalKind::terminate()).unwrap();
+        let background = app.queue_handle().background();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = tokio::spawn(crate::server::serve_until(
+            listener,
+            app.into_router(),
+            crate::realtime::RealtimeHub::new(8),
+            background,
+            grace,
+            crate::server::shutdown_signal(),
+        ));
+        wait_until(ready).await;
+        let kill = std::process::Command::new("kill")
+            .args(["-TERM", &std::process::id().to_string()])
+            .status()
+            .unwrap();
+        assert!(kill.success());
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("종료가 끝나지 않음")
+            .unwrap()
+            .unwrap();
+    }
+
+    static SHUTDOWN_STARTED: AtomicUsize = AtomicUsize::new(0);
+    static SHUTDOWN_FINISHED: AtomicUsize = AtomicUsize::new(0);
+
+    /// 지정한 시간 동안 도는 작업. 재시도 0회라 시도 횟수를 잘못 세면 바로 dead 가 된다.
+    #[derive(Serialize, Deserialize)]
+    struct LongJob {
+        millis: u64,
+    }
+
+    #[async_trait]
+    impl Job for LongJob {
+        fn name() -> &'static str {
+            "LongJob"
+        }
+        async fn handle(&self, _state: &AppState) -> Result<(), String> {
+            SHUTDOWN_STARTED.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(self.millis)).await;
+            SHUTDOWN_FINISHED.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn max_retries(&self) -> u32 {
+            0
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sigterm_waits_for_running_job_and_claims_no_more() {
+        let Some(db) = test_db().await else { return };
+        let _serial = SIGTERM_LOCK.lock().await;
+        SHUTDOWN_STARTED.store(0, Ordering::SeqCst);
+        SHUTDOWN_FINISHED.store(0, Ordering::SeqCst);
+        let app = App::with_pool(AppConfig::get(), db.pool.clone());
+        let queue = app.queue_handle();
+        queue.try_dispatch(LongJob { millis: 1_000 }).await.unwrap();
+
+        serve_and_sigterm(app, Duration::from_secs(8), || async {
+            SHUTDOWN_STARTED.load(Ordering::SeqCst) == 1
+        })
+        .await;
+
+        assert_eq!(SHUTDOWN_FINISHED.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            count_rows(&db.pool, "SELECT COUNT(*) FROM queue_jobs").await,
+            0
+        );
+
+        // 종료를 시작한 인스턴스는 새 작업을 집지 않고 다음 부팅에 맡긴다
+        queue.try_dispatch(LongJob { millis: 0 }).await.unwrap();
+        tokio::time::sleep(POLL_INTERVAL * 2).await;
+        assert_eq!(SHUTDOWN_STARTED.load(Ordering::SeqCst), 1);
+        assert_eq!(queue.claim(5).await.unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sigterm_timeout_returns_job_to_queue() {
+        let Some(db) = test_db().await else { return };
+        let _serial = SIGTERM_LOCK.lock().await;
+        SHUTDOWN_STARTED.store(0, Ordering::SeqCst);
+        SHUTDOWN_FINISHED.store(0, Ordering::SeqCst);
+        let app = App::with_pool(AppConfig::get(), db.pool.clone());
+        let queue = app.queue_handle();
+        queue
+            .try_dispatch(LongJob { millis: 60_000 })
+            .await
+            .unwrap();
+
+        serve_and_sigterm(app, Duration::from_millis(300), || async {
+            SHUTDOWN_STARTED.load(Ordering::SeqCst) == 1
+        })
+        .await;
+
+        assert_eq!(SHUTDOWN_FINISHED.load(Ordering::SeqCst), 0);
+        // 점유 만료(5분)를 기다리지 않고 바로 다시 집을 수 있고, 끊긴 실행은 시도로 세지 않는다
+        let again = queue.claim(5).await.unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].attempts, 1);
+    }
+
+    /// 매초 실행되어 `millis` 동안 도는 크론을 SIGTERM 으로 끝내고 (시작, 완료, 남은 락) 수를 돌려준다.
+    #[cfg(unix)]
+    async fn sigterm_during_cron(db: &DbPool, millis: u64, grace: Duration) -> (usize, usize, i64) {
+        let _serial = SIGTERM_LOCK.lock().await;
+        let started = Arc::new(AtomicUsize::new(0));
+        let finished = Arc::new(AtomicUsize::new(0));
+        let (on_start, on_finish) = (started.clone(), finished.clone());
+        let scheduler = Scheduler::new().cron("long", "* * * * * *", move |_| {
+            let (started, finished) = (on_start.clone(), on_finish.clone());
+            async move {
+                started.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(millis)).await;
+                finished.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let app = App::with_pool(AppConfig::get(), db.clone()).with_scheduler(scheduler);
+
+        serve_and_sigterm(app, grace, || async { started.load(Ordering::SeqCst) == 1 }).await;
+
+        let finished_at_exit = finished.load(Ordering::SeqCst);
+        // 종료 뒤에는 다음 회차가 시작되지 않는다
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        (
+            started.load(Ordering::SeqCst),
+            finished_at_exit,
+            count_rows(db, "SELECT COUNT(*) FROM cron_locks").await,
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sigterm_waits_for_running_cron() {
+        let Some(db) = test_db().await else { return };
+        // 끝까지 실행한 회차의 락은 중복 실행을 막도록 남는다
+        assert_eq!(
+            sigterm_during_cron(&db.pool, 1_000, Duration::from_secs(8)).await,
+            (1, 1, 1)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sigterm_timeout_releases_cron_lock() {
+        let Some(db) = test_db().await else { return };
+        assert_eq!(
+            sigterm_during_cron(&db.pool, 60_000, Duration::from_millis(300)).await,
+            (1, 0, 0)
+        );
     }
 }
