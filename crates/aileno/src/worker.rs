@@ -1,16 +1,16 @@
 //! 영속 작업 큐(MySQL)와 크론 스케줄러(분산 락).
 //!
 //! - 작업은 `queue_jobs` 테이블에 직렬화(JSON)되어 저장되므로 재시작·다중 인스턴스에서도 유실되지 않는다.
-//!   워커는 `FOR UPDATE SKIP LOCKED`로 작업을 점유(클레임)하며, 점유 후 `JOB_LOCK_SECS` 안에 끝나지
+//!   워커는 `FOR UPDATE SKIP LOCKED`(SQLite 는 `BEGIN IMMEDIATE`)로 작업을 점유(클레임)하며, 점유 후 `JOB_LOCK_SECS` 안에 끝나지
 //!   않은 작업(프로세스 크래시 등)은 다른 워커가 되찾아 재실행한다.
 //! - 실패하면 지수 백오프로 재시도하고, 한도를 넘기면 `status = 'dead'`로 남긴다(삭제하지 않음).
 //! - 크론은 `cron_locks`에 `(이름, 예정 시각)` 행을 `INSERT IGNORE`해 성공한 인스턴스만 실행한다.
 //! - 테이블은 `ensure_tables()`가 멱등하게 만든다(별도 마이그레이션 불필요, 세션 저장소와 같은 방식).
-//! - 시각 비교는 모두 DB의 `UNIX_TIMESTAMP()`(PostgreSQL 은 `EXTRACT(EPOCH …)`) 기준이라 인스턴스 간 시계 차이에 영향받지 않는다.
+//! - 시각 비교는 모두 DB의 `UNIX_TIMESTAMP()`(PostgreSQL 은 `EXTRACT(EPOCH …)`, SQLite 는 `unixepoch()`) 기준이라 인스턴스 간 시계 차이에 영향받지 않는다.
 
 use crate::core::AppState;
 use crate::db::DbPool;
-use crate::dialect::{self, EPOCH_NOW};
+use crate::dialect::{self, EPOCH_NOW, SKIP_LOCKED};
 use async_trait::async_trait;
 use chrono::Local;
 use cron::Schedule;
@@ -38,14 +38,14 @@ const MAX_ERROR_CHARS: usize = 2000;
 /// 크론 락 행 보존 시간(초)
 const CRON_LOCK_RETENTION_SECS: i64 = 86_400;
 
-/// DB 가 돌려주는 정수 타입. MySQL 은 UNSIGNED 컬럼, PostgreSQL 은 부호 있는 컬럼이다.
+/// DB 가 돌려주는 정수 타입. MySQL 은 UNSIGNED 컬럼, PostgreSQL·SQLite 는 부호 있는 컬럼이다.
 #[cfg(feature = "mysql")]
 type RawId = u64;
 #[cfg(feature = "mysql")]
 type RawCount = u32;
-#[cfg(feature = "postgres")]
+#[cfg(not(feature = "mysql"))]
 type RawId = i64;
-#[cfg(feature = "postgres")]
+#[cfg(not(feature = "mysql"))]
 type RawCount = i32;
 
 /// 방언별 DDL. PostgreSQL 은 준비된 구문 하나에 명령 여러 개를 넣을 수 없어 문장을 나눈다.
@@ -93,13 +93,36 @@ const CREATE_TABLES_SQL: &[&str] = &[
     PRIMARY KEY (name, fire_at)
 )",
 ];
+// AUTOINCREMENT: 없으면 지운 작업의 id 를 다시 써서, 점유가 만료된 워커가 새 작업을 지울 수 있다.
+#[cfg(feature = "sqlite")]
+const CREATE_TABLES_SQL: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS queue_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_retries INTEGER NOT NULL DEFAULT 2,
+    available_at INTEGER NOT NULL,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NULL,
+    created_at INTEGER NOT NULL
+)",
+    "CREATE INDEX IF NOT EXISTS idx_queue_jobs_claim ON queue_jobs (status, available_at, locked_until)",
+    "CREATE TABLE IF NOT EXISTS cron_locks (
+    name TEXT NOT NULL,
+    fire_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (name, fire_at)
+)",
+];
 
 /// 큐·크론 락 테이블이 없으면 만든다(멱등).
 ///
 /// PostgreSQL 은 `CREATE TABLE IF NOT EXISTS` 를 동시에 실행하면 `pg_type` 유니크 위반(23505)이
 /// 날 수 있다(다중 인스턴스 동시 부팅). 트랜잭션 수준 advisory 락으로 DDL 을 직렬화한다.
 pub async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = dialect::begin_write(db).await?;
     #[cfg(feature = "postgres")]
     sqlx::query("SELECT pg_advisory_xact_lock(7_351_022_001)")
         .execute(&mut *tx)
@@ -193,25 +216,13 @@ impl JobQueue {
              VALUES (?, ?, ?, {EPOCH_NOW}, {EPOCH_NOW})"
         );
         let max_retries = job.max_retries() as RawCount;
-        #[cfg(feature = "mysql")]
         // 보간 값은 상수 EPOCH_NOW 뿐이다(입력값은 모두 bind).
-        let id = dialect::query(AssertSqlSafe(insert))
+        let id = dialect::insert_id(AssertSqlSafe(insert))
             .bind(J::name())
             .bind(payload)
             .bind(max_retries)
-            .execute(&self.db)
-            .await?
-            .last_insert_id();
-        #[cfg(feature = "postgres")]
-        let id = {
-            let id: i64 = dialect::query_scalar(AssertSqlSafe(format!("{insert} RETURNING id")))
-                .bind(J::name())
-                .bind(payload)
-                .bind(max_retries)
-                .fetch_one(&self.db)
-                .await?;
-            id.max(0) as u64
-        };
+            .fetch(&self.db)
+            .await?;
         self.notify.notify_one();
         Ok(id)
     }
@@ -225,14 +236,14 @@ impl JobQueue {
 
     /// 실행 가능한 작업을 최대 `limit`건 점유한다(다른 워커가 잡은 행은 건너뜀).
     async fn claim(&self, limit: usize) -> Result<Vec<ClaimedJob>, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
+        let mut tx = dialect::begin_write(&self.db).await?;
         let select = format!(
             "SELECT id, name, payload, attempts, max_retries FROM queue_jobs
              WHERE (status = 'pending' AND available_at <= {EPOCH_NOW})
                 OR (status = 'running' AND locked_until < {EPOCH_NOW})
-             ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED"
+             ORDER BY id LIMIT ? {SKIP_LOCKED}"
         );
-        // 보간 값은 상수 EPOCH_NOW 뿐이다.
+        // 보간 값은 상수 EPOCH_NOW·SKIP_LOCKED 뿐이다.
         let rows = dialect::query(AssertSqlSafe(select))
             .bind(limit as RawId)
             // 구문을 캐시하지 않는다: MySQL 8.0 은 재사용한 구문의 `UNIX_TIMESTAMP()` 비교값을 첫 실행

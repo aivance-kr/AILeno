@@ -25,12 +25,16 @@ impl DbValue {
             Self::Int(v) => b.push_bind(v),
             #[cfg(feature = "mysql")]
             Self::UInt(v) => b.push_bind(v),
-            // PostgreSQL 에는 부호 없는 정수가 없다
-            #[cfg(feature = "postgres")]
+            // PostgreSQL·SQLite 에는 부호 없는 64비트 정수가 없다
+            #[cfg(not(feature = "mysql"))]
             Self::UInt(v) => b.push_bind(i64::try_from(v).unwrap_or(i64::MAX)),
             Self::Float(v) => b.push_bind(v),
             Self::Text(v) => b.push_bind(v),
+            #[cfg(not(feature = "sqlite"))]
             Self::DateTime(v) => b.push_bind(v),
+            // SQLite 는 시각을 문자열로 비교한다. `CURRENT_TIMESTAMP` 와 같은 형식(공백 구분, 오프셋 없음)으로 맞춘다
+            #[cfg(feature = "sqlite")]
+            Self::DateTime(v) => b.push_bind(v.naive_utc()),
         };
     }
 }

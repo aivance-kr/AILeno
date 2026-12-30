@@ -6,6 +6,7 @@
 //!
 //! 테스트 DB는 `TEST_DATABASE_URL`로만 지정한다. 운영 DB 보호를 위해 DB 이름이 `_test`로 끝나지
 //! 않으면 즉시 패닉하며, `DATABASE_URL`로는 절대 대체하지 않는다.
+//! SQLite 빌드는 서버가 필요 없어 테스트마다 임시 폴더에 DB 파일을 만들고, 이 변수를 읽지 않는다.
 
 use crate::db::DbPool;
 use axum::{
@@ -18,7 +19,9 @@ use sqlx::mysql::MySqlConnectOptions as ConnectOptions;
 #[cfg(feature = "postgres")]
 use sqlx::postgres::PgConnectOptions as ConnectOptions;
 use sqlx::AssertSqlSafe;
-use std::{cell::RefCell, collections::BTreeMap, str::FromStr};
+#[cfg(not(feature = "sqlite"))]
+use std::str::FromStr;
+use std::{cell::RefCell, collections::BTreeMap};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -35,15 +38,28 @@ const CSRF_INPUT_MARKER: &str = "name=\"_csrf_token\" value=\"";
 /// 때까지 스키마가 남으므로 테스트 스레드에서 drop 해야 한다.
 pub struct TestDb {
     pub pool: DbPool,
+    #[cfg(not(feature = "sqlite"))]
     base_options: ConnectOptions,
+    /// 스키마 이름. SQLite 는 DB 파일 경로.
     schema: String,
 }
 
 /// 테스트 DB를 쓸 수 없는 환경이면 `None`을 돌려준다.
 /// `TEST_DATABASE_URL`이 없을 때 로컬에서는 건너뛰고, CI(`CI` 환경변수)에서는 실패로 처리한다.
+/// SQLite 는 항상 `Some` 이다.
 pub async fn test_db() -> Option<TestDb> {
     // `--test-threads=1` 처럼 한 스레드가 여러 테스트를 돌리면 앞 테스트의 예약이 남아 있다.
     flush_pending_drops().await;
+    #[cfg(feature = "sqlite")]
+    {
+        Some(TestDb::create().await)
+    }
+    #[cfg(not(feature = "sqlite"))]
+    server_test_db().await
+}
+
+#[cfg(not(feature = "sqlite"))]
+async fn server_test_db() -> Option<TestDb> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         assert!(
             std::env::var("CI").is_err(),
@@ -64,6 +80,26 @@ pub fn assert_test_database_name(db_name: &str) {
 }
 
 impl TestDb {
+    #[cfg(feature = "sqlite")]
+    async fn create() -> Self {
+        let file = format!("aileno_test_{}.db", Uuid::new_v4().simple());
+        let path = std::env::temp_dir().join(file);
+        let schema = path.to_str().expect("임시 폴더 경로가 UTF-8 이 아닙니다");
+        // 앱과 같은 연결 설정(WAL 등)으로 테스트한다
+        let pool = crate::db::connect(&format!("sqlite://{schema}"), 10)
+            .await
+            .expect("테스트 DB 파일 생성 실패");
+        crate::resources::migrator()
+            .run(&pool)
+            .await
+            .expect("테스트 DB 마이그레이션 실패");
+        Self {
+            pool,
+            schema: schema.to_string(),
+        }
+    }
+
+    #[cfg(not(feature = "sqlite"))]
     async fn create(url: &str) -> Self {
         let options = ConnectOptions::from_str(url).expect("TEST_DATABASE_URL 형식 오류");
         let base_name = options
@@ -117,6 +153,7 @@ impl TestDb {
 impl Drop for TestDb {
     fn drop(&mut self) {
         let pending = PendingDrop {
+            #[cfg(not(feature = "sqlite"))]
             options: self.base_options.clone(),
             schema: self.schema.clone(),
         };
@@ -135,6 +172,7 @@ impl Drop for TestDb {
 
 /// 삭제를 기다리는 임시 스키마.
 struct PendingDrop {
+    #[cfg(not(feature = "sqlite"))]
     options: ConnectOptions,
     schema: String,
 }
@@ -185,7 +223,24 @@ async fn flush_pending_drops() {
     drop_schemas(drops).await;
 }
 
+/// 예약된 DB 파일과 WAL 보조 파일을 지운다.
+#[cfg(feature = "sqlite")]
+async fn drop_schemas(drops: Vec<PendingDrop>) {
+    for PendingDrop { schema } in drops {
+        for suffix in ["", "-wal", "-shm"] {
+            let file = format!("{schema}{suffix}");
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    eprintln!("⚠️  테스트 DB 파일 '{file}' 삭제 실패: {e}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// 예약된 스키마를 차례로 지운다. 하나가 실패해도 나머지는 계속 지운다.
+#[cfg(not(feature = "sqlite"))]
 async fn drop_schemas(drops: Vec<PendingDrop>) {
     for PendingDrop { options, schema } in drops {
         match DbPool::connect_with(options).await {
@@ -676,6 +731,7 @@ mod tests {
     }
 
     /// 서버에 스키마가 남아 있는지 관리용 연결로 확인한다.
+    #[cfg(not(feature = "sqlite"))]
     async fn schema_exists(options: ConnectOptions, schema: &str) -> bool {
         #[cfg(feature = "mysql")]
         const SQL: &str = "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?";
@@ -694,6 +750,7 @@ mod tests {
     #[tokio::test]
     async fn drop_does_not_hang_while_a_connection_holds_a_lock() {
         let Some(db) = test_db().await else { return };
+        #[cfg(not(feature = "sqlite"))]
         let options = db.base_options.clone();
         let schema = db.schema().to_string();
         db.exec_script("CREATE TABLE held (id INT)").await;
@@ -717,7 +774,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(15), flush_pending_drops())
             .await
             .expect("임시 스키마 삭제가 끝나지 않았습니다");
+        #[cfg(not(feature = "sqlite"))]
         assert!(!schema_exists(options, &schema).await);
+        #[cfg(feature = "sqlite")]
+        assert!(!std::path::Path::new(&schema).exists());
     }
 
     /// 인증 도중 멈춘 연결이 있으면 PostgreSQL 의 `DROP DATABASE` 는 `authentication_timeout`

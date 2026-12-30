@@ -19,6 +19,7 @@ tracing = "0.1"
 default = ["mysql"]
 mysql = ["aileno/mysql"]
 postgres = ["aileno/postgres"]
+sqlite = ["aileno/sqlite"]
 
 [dev-dependencies]
 sqlx = { version = "0.9.1", features = ["runtime-tokio"] }

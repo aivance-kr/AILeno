@@ -48,6 +48,8 @@ default = ["mysql"]
 # TLS feature 를 켜지 않으므로 DB 연결은 항상 이 경로를 탄다.
 mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 postgres = ["sqlx/postgres"]
+# SQLite 라이브러리(libsqlite3-sys)를 함께 빌드해 넣으므로 C 컴파일러가 필요하다.
+sqlite = ["sqlx/sqlite"]
 
 [dev-dependencies]
 base64 = "0.22"

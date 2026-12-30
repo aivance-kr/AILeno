@@ -4,7 +4,7 @@ use crate::dialect;
 use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
-use sqlx::{migrate::Migrator, AssertSqlSafe, FromRow, QueryBuilder};
+use sqlx::{migrate::Migrator, pool::PoolOptions, AssertSqlSafe, FromRow, QueryBuilder};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 
 /// 이 빌드가 쓰는 DB 드라이버. 앱·스텁은 sqlx 의 DB 별 타입 대신 아래 별칭을 쓴다.
@@ -12,10 +12,72 @@ use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 pub type Db = sqlx::MySql;
 #[cfg(feature = "postgres")]
 pub type Db = sqlx::Postgres;
+#[cfg(feature = "sqlite")]
+pub type Db = sqlx::Sqlite;
 /// 커넥션 풀 (`ctx.db`).
 pub type DbPool = sqlx::Pool<Db>;
 /// 조회 결과 행.
 pub type DbRow = <Db as sqlx::Database>::Row;
+
+/// `DATABASE_URL` 로 커넥션 풀을 만든다. 스킴이 이 빌드의 DB 와 다르면 오류다.
+///
+/// SQLite 는 URL 에 없는 설정을 아래처럼 채운다.
+/// - WAL, 외래 키 검사, 쓰기 잠금 대기 5초. 파일과 상위 폴더가 없으면 만든다(`?mode=` 를 쓰면 그 값을 따른다).
+/// - `sqlite::memory:` 는 연결 하나를 닫지 않고 계속 쓴다. 메모리 DB 는 연결이 모두 닫히면 사라지고,
+///   여러 연결이 캐시를 공유하면 `busy_timeout` 이 듣지 않는 잠금 오류가 난다.
+pub async fn connect(url: &str, max_connections: u32) -> Result<DbPool, sqlx::Error> {
+    dialect::check_url_scheme(url).map_err(|e| sqlx::Error::Configuration(e.into()))?;
+    let pool = PoolOptions::<Db>::new().max_connections(max_connections);
+    #[cfg(not(feature = "sqlite"))]
+    {
+        pool.connect(url).await
+    }
+    #[cfg(feature = "sqlite")]
+    {
+        connect_sqlite(pool, url).await
+    }
+}
+
+#[cfg(feature = "sqlite")]
+async fn connect_sqlite(pool: PoolOptions<Db>, url: &str) -> Result<DbPool, sqlx::Error> {
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+    use std::time::Duration;
+
+    let options: SqliteConnectOptions = url.parse()?;
+    let options = options
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    let (path, params) = url.split_once('?').unwrap_or((url, ""));
+    let param = |key: &str| {
+        params
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .find_map(|(k, v)| (k == key).then_some(v))
+    };
+    let mode = param("mode");
+
+    if path.ends_with(":memory:") || mode == Some("memory") {
+        return pool
+            .max_connections(1)
+            .min_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await;
+    }
+    // 읽기 전용 DB 는 저널 방식을 바꿀 수 없다
+    if mode == Some("ro") || param("immutable") == Some("true") {
+        return pool.connect_with(options).await;
+    }
+    let mut options = options.journal_mode(SqliteJournalMode::Wal);
+    if mode.is_none() {
+        if let Some(dir) = options.get_filename().parent() {
+            tokio::fs::create_dir_all(dir).await?;
+        }
+        options = options.create_if_missing(true);
+    }
+    pool.connect_with(options).await
+}
 
 /// 가장 최근에 적용된 마이그레이션 1건만 되돌린다. 되돌린 버전을 반환하고, 적용된 것이 없으면 `None`.
 pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
@@ -34,15 +96,17 @@ pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<
 }
 
 /// `LIKE` 연산자. MySQL 의 기본 콜레이션처럼 대소문자를 무시하도록 PostgreSQL 은 `ILIKE`.
-#[cfg(feature = "mysql")]
+/// SQLite 의 `LIKE` 는 ASCII 영문자만 대소문자를 무시한다.
+#[cfg(not(feature = "postgres"))]
 const LIKE_OP: &str = "LIKE";
 #[cfg(feature = "postgres")]
 const LIKE_OP: &str = "ILIKE";
 
-/// 대소문자 무시 일치. MySQL 은 콜레이션이 이미 무시하므로 `=`, PostgreSQL 은 `lower()` 비교.
+/// 대소문자 무시 일치. MySQL 은 콜레이션이 이미 무시하므로 `=`, PostgreSQL 은 `lower()` 비교,
+/// SQLite 는 `COLLATE NOCASE`(ASCII 만).
 #[cfg(feature = "mysql")]
 const CI_EQ_OP: &str = "=";
-#[cfg(feature = "postgres")]
+#[cfg(not(feature = "mysql"))]
 const CI_EQ_OP: &str = "=ci";
 
 /// 컬럼/테이블 식별자 검증 (SQL 인젝션 방지). 영숫자, `_`, `.`만 허용.
@@ -114,6 +178,11 @@ pub trait Model: Sized + Send + Sync + Unpin + Serialize + for<'r> FromRow<'r, D
         #[cfg(feature = "mysql")]
         {
             Ok(b.build().execute(db).await?.last_insert_id())
+        }
+        #[cfg(feature = "sqlite")]
+        {
+            let id = b.build().execute(db).await?.last_insert_rowid();
+            Ok(id.max(0) as u64)
         }
         #[cfg(feature = "postgres")]
         {
@@ -257,6 +326,13 @@ where
                 ("<>", DbValue::Null) => {
                     b.push(format!("{col} IS NOT NULL"));
                 }
+                #[cfg(feature = "sqlite")]
+                ("=ci", _) => {
+                    b.push(format!("{col} = "));
+                    val.clone().push(b);
+                    b.push(" COLLATE NOCASE");
+                }
+                #[cfg(not(feature = "sqlite"))]
                 ("=ci", _) => {
                     b.push(format!("lower(CAST({col} AS TEXT)) = lower("));
                     val.clone().push(b);
@@ -481,7 +557,7 @@ mod tests {
             .order_by("id", "desc")
             .limit(10)
             .offset(20);
-        #[cfg(feature = "mysql")]
+        #[cfg(not(feature = "postgres"))]
         let expected = "SELECT * FROM posts WHERE status = ? AND title LIKE ? ORDER BY id DESC LIMIT 10 OFFSET 20";
         #[cfg(feature = "postgres")]
         let expected = "SELECT * FROM posts WHERE status = $1 AND title ILIKE $2 ORDER BY id DESC LIMIT 10 OFFSET 20";
@@ -495,6 +571,8 @@ mod tests {
         let expected = "SELECT * FROM posts WHERE email = ?";
         #[cfg(feature = "postgres")]
         let expected = "SELECT * FROM posts WHERE lower(CAST(email AS TEXT)) = lower($1)";
+        #[cfg(feature = "sqlite")]
+        let expected = "SELECT * FROM posts WHERE email = ? COLLATE NOCASE";
         assert_eq!(b.build_select().sql(), expected);
     }
 
@@ -603,5 +681,112 @@ mod tests {
         assert!(first.contains(r#"page-item active"><span class="page-link">1<"#));
         let last = pager(3, 3, &[]).links();
         assert!(last.contains(r#"page-item disabled"><span class="page-link">다음"#));
+    }
+
+    /// `DateTime<Utc>` 조건이 DB 가 채운 `CURRENT_TIMESTAMP` 와 시간 순서로 비교되는지 본다.
+    #[tokio::test]
+    async fn datetime_filter_compares_with_database_timestamps() {
+        let Some(db) = crate::testing::test_db().await else {
+            return;
+        };
+        db.exec_script(crate::cli::STUB_USERS_UP).await;
+        db.exec_script(
+            "INSERT INTO users (name, email, password_hash) VALUES ('a', 'a@b.co', 'x')",
+        )
+        .await;
+        let users = || ModelBuilder::<Row>::new("users");
+        let now = chrono::Utc::now();
+        let minute = chrono::Duration::minutes(1);
+        let after = users().where_gt("created_at", now - minute);
+        assert_eq!(after.count(&db.pool).await.unwrap(), 1);
+        let before = users().where_lt("created_at", now - minute);
+        assert_eq!(before.count(&db.pool).await.unwrap(), 0);
+        let future = users().where_gt("created_at", now + minute);
+        assert_eq!(future.count(&db.pool).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn case_insensitive_eq_matches_and_email_is_unique_ignoring_case() {
+        let Some(db) = crate::testing::test_db().await else {
+            return;
+        };
+        db.exec_script(crate::cli::STUB_USERS_UP).await;
+        let sql = "INSERT INTO users (name, email, password_hash) VALUES ('a', ?, 'x')";
+        let insert = |email: &'static str| dialect::query(sql).bind(email).execute(&db.pool);
+        insert("User@Example.com").await.unwrap();
+        assert!(insert("user@example.COM").await.is_err());
+        let found = ModelBuilder::<Row>::new("users").where_eq_ci("email", "USER@example.com");
+        assert_eq!(found.count(&db.pool).await.unwrap(), 1);
+    }
+
+    #[cfg(feature = "sqlite")]
+    mod sqlite {
+        use super::super::*;
+
+        async fn pragma(db: &DbPool, sql: &'static str) -> String {
+            let row = sqlx::query(sql).fetch_one(db).await.unwrap();
+            use sqlx::Row;
+            row.try_get_unchecked::<String, _>(0).unwrap()
+        }
+
+        #[tokio::test]
+        async fn creates_file_and_folder_with_safe_defaults() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("a/b/app.db");
+            let db = connect(&format!("sqlite://{}", file.display()), 5)
+                .await
+                .unwrap();
+            assert!(file.exists());
+            assert_eq!(pragma(&db, "PRAGMA journal_mode").await, "wal");
+            assert_eq!(pragma(&db, "PRAGMA foreign_keys").await, "1");
+            assert_eq!(pragma(&db, "PRAGMA busy_timeout").await, "5000");
+            db.close().await;
+        }
+
+        #[tokio::test]
+        async fn mode_parameter_is_respected() {
+            let dir = tempfile::tempdir().unwrap();
+            let url = format!("sqlite://{}/app.db", dir.path().display());
+            assert!(connect(&format!("{url}?mode=rw"), 1).await.is_err());
+            let db = connect(&url, 1).await.unwrap();
+            db.close().await;
+            let db = connect(&format!("{url}?mode=ro"), 1).await.unwrap();
+            let write = sqlx::query("CREATE TABLE t (id INTEGER)")
+                .execute(&db)
+                .await;
+            assert!(write.is_err());
+            db.close().await;
+        }
+
+        #[tokio::test]
+        async fn memory_database_is_shared_by_concurrent_queries() {
+            for url in ["sqlite::memory:", "sqlite://mem_test?mode=memory"] {
+                let db = connect(url, 10).await.unwrap();
+                sqlx::query("CREATE TABLE t (id INTEGER)")
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                let tasks: Vec<_> = (0..20)
+                    .map(|i| {
+                        let db = db.clone();
+                        tokio::spawn(async move {
+                            sqlx::query("INSERT INTO t VALUES (?)")
+                                .bind(i)
+                                .execute(&db)
+                                .await
+                                .unwrap();
+                        })
+                    })
+                    .collect();
+                for task in tasks {
+                    task.await.unwrap();
+                }
+                let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM t")
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+                assert_eq!(count, 20);
+            }
+        }
     }
 }
