@@ -2,12 +2,21 @@
 //! 프레임워크 API는 전부 노출용이므로 사용하지 않는 항목의 dead_code 경고는 허용한다.
 #![allow(dead_code)]
 
-#[cfg(all(feature = "mysql", feature = "postgres"))]
+#[cfg(any(
+    all(feature = "mysql", feature = "postgres"),
+    all(feature = "mysql", feature = "sqlite"),
+    all(feature = "postgres", feature = "sqlite")
+))]
 compile_error!(
-    "feature `mysql` 와 `postgres` 는 함께 켤 수 없습니다. DB 백엔드는 하나만 고르세요."
+    "feature `mysql`, `postgres`, `sqlite` 는 함께 켤 수 없습니다. DB 백엔드는 하나만 고르세요."
 );
-#[cfg(not(any(feature = "mysql", feature = "postgres")))]
-compile_error!("DB 백엔드 feature(`mysql` 또는 `postgres`)를 하나 켜세요.");
+#[cfg(not(any(feature = "mysql", feature = "postgres", feature = "sqlite")))]
+compile_error!("DB 백엔드 feature(`mysql`, `postgres`, `sqlite`)를 하나 켜세요.");
+
+// 생성 코드(`stubs/`)가 쓰는 crate 를 재노출한다. 앱이 버전을 맞춰 직접 의존하지 않아도 된다.
+pub use argon2;
+pub use async_trait;
+pub use axum;
 
 pub mod assets;
 pub mod cache;
@@ -20,8 +29,10 @@ pub mod db;
 pub mod db_value;
 pub mod dialect;
 pub mod force_https;
+pub mod helpers;
 pub mod jwt;
 pub mod observability;
+pub mod prelude;
 pub mod rate_limit;
 pub mod realtime;
 pub mod resources;
@@ -36,7 +47,7 @@ pub mod validation;
 pub mod view_globals;
 pub mod worker;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 // 템플릿이 디버그 빌드의 디스크 로더에 의존하므로 디버그 프로파일에서만 컴파일한다.

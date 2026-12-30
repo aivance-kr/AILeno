@@ -1,0 +1,9 @@
+-- Migration UP: create___TABLE__
+CREATE TABLE IF NOT EXISTS __TABLE__ (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id BIGINT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx___TABLE___user_id ON __TABLE__ (user_id);

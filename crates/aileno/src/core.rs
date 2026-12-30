@@ -36,11 +36,11 @@ use axum::{
 use minijinja::{value::Value, Environment};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
-use sqlx::pool::PoolOptions;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
     future::Future,
+    str::FromStr,
     sync::Arc,
 };
 use time::Duration;
@@ -363,6 +363,18 @@ impl Ctx {
         self.params.get(key)
     }
 
+    /// 경로 파라미터를 `T` 로 변환한다. 없거나 변환할 수 없으면 `error` 를 돌려준다.
+    /// 예: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;`
+    pub fn param_or<T: FromStr>(
+        &self,
+        key: &str,
+        error: impl Into<AppError>,
+    ) -> Result<T, AppError> {
+        self.param(key)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| error.into())
+    }
+
     pub fn file(&self, key: &str) -> Option<&UploadedFile> {
         self.files.get(key).and_then(|v| v.first())
     }
@@ -477,6 +489,23 @@ impl Ctx {
 
     pub fn redirect_back(&self) -> AppResult {
         self.redirect(self.back_url())
+    }
+
+    /// 플래시 메시지를 남기고 이동한다(CI4 `redirect()->to()->with()` 대응).
+    /// `key` 는 뷰의 `flash.success`·`flash.error` 에 맞춰 `"success"` 또는 `"error"` 를 쓴다.
+    pub async fn redirect_with(
+        &self,
+        uri: &str,
+        key: &str,
+        message: impl Into<String>,
+    ) -> AppResult {
+        self.session.set_flashdata(key, message.into()).await?;
+        self.redirect(uri)
+    }
+
+    /// 플래시 메시지를 남기고 이전 페이지로 이동한다(CI4 `redirect()->back()->with()` 대응).
+    pub async fn redirect_back_with(&self, key: &str, message: impl Into<String>) -> AppResult {
+        self.redirect_with(self.back_url(), key, message).await
     }
 
     pub fn json<S: Serialize>(&self, data: S) -> AppResult {
@@ -831,11 +860,7 @@ pub struct App {
 impl App {
     pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
         let url = config.require_database_url();
-        crate::dialect::check_url_scheme(url).map_err(|e| sqlx::Error::Configuration(e.into()))?;
-        let db = PoolOptions::<crate::db::Db>::new()
-            .max_connections(config.db_max_connections)
-            .connect(url)
-            .await?;
+        let db = crate::db::connect(url, config.db_max_connections).await?;
 
         if config.auto_migrate {
             tracing::info!("AUTO_MIGRATE: 마이그레이션 적용 중");
@@ -1182,6 +1207,7 @@ impl App {
     pub async fn run(self, addr: &str) {
         let config = AppConfig::get();
         let realtime = self.state.realtime.clone();
+        let background = self.state.queue.background();
 
         let app = match config.session_driver {
             SessionDriver::Memory => {
@@ -1246,7 +1272,16 @@ impl App {
             "서버 시작: http://{addr}"
         );
         let grace = std::time::Duration::from_secs(config.shutdown_timeout_secs);
-        if let Err(e) = serve_until(listener, app, realtime, grace, shutdown_signal()).await {
+        if let Err(e) = serve_until(
+            listener,
+            app,
+            realtime,
+            background,
+            grace,
+            shutdown_signal(),
+        )
+        .await
+        {
             tracing::error!(error = %e, "서버 오류");
         }
     }

@@ -11,6 +11,8 @@ paths:
 
 ## 3. Core API Reference
 
+**Imports:** `axum`, `argon2` and `async_trait` are re-exported by the framework: write `use crate::framework::axum::http::StatusCode;`, never `use axum::..`, and do not add them to the app's `Cargo.toml`. `use crate::framework::prelude::*;` brings in `App`, `AppError`, `AppResult`, `Ctx` and `Model` only.
+
 ### ① `Ctx` (unified request/response context)
 - **Query and form parameters:**
   - `ctx.get("key")` -> `Option<&String>` (URL query string `?key=val`)
@@ -22,7 +24,7 @@ paths:
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
   - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires the client-declared MIME to be allowed; for image/audio/video the content signature must be allowed too, and for everything else (documents, text, `application/octet-stream`) only executables are rejected, so a fake PDF passes — check `detected_mime()` when the exact type matters. `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
-- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`)
+- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`). Typed: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;` (any `FromStr` type; missing or unparsable returns the given error)
 - **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
   - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
@@ -51,6 +53,7 @@ paths:
 - **Responses (`AppResult`):**
   - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
   - Redirect: `ctx.redirect("/board")` / previous page: `ctx.redirect_back()`
+  - Redirect with a flash message: `ctx.redirect_with("/posts", "success", "저장되었습니다.").await` / previous page: `ctx.redirect_back_with("error", msg).await` (key is `"success"` or `"error"`, the ones views expose as `flash.*`). Prefer these over `set_flashdata` + `redirect`.
   - REST API success: `ctx.api_ok(data, "조회 성공")`
   - REST API failure: `ctx.api_fail(StatusCode::UNAUTHORIZED, "인증이 필요합니다.")`
 - **Realtime push and async queue:**
@@ -129,19 +132,19 @@ paths:
 ### ⑦ Realtime, queue and cron
 - SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`; on public routes cap the incoming size with `app.ws_with_limits("/ws", WsLimits::new(64 * 1024), |socket, state| async move {..})`. To read the session user, IP, headers or path params, use `app.ws_with_ctx("/ws/:room", WsLimits::new(64 * 1024), |socket, ctx| async move {..})`: cross-site `Origin` gets 403 (must match `Host`, or be in `CORS_ORIGINS` with `CORS_CREDENTIALS=true`), the session is a connect-time snapshot (logout does not close the socket) and session writes in the handler are not saved.
 - **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the `queue_jobs` table of the app's DB (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
-- **Shutdown:** on SIGTERM/Ctrl+C the server stops accepting connections, closes SSE streams at once and waits up to `SHUTDOWN_TIMEOUT_SECS` (10) for in-flight requests. Running jobs and cron tasks are not waited for (unfinished jobs are re-claimed after their lease).
+- **Shutdown:** on SIGTERM/Ctrl+C the server stops accepting connections, closes SSE streams at once and waits up to `SHUTDOWN_TIMEOUT_SECS` (10) for in-flight requests, running jobs and running cron tasks; no new job is claimed and no new cron occurrence starts. On timeout an unfinished job is stopped at its next `.await` and put back to `pending` (the cut run does not count as an attempt; it restarts from the beginning), and a cut cron task releases its lock but that occurrence is not replayed. Releasing can take up to 2 s more, so set the container/systemd kill timeout at least 3 s above it. CPU-bound code without `.await` cannot be stopped and is re-claimed after its lease.
 - **Cron:** `Scheduler::new().cron("name", "0 0 3 * * *", |state| async move {..})`, then `app.with_scheduler(s)`. Expressions have **6–7 fields including seconds**. A `(name, scheduled time)` lock in the `cron_locks` table (auto-created) runs each occurrence once even with multiple instances (if the lock or DB fails, that occurrence is skipped).
 
 ### ⑧ More on models and the builder
 - Builder: `where_eq` `where_eq_ci` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
 - `Model` provides `all`, `find`, `insert`, `update`, `delete`. `insert`/`update`/`where_eq/ne/gt/lt` take typed values (`Into<DbValue>`: strings, integers, `bool`, floats, `DateTime<Utc>`, `Option<T>`; `None` is SQL `NULL`). One slice holds **one type**; to mix types wrap each as `DbValue`: `&[("qty", 5.into()), ("label", "a".into())]` (`use crate::framework::db_value::DbValue;`). Bind a value of the column's type, not its string form.
 - Name DB types with the aliases `crate::framework::db::{Db, DbPool, DbRow}`, not `sqlx::MySql*`/`sqlx::Pg*`.
-- **DB backends** (cargo feature `mysql` default, or `postgres`): write raw SQL with `?` placeholders and run it with `crate::framework::dialect::query(..)` / `query_as::<T>(..)` / `query_scalar::<T>(..)` (converted to `$n` on PostgreSQL; `dialect::sql(..)` returns just the converted string). Since sqlx 0.9 these take `impl SqlSafeStr`: pass a string literal, or wrap a built string in `sqlx::AssertSqlSafe(..)` only when every interpolated piece is a constant or validated identifier — values always go through `.bind()`; use `dialect` helpers (`EPOCH_NOW`, `insert_ignore`, `quote_ident`) instead of DB-only syntax. Case-insensitive equality (emails, tags): `where_eq_ci(col, val)`. PostgreSQL has no unsigned integers (use `i64`/`i32` in models) and needs `TIMESTAMPTZ` for `DateTime<Utc>` fields; `Model::insert` returns the new id on both.
+- **DB backends** (cargo feature `mysql` default, `postgres` or `sqlite`): write raw SQL with `?` placeholders and run it with `crate::framework::dialect::query(..)` / `query_as::<T>(..)` / `query_scalar::<T>(..)` (converted to `$n` on PostgreSQL; `dialect::sql(..)` returns just the converted string). Since sqlx 0.9 these take `impl SqlSafeStr`: pass a string literal, or wrap a built string in `sqlx::AssertSqlSafe(..)` only when every interpolated piece is a constant or validated identifier — values always go through `.bind()`; use `dialect` helpers (`EPOCH_NOW`, `insert_ignore`, `quote_ident`, `utc_ago("?", "DAY")`/`utc_after`) instead of DB-only syntax. Start a transaction that reads and then writes with `dialect::begin_write(&ctx.db)`, not `ctx.db.begin()` (on SQLite the latter can fail with `database is locked`). Case-insensitive equality (emails, tags): `where_eq_ci(col, val)`. PostgreSQL has no unsigned integers (use `i64`/`i32` in models) and needs `TIMESTAMPTZ` for `DateTime<Utc>` fields; `Model::insert` returns the new id on all. SQLite: `where_eq_ci`/`LIKE` ignore case for ASCII only, `interval()` does not exist (use `utc_ago`/`utc_after`), and raw SQL must bind `DateTime<Utc>` as `.naive_utc()` (the builder converts it).
 - Models need `Serialize` + `FromRow` derives. Map `TIMESTAMP` columns to `chrono::DateTime<chrono::Utc>` (do not use `NaiveDateTime`). Put `#[serde(skip_serializing)]` on password hash fields.
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 
 ### ⑨ Configuration (`.env`, `AppConfig`)
-`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` (default: false only in development environments) `MAX_BODY_MB` (default 20) `SHUTDOWN_TIMEOUT_SECS` (default 10) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year outside development environments when SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`.
+`APP_ENV` `APP_NAME` `APP_LOCALE` (ko|en, default ko) `APP_HOST` `APP_PORT` `VIEW_DIR` `DATABASE_URL` `DB_MAX_CONNECTIONS` `AUTO_MIGRATE` (default: true only in production) `SESSION_DRIVER` `SESSION_FILE_PATH` `SESSION_LIFETIME_HOURS` `SESSION_SECURE` (default: false only in development environments) `MAX_BODY_MB` (default 20) `SHUTDOWN_TIMEOUT_SECS` (default 10) `CORS_ORIGINS` (comma-separated; empty = CORS off) `CORS_CREDENTIALS` `CORS_MAX_AGE_SECS` `SESSION_SAME_SITE` (strict|lax) `SECURITY_HEADERS` (default on) `SECURITY_FRAME_OPTIONS` `SECURITY_HSTS_MAX_AGE_SECS` (1 year outside development environments when SESSION_SECURE) `SECURITY_CSP` `SECURITY_CSP_REPORT_ONLY` (default true) `FORCE_HTTPS` (only behind a proxy with `TRUST_PROXY=true`; `FORCE_HTTPS_HOSTS` required) `JWT_REVOCATION_FAIL_OPEN` (true only in development environments) `JWT_SECRET` `JWT_EXPIRE_HOURS` `RATE_LIMIT_ENABLED` `RATE_LIMIT_MAX` (120) `RATE_LIMIT_WINDOW_SECS` (60) `LOGIN_MAX_ATTEMPTS` (5) `LOGIN_ATTEMPT_WINDOW_SECS` (900) `RATE_LIMIT_FAIL_OPEN` (true only in development environments) `TRUST_PROXY` (false). In production, use `CACHE_DRIVER=redis` for rate limiting and login lockout (memory evicts past a 10,000-entry cap). In code use `AppConfig::get()` or `env("KEY", "default")`. `AppConfig` is `#[non_exhaustive]`: never build it with a literal; for a modified copy (tests) use `let mut config = AppConfig::from_env();` and assign fields (the global `get()` is unchanged, so code reading it, such as JWT and login throttling, ignores the copy).
 
 ---
 
@@ -152,9 +155,9 @@ Follow these patterns when building a new board or domain feature. Keep code com
 ### Example 1: controller (`src/app/controllers/post_controller.rs`)
 ```rust
 use crate::app::models::post::Post;
+use crate::framework::axum::http::StatusCode;
 use crate::framework::core::{AppResult, Ctx};
 use crate::framework::db::Model; // find/insert/query 등 사용 시 필수
-use axum::http::StatusCode;
 
 /// 목록 조회 (페이지네이션)
 pub async fn index(ctx: Ctx) -> AppResult {
@@ -192,16 +195,14 @@ pub async fn store(ctx: Ctx) -> AppResult {
         ("image_path", &image_path),
     ]).await?;
 
-    ctx.session.set_flashdata("success", "게시글이 등록되었습니다.").await?;
-    ctx.redirect("/posts")
+    ctx.redirect_with("/posts", "success", "게시글이 등록되었습니다.").await
 }
 
 /// 상세 조회
 pub async fn show(ctx: Ctx) -> AppResult {
-    let id: i64 = ctx.param("id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let post = Post::find(&ctx.db, id)
-        .await?
-        .ok_or((StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다."))?;
+    let not_found = (StatusCode::NOT_FOUND, "게시글을 찾을 수 없습니다.");
+    let id: i64 = ctx.param_or("id", not_found)?;
+    let post = Post::find(&ctx.db, id).await?.ok_or(not_found)?;
 
     ctx.view("posts/show.html", minijinja::context! { post })
 }
@@ -253,3 +254,16 @@ Themes swap templates and static assets at runtime without a restart. The overla
 - `view_globals::set(name, minijinja::Value)`, `remove(name)` and `all()` keep process-global values that `Ctx::view` merges into every render (also the overlay-free fallback render). Order: `app_name` default → globals → framework values (`errors`, `flash`, `csrf_*`, `old`) → controller data. So a global can replace `app_name`, but not framework values, and a controller still wins.
 - State is per process; with several instances the app must re-sync from its own store (AINoto: `services::site` + `SiteSyncFilter`, same pattern as the theme overlay).
 - Tests that set globals touch shared state: take the exclusive `APP_LOCK` write guard and clear the globals afterwards.
+
+### ⑬ Test kit (`crates/aileno/src/testing.rs`, `testing` feature)
+
+- Enable it only in the app's `[dev-dependencies]`: `aileno = { .., default-features = false, features = ["testing"] }`. Tests live inside the bin crate (`src/feature_tests.rs`, `#[cfg(all(test, debug_assertions))]`), because `tests/` cannot reach `routes()`.
+- Setup: `crate::resources::register()` → `let Some(db) = test_db().await else { return };` → `routes(App::with_pool(config, db.pool.clone()), config)` → `TestClient::new(app.into_router()).csrf_source("/login")` (a page that renders `csrf_field()`).
+- `TestClient`: `get`, `post_form` (CSRF added), `post_form_no_csrf`, `post_multipart`, `json`, `bearer`, `peer`, `cookie`, `follow_redirects(true)` (default off: check `res.location()`). `TestResponse`: `status`, `headers`, `body`, `text()`, `json()`, `is_redirect()`.
+- `test_db()` gives each test its own migrated DB: a temp file on SQLite, otherwise `TEST_DATABASE_URL` (name must end with `_test`; unset = `None` locally, failure when `CI` is set). Extra tables: `db.exec_script(sql)`. Drop `TestDb` on the test thread.
+- Working example: `apps/aileno/src/feature_tests.rs`.
+
+### ⑭ Helpers (`crates/aileno/src/helpers/`)
+
+Pure functions with no request state; there is no CI4-style `helper()` loader, just call them by path. Anything that needs the request is a `Ctx` method instead.
+- `helpers::number::size_label(bytes: i64) -> String`: `1536` → `"1.5 KB"` (B/KB/MB/GB, negative = 0). In views use the filter `{{ file.size | size_label }}`.

@@ -1,11 +1,11 @@
 use crate::app::models::user::User;
-use crate::framework::core::{AppError, AppResult, Ctx};
-use crate::framework::db::Model;
-use crate::framework::rate_limit::LoginThrottle;
-use argon2::{
+use crate::framework::argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
 };
+use crate::framework::core::{AppError, AppResult, Ctx};
+use crate::framework::db::Model;
+use crate::framework::rate_limit::LoginThrottle;
 use minijinja::context;
 
 /// 로그인 폼 (GET /login)
@@ -24,10 +24,7 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
     // 로그인 시도 제한(계정+IP 기준): 시도를 센 뒤 한도 초과·캐시 오류면 인증 자체를 하지 않는다
     let throttle = LoginThrottle::from_config(&ctx.cache);
     if let Err(wait) = throttle.attempt(email, &ctx.ip).await {
-        ctx.session
-            .set_flashdata("error", format!("로그인 시도가 너무 많습니다. {wait}초 후 다시 시도해 주세요."))
-            .await?;
-        return ctx.redirect("/login");
+        return ctx.redirect_with("/login", "error", format!("로그인 시도가 너무 많습니다. {wait}초 후 다시 시도해 주세요.")).await;
     }
 
     // 없는 계정과 비밀번호 불일치를 같은 메시지로 처리(계정 존재 여부 비노출)
@@ -41,8 +38,7 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
         None => false,
     };
     let Some(user) = user.filter(|_| verified) else {
-        ctx.session.set_flashdata("error", mismatch).await?;
-        return ctx.redirect("/login");
+        return ctx.redirect_with("/login", "error", mismatch).await;
     };
     throttle.clear(email, &ctx.ip).await;
 
@@ -50,10 +46,7 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
     ctx.session.regenerate().await?;
     ctx.session.set("user_id", user.id).await?;
     ctx.session.set("user_name", &user.name).await?;
-    ctx.session
-        .set_flashdata("success", format!("{}님, 환영합니다!", user.name))
-        .await?;
-    ctx.redirect("/")
+    ctx.redirect_with("/", "success", format!("{}님, 환영합니다!", user.name)).await
 }
 
 /// 회원가입 폼 (GET /register)
@@ -76,8 +69,7 @@ pub async fn register_process(ctx: Ctx) -> AppResult {
     let password = ctx.post("password").cloned().unwrap_or_default();
 
     if User::find_by_email(&ctx.db, &email).await?.is_some() {
-        ctx.session.set_flashdata("error", "이미 가입된 이메일 주소입니다.").await?;
-        return ctx.redirect("/register");
+        return ctx.redirect_with("/register", "error", "이미 가입된 이메일 주소입니다.").await;
     }
 
     let salt = SaltString::generate(&mut OsRng);
@@ -92,10 +84,7 @@ pub async fn register_process(ctx: Ctx) -> AppResult {
     )
     .await?;
 
-    ctx.session
-        .set_flashdata("success", "회원가입이 완료되었습니다. 로그인해주세요.")
-        .await?;
-    ctx.redirect("/login")
+    ctx.redirect_with("/login", "success", "회원가입이 완료되었습니다. 로그인해주세요.").await
 }
 
 /// 로그아웃 (GET /logout)

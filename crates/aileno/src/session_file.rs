@@ -52,17 +52,37 @@ fn absolute(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// 정적 파일로 공개되는 `public/` 아래에는 세션을 둘 수 없다
-fn reject_public(dir: &Path, public: &Path) -> io::Result<()> {
+fn reject_public(dir: &Path, public: &Path, setting: &str) -> io::Result<()> {
     if dir.starts_with(public) {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
-            "SESSION_FILE_PATH는 public/ 아래에 둘 수 없습니다.",
+            format!("{setting}는 public/ 아래에 둘 수 없습니다."),
         ));
     }
     Ok(())
 }
 
 /// 새 파일을 0600으로 만들어 쓴다. 이미 있으면 `AlreadyExists`
+/// 소유자만 접근하는 폴더를 만든다. 웹으로 노출되는 `public/` 아래면 거부한다.
+/// 이미 있는 폴더의 권한은 바꾸지 않는다. `setting` 은 오류 메시지에 쓸 설정 이름.
+pub(crate) fn create_private_dir(dir: &Path, setting: &str) -> io::Result<()> {
+    let public = Path::new("public");
+    let dir = absolute(dir)?;
+    reject_public(&dir, &absolute(public)?, setting)?;
+
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+
+    // 심볼릭 링크를 거쳐 public/ 으로 들어가는 경우
+    if let Ok(real_public) = public.canonicalize() {
+        reject_public(&dir.canonicalize()?, &real_public, setting)?;
+    }
+    Ok(())
+}
+
 async fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -119,19 +139,7 @@ impl FileSessionStore {
     /// 세션 디렉터리를 준비한다. 이미 있는 디렉터리의 권한은 바꾸지 않는다.
     pub fn open(dir: impl Into<PathBuf>) -> io::Result<Self> {
         let dir = dir.into();
-        let public = Path::new("public");
-        reject_public(&absolute(&dir)?, &absolute(public)?)?;
-
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir)?;
-
-        // 심볼릭 링크를 거쳐 public/ 으로 들어가는 경우
-        if let Ok(real_public) = public.canonicalize() {
-            reject_public(&dir.canonicalize()?, &real_public)?;
-        }
+        create_private_dir(&dir, "SESSION_FILE_PATH")?;
         Ok(Self { dir })
     }
 

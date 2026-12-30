@@ -7,6 +7,7 @@ ctx.session.remove("user_id").await?;
 ctx.session.regenerate().await?;   // 로그인 직후, user_id 저장 전에 호출 (세션 고정 방어)
 ctx.session.destroy().await;       // 로그아웃
 ctx.session.set_flashdata("success", "저장되었습니다.").await?; // 다음 1회 요청 후 소멸
+ctx.redirect_with("/posts", "success", "저장되었습니다.").await       // 플래시 + 이동을 한 번에
 ```
 
 템플릿에서는 `{{ flash.success }}` / `{{ flash.error }}`로 읽습니다.
@@ -15,7 +16,7 @@ ctx.session.set_flashdata("success", "저장되었습니다.").await?; // 다음
 
 | `SESSION_DRIVER` | 설명 |
 |------------------|------|
-| `database` (기본, 옛 이름 `mysql` 도 받음) | MySQL·MariaDB·PostgreSQL 모두 `sessions` 테이블을 부팅 시 자동 생성. 재시작·다중 인스턴스에서도 유지. 만료 세션은 10분마다 삭제 |
+| `database` (기본, 옛 이름 `mysql` 도 받음) | MySQL·MariaDB·PostgreSQL·SQLite 모두 `sessions` 테이블을 부팅 시 자동 생성. 재시작·다중 인스턴스에서도 유지. 만료 세션은 10분마다 삭제 |
 | `redis` | `REDIS_URL`을 캐시와 함께 씁니다. 키는 `session:{CACHE_PREFIX}{id}`, 만료는 Redis TTL. 다중 인스턴스 공유 |
 | `file` | `SESSION_FILE_PATH`(기본 `storage/sessions`)에 세션당 파일 하나. 재시작 후에도 유지되지만 **단일 서버 전용**. 만료 파일은 10분마다 삭제 |
 | `memory` | DB 불필요. 재시작 시 초기화되며 단일 인스턴스 개발용 |

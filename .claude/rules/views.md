@@ -13,6 +13,7 @@ Besides variables passed by the controller, templates can use these helpers.
 - `{{ old('field_name', '기본값') }}` : restores the previous input after a validation-failure redirect
 - `{{ errors.field_name }}` : validation error message for that field
 - `{{ flash.success }}` / `{{ flash.error }}` : one-time flash messages
+- `{{ file.size | size_label }}` : byte count as readable text (`1.5 KB`); do not divide by hand in templates
 - `{{ pager.links() | safe }}` : renders previous/next and page-number HTML navigation
 - App-registered globals (`aileno::view_globals::set(name, value)`): injected into every `ctx.view` right after `app_name`, so the app can replace `app_name` or add values such as `site`. Framework values (`errors`, `flash`, `csrf_*`, `old`) are never overridden, and data the controller passes wins over a global. Guard globals that may be unset with `{% if name is defined %}` — reading an attribute of an undefined variable is a render error.
 

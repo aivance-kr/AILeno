@@ -1,4 +1,4 @@
-//! DB(MySQL·MariaDB·PostgreSQL) 기반 영속 세션 저장소 (`tower-sessions` `SessionStore` 구현)
+//! DB(MySQL·MariaDB·PostgreSQL·SQLite) 기반 영속 세션 저장소 (`tower-sessions` `SessionStore` 구현)
 //!
 //! - 테이블 `sessions`는 부팅 시 `ensure_table()`이 멱등하게 생성한다(별도 마이그레이션 불필요).
 //! - 만료 세션은 `load`에서 즉시 무시하고, `delete_expired()`가 주기적으로 물리 삭제한다.
@@ -30,11 +30,20 @@ const CREATE_TABLE_SQL: &[&str] = &[
 )",
     "CREATE INDEX IF NOT EXISTS idx_sessions_expiry_date ON sessions (expiry_date)",
 ];
+#[cfg(feature = "sqlite")]
+const CREATE_TABLE_SQL: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT NOT NULL PRIMARY KEY,
+    data BLOB NOT NULL,
+    expiry_date INTEGER NOT NULL
+)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_expiry_date ON sessions (expiry_date)",
+];
 
 #[cfg(feature = "mysql")]
 const UPSERT_SQL: &str = "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE data = VALUES(data), expiry_date = VALUES(expiry_date)";
-#[cfg(feature = "postgres")]
+#[cfg(not(feature = "mysql"))]
 const UPSERT_SQL: &str = "INSERT INTO sessions (id, data, expiry_date) VALUES (?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expiry_date = EXCLUDED.expiry_date";
 
@@ -71,7 +80,7 @@ impl DbSessionStore {
     /// PostgreSQL 은 `CREATE TABLE IF NOT EXISTS` 동시 실행 시 `pg_type` 유니크 위반(23505)이
     /// 날 수 있어(다중 인스턴스 동시 부팅), 트랜잭션 수준 advisory 락으로 DDL 을 직렬화한다.
     pub async fn ensure_table(&self) -> std::result::Result<(), sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = dialect::begin_write(&self.pool).await?;
         #[cfg(feature = "postgres")]
         sqlx::query("SELECT pg_advisory_xact_lock(7_351_022_002)")
             .execute(&mut *tx)

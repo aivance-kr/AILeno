@@ -1,0 +1,8 @@
+-- MySQL 처럼 이메일 유일성이 대소문자를 무시하도록 NOCASE 로 선언한다(ASCII 영문자만).
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

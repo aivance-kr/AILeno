@@ -23,7 +23,7 @@ When implementing new features, **use only the framework APIs and architecture p
 
 ```text
 ├── Cargo.toml               # workspace: crates/aileno (framework lib), apps/aileno (reference app)
-├── docs/                    # PRD.md, TRD.md
+├── docs/                    # PRD.md, TRD.md, ROADMAP.md
 ├── crates/aileno/           # framework crate (avoid modifying)
 │   ├── src/                 # core engine + spark CLI (cli.rs) + resources.rs (app-injected embeds)
 │   └── stubs/               # spark generator templates (*.stub, embedded in the binary)
@@ -74,8 +74,8 @@ You cannot know this framework from prior knowledge. **Read the matching documen
 
 Core shapes (details in the documents above):
 - Controller: `pub async fn x(ctx: Ctx) -> AppResult`
-- Input and validation: `ctx.input("k")`, `ctx.param("id")`, `ctx.validate_or_back(&[..]).await?`
-- Responses: `ctx.view(..)`, `ctx.redirect(..)`, `ctx.api_ok(..)`, `ctx.api_fail(..)`
+- Input and validation: `ctx.input("k")`, `ctx.param("id")`, `ctx.param_or("id", err)?`, `ctx.validate_or_back(&[..]).await?`
+- Responses: `ctx.view(..)`, `ctx.redirect(..)`, `ctx.redirect_with(uri, "success", msg).await`, `ctx.api_ok(..)`, `ctx.api_fail(..)`
 - DB: `use crate::framework::db::Model;` → `Post::find`, `Post::query().where_eq(..).get(&ctx.db)`
 
 ---
@@ -89,5 +89,5 @@ Read [`docs/ai-working-notes.md`](docs/ai-working-notes.md) **before** touching:
 Always-on essentials:
 - Do not add features to `crates/aileno/` without telling the user and getting approval; solve in `src/app/` first.
 - No guessing Axum/SQLx syntax: use only documented APIs. Verify with `cargo check`, `clippy -D warnings`, `cargo test`.
-- SQL must stay valid on MySQL 8 / MariaDB 10.6+ / PostgreSQL; DB-specific SQL only in `dialect`/`cfg`; use `where_eq_ci` for emails/tags.
+- SQL must stay valid on MySQL 8 / MariaDB 10.6+ / PostgreSQL / SQLite; DB-specific SQL only in `dialect`/`cfg`; use `where_eq_ci` for emails/tags.
 - Pre-push hook enables with `git config core.hooksPath .githooks`; CI runs only on `dev → main`.

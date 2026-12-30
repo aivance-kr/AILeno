@@ -1,6 +1,6 @@
+use crate::framework::async_trait::async_trait;
+use crate::framework::axum::{extract::Request, response::Response};
 use crate::framework::core::{AppSession, Filter};
-use async_trait::async_trait;
-use axum::{extract::Request, response::Response};
 
 #[derive(Default)]
 pub struct __NAME__Filter;

@@ -73,6 +73,10 @@ cargo clippy -p aileno -p aileno-app --all-targets --no-default-features --featu
 echo "[pre-push] cargo test (postgres feature)"
 TEST_DATABASE_URL="$PG_TEST_DATABASE_URL" cargo test -p aileno -p aileno-app --all-targets --no-default-features --features postgres
 
+# SQLite 빌드는 DB 서버가 필요 없다(테스트마다 임시 파일)
+echo "[pre-push] cargo test + clippy (sqlite feature)"
+RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test -p aileno -p aileno-app --all-targets --no-default-features --features sqlite
+
 if command -v cargo-audit >/dev/null 2>&1; then
   echo "[pre-push] cargo audit"
   cargo audit

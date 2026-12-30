@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "aileno"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -59,14 +59,11 @@ dependencies = [
 
 [[package]]
 name = "aileno-app"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "aileno",
  "aileno-wasm",
  "ainex-core",
- "argon2",
- "async-trait",
- "axum",
  "chrono",
  "minijinja",
  "rust-embed",
@@ -79,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "aileno-wasm"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "aileno",
  "ainex-core",
@@ -96,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "ainex-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1757,6 +1754,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
+ "cc",
  "pkg-config",
  "vcpkg",
 ]

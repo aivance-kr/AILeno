@@ -103,7 +103,22 @@ impl CacheDriver {
     }
 }
 
+/// 프레임워크 설정 전체.
+///
+/// 필드가 늘어도 앱 코드가 깨지지 않도록 `#[non_exhaustive]` 다. 다른 crate 에서는 리터럴로 만들 수 없고,
+/// [`AppConfig::from_env`] 로 받은 값의 필드를 바꿔 쓴다.
+///
+/// ```no_run
+/// let mut config = aileno::config::AppConfig::from_env();
+/// config.db_max_connections = 1;
+/// ```
+///
+/// ```compile_fail,E0639
+/// let base = aileno::config::AppConfig::from_env();
+/// let config = aileno::config::AppConfig { db_max_connections: 1, ..base };
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AppConfig {
     pub app_env: String,
     pub app_name: String,
@@ -159,142 +174,150 @@ pub struct AppConfig {
 impl AppConfig {
     /// `.env`를 로드하고 설정을 1회 초기화한다. `.env`가 없어도 OS 환경변수만으로 동작한다.
     pub fn init() -> &'static Self {
-        CONFIG.get_or_init(|| {
-            let _ = dotenvy::dotenv();
-            let app_env = env("APP_ENV", "development");
-            let is_prod = app_env.eq_ignore_ascii_case("production");
-            let is_dev = is_dev_env(&app_env);
+        CONFIG.get_or_init(Self::from_env)
+    }
 
-            let jwt_secret = match resolve_jwt_secret(
-                env::var("APP_ENV").ok().as_deref(),
-                env::var("JWT_SECRET").ok().as_deref(),
-            ) {
-                Ok(secret) => secret,
-                Err(msg) => {
-                    eprintln!("❌ 치명적 오류: {msg}");
-                    std::process::exit(1);
-                }
-            };
-            let trust_proxy = env_bool("TRUST_PROXY", false);
-            let force_https = env_bool("FORCE_HTTPS", false);
-            let force_https_hosts =
-                crate::force_https::parse_hosts(&env("FORCE_HTTPS_HOSTS", ""));
-            if force_https {
-                if let Err(msg) = crate::force_https::validate_hosts(&force_https_hosts)
-                {
-                    eprintln!("❌ {msg}");
-                    std::process::exit(1);
-                }
+    /// `.env`와 환경변수를 읽어 새 설정 값을 만든다. 잘못된 값이면 `init()`처럼 안내 후 종료한다.
+    ///
+    /// 전역 설정은 바꾸지 않는다. JWT·로그인 제한·업로드 크기처럼 `AppConfig::get()`을 읽는 기능에는
+    /// 여기서 바꾼 값이 적용되지 않고, 이 값을 인자로 넘긴 함수(`App::with_pool` 등)에만 적용된다.
+    pub fn from_env() -> Self {
+        let _ = dotenvy::dotenv();
+        let app_env = env("APP_ENV", "development");
+        let is_prod = app_env.eq_ignore_ascii_case("production");
+        let is_dev = is_dev_env(&app_env);
+
+        let jwt_secret = match resolve_jwt_secret(
+            env::var("APP_ENV").ok().as_deref(),
+            env::var("JWT_SECRET").ok().as_deref(),
+        ) {
+            Ok(secret) => secret,
+            Err(msg) => {
+                eprintln!("❌ 치명적 오류: {msg}");
+                std::process::exit(1);
             }
-            if force_https && !trust_proxy {
-                eprintln!(
+        };
+        let trust_proxy = env_bool("TRUST_PROXY", false);
+        let force_https = env_bool("FORCE_HTTPS", false);
+        let force_https_hosts = crate::force_https::parse_hosts(&env("FORCE_HTTPS_HOSTS", ""));
+        if force_https {
+            if let Err(msg) = crate::force_https::validate_hosts(&force_https_hosts) {
+                eprintln!("❌ {msg}");
+                std::process::exit(1);
+            }
+        }
+        if force_https && !trust_proxy {
+            eprintln!(
                     "❌ FORCE_HTTPS=true 는 TRUST_PROXY=true(TLS를 끝내는 프록시가 X-Forwarded-Proto를 붙이는 구성)에서만 쓸 수 있습니다."
                 );
-                std::process::exit(1);
-            }
+            std::process::exit(1);
+        }
 
-            // 기본값은 database(영속). 개발 중 DB 없이 쓰려면 SESSION_DRIVER=memory
-            let driver_raw = env("SESSION_DRIVER", "database");
-            let Some(session_driver) = SessionDriver::parse(&driver_raw) else {
-                eprintln!(
+        // 기본값은 database(영속). 개발 중 DB 없이 쓰려면 SESSION_DRIVER=memory
+        let driver_raw = env("SESSION_DRIVER", "database");
+        let Some(session_driver) = SessionDriver::parse(&driver_raw) else {
+            eprintln!(
                     "❌ SESSION_DRIVER='{driver_raw}' 는 지원하지 않습니다. (memory | database | redis | file; mysql 도 database 로 받음)"
                 );
-                std::process::exit(1);
-            };
+            std::process::exit(1);
+        };
 
-            // 기본값 memory: 설정이 없어도 부팅이 실패하지 않는다
-            let cache_raw = env("CACHE_DRIVER", "memory");
-            let Some(cache_driver) = CacheDriver::parse(&cache_raw) else {
-                eprintln!("❌ CACHE_DRIVER='{cache_raw}' 는 지원하지 않습니다. (memory | redis)");
-                std::process::exit(1);
-            };
-            let redis_url = env("REDIS_URL", "redis://127.0.0.1:6379");
+        // 기본값 memory: 설정이 없어도 부팅이 실패하지 않는다
+        let cache_raw = env("CACHE_DRIVER", "memory");
+        let Some(cache_driver) = CacheDriver::parse(&cache_raw) else {
+            eprintln!("❌ CACHE_DRIVER='{cache_raw}' 는 지원하지 않습니다. (memory | redis)");
+            std::process::exit(1);
+        };
+        let redis_url = env("REDIS_URL", "redis://127.0.0.1:6379");
 
-            let cors_origins = crate::cors::parse_origins(&env("CORS_ORIGINS", ""));
-            let cors_credentials = env_bool("CORS_CREDENTIALS", false);
-            let cors_max_age_secs = env_num("CORS_MAX_AGE_SECS", 600);
-            if let Err(msg) = crate::cors::build_cors_layer(
-                &cors_origins,
-                cors_credentials,
-                cors_max_age_secs,
-            ) {
-                eprintln!("❌ {msg}");
-                std::process::exit(1);
-            }
+        let cors_origins = crate::cors::parse_origins(&env("CORS_ORIGINS", ""));
+        let cors_credentials = env_bool("CORS_CREDENTIALS", false);
+        let cors_max_age_secs = env_num("CORS_MAX_AGE_SECS", 600);
+        if let Err(msg) =
+            crate::cors::build_cors_layer(&cors_origins, cors_credentials, cors_max_age_secs)
+        {
+            eprintln!("❌ {msg}");
+            std::process::exit(1);
+        }
 
-            let session_secure = env_bool("SESSION_SECURE", !is_dev);
-            let same_site_raw = env("SESSION_SAME_SITE", "strict");
-            let session_same_site_lax = match same_site_raw.trim().to_ascii_lowercase().as_str() {
-                "strict" => false,
-                "lax" => true,
-                _ => {
-                    eprintln!("❌ SESSION_SAME_SITE='{same_site_raw}' 는 지원하지 않습니다. (strict | lax)");
-                    std::process::exit(1);
-                }
-            };
-            let security_headers = env_bool("SECURITY_HEADERS", true);
-            let security_frame_options = env("SECURITY_FRAME_OPTIONS", "DENY");
-            let security_hsts_max_age_secs = env_num(
-                "SECURITY_HSTS_MAX_AGE_SECS",
-                if !is_dev && session_secure { 31_536_000 } else { 0 },
-            );
-            let security_csp = env("SECURITY_CSP", "");
-            let security_csp_report_only = env_bool("SECURITY_CSP_REPORT_ONLY", true);
-            if let Err(msg) = crate::security_headers::SecurityHeaders::build(
-                &crate::security_headers::SecurityHeadersSettings {
-                    enabled: security_headers,
-                    frame_options: security_frame_options.clone(),
-                    hsts_max_age_secs: security_hsts_max_age_secs,
-                    csp: security_csp.clone(),
-                    csp_report_only: security_csp_report_only,
-                },
-            ) {
-                eprintln!("❌ {msg}");
+        let session_secure = env_bool("SESSION_SECURE", !is_dev);
+        let same_site_raw = env("SESSION_SAME_SITE", "strict");
+        let session_same_site_lax = match same_site_raw.trim().to_ascii_lowercase().as_str() {
+            "strict" => false,
+            "lax" => true,
+            _ => {
+                eprintln!(
+                    "❌ SESSION_SAME_SITE='{same_site_raw}' 는 지원하지 않습니다. (strict | lax)"
+                );
                 std::process::exit(1);
             }
+        };
+        let security_headers = env_bool("SECURITY_HEADERS", true);
+        let security_frame_options = env("SECURITY_FRAME_OPTIONS", "DENY");
+        let security_hsts_max_age_secs = env_num(
+            "SECURITY_HSTS_MAX_AGE_SECS",
+            if !is_dev && session_secure {
+                31_536_000
+            } else {
+                0
+            },
+        );
+        let security_csp = env("SECURITY_CSP", "");
+        let security_csp_report_only = env_bool("SECURITY_CSP_REPORT_ONLY", true);
+        if let Err(msg) = crate::security_headers::SecurityHeaders::build(
+            &crate::security_headers::SecurityHeadersSettings {
+                enabled: security_headers,
+                frame_options: security_frame_options.clone(),
+                hsts_max_age_secs: security_hsts_max_age_secs,
+                csp: security_csp.clone(),
+                csp_report_only: security_csp_report_only,
+            },
+        ) {
+            eprintln!("❌ {msg}");
+            std::process::exit(1);
+        }
 
-            Self {
-                app_name: env("APP_NAME", "AILeno App"),
-                app_locale: env("APP_LOCALE", "ko"),
-                app_host: env("APP_HOST", "127.0.0.1"),
-                app_port: env_num("APP_PORT", 3000),
-                view_dir: env("VIEW_DIR", "views"),
-                database_url: env("DATABASE_URL", ""),
-                db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
-                auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
-                session_driver,
-                session_file_path: env("SESSION_FILE_PATH", "storage/sessions"),
-                session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
-                session_secure,
-                session_same_site_lax,
-                security_headers,
-                security_frame_options,
-                security_hsts_max_age_secs,
-                security_csp,
-                security_csp_report_only,
-                cache_driver,
-                redis_url,
-                cache_prefix: env("CACHE_PREFIX", "aileno:"),
-                rate_limit_enabled: env_bool("RATE_LIMIT_ENABLED", true),
-                rate_limit_max: env_num("RATE_LIMIT_MAX", 120),
-                rate_limit_window_secs: env_num("RATE_LIMIT_WINDOW_SECS", 60),
-                rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", is_dev),
-                login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
-                login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
-                trust_proxy,
-                force_https,
-                force_https_hosts,
-                cors_origins,
-                cors_credentials,
-                cors_max_age_secs,
-                max_body_mb: env_num("MAX_BODY_MB", 20),
-                shutdown_timeout_secs: env_num("SHUTDOWN_TIMEOUT_SECS", 10),
-                jwt_secret,
-                jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),
-                jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
-                app_env,
-            }
-        })
+        Self {
+            app_name: env("APP_NAME", "AILeno App"),
+            app_locale: env("APP_LOCALE", "ko"),
+            app_host: env("APP_HOST", "127.0.0.1"),
+            app_port: env_num("APP_PORT", 3000),
+            view_dir: env("VIEW_DIR", "views"),
+            database_url: env("DATABASE_URL", ""),
+            db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
+            auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
+            session_driver,
+            session_file_path: env("SESSION_FILE_PATH", "storage/sessions"),
+            session_lifetime_hours: env_num("SESSION_LIFETIME_HOURS", 2),
+            session_secure,
+            session_same_site_lax,
+            security_headers,
+            security_frame_options,
+            security_hsts_max_age_secs,
+            security_csp,
+            security_csp_report_only,
+            cache_driver,
+            redis_url,
+            cache_prefix: env("CACHE_PREFIX", "aileno:"),
+            rate_limit_enabled: env_bool("RATE_LIMIT_ENABLED", true),
+            rate_limit_max: env_num("RATE_LIMIT_MAX", 120),
+            rate_limit_window_secs: env_num("RATE_LIMIT_WINDOW_SECS", 60),
+            rate_limit_fail_open: env_bool("RATE_LIMIT_FAIL_OPEN", is_dev),
+            login_max_attempts: env_num("LOGIN_MAX_ATTEMPTS", 5),
+            login_attempt_window_secs: env_num("LOGIN_ATTEMPT_WINDOW_SECS", 900),
+            trust_proxy,
+            force_https,
+            force_https_hosts,
+            cors_origins,
+            cors_credentials,
+            cors_max_age_secs,
+            max_body_mb: env_num("MAX_BODY_MB", 20),
+            shutdown_timeout_secs: env_num("SHUTDOWN_TIMEOUT_SECS", 10),
+            jwt_secret,
+            jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),
+            jwt_expire_hours: env_num("JWT_EXPIRE_HOURS", 24),
+            app_env,
+        }
     }
 
     pub fn get() -> &'static Self {

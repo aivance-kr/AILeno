@@ -40,6 +40,8 @@ redis = { version = "1.8.3", default-features = false, features = ["tokio-comp",
 tower-http = { version = "0.5", features = ["catch-panic", "cors"] }
 regex = "1"
 infer = "0.22"
+# `testing` feature 전용: 라우터를 포트 없이 호출한다(`oneshot`)
+tower = { version = "0.5", features = ["util"], optional = true }
 
 [features]
 # DB 백엔드는 정확히 하나를 고른다. MariaDB 는 `mysql` 을 쓴다.
@@ -48,6 +50,13 @@ default = ["mysql"]
 # TLS feature 를 켜지 않으므로 DB 연결은 항상 이 경로를 탄다.
 mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 postgres = ["sqlx/postgres"]
+# SQLite 라이브러리(libsqlite3-sys)를 함께 빌드해 넣으므로 C 컴파일러가 필요하다.
+sqlite = ["sqlx/sqlite"]
+# 앱 테스트용 `aileno::testing`. 앱의 [dev-dependencies] 에서만 켠다.
+testing = ["dep:tower"]
+
+[package.metadata.docs.rs]
+features = ["testing"]
 
 [dev-dependencies]
 base64 = "0.22"

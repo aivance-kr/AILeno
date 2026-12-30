@@ -2,6 +2,13 @@
 
 `.env`는 커밋하지 않고 `.env.example`만 커밋합니다. 코드에서는 `AppConfig::get()` 또는 `env("KEY", "기본값")`으로 읽습니다.
 
+일부 값만 바꾼 설정이 필요하면(테스트 등) `AppConfig { .. }` 리터럴 대신 `from_env()`로 받아 필드를 바꿉니다. 전역 설정은 바뀌지 않으므로, `AppConfig::get()`을 읽는 기능(JWT·로그인 제한 등)에는 적용되지 않고 이 값을 넘긴 함수에만 적용됩니다.
+
+```rust
+let mut config = AppConfig::from_env();
+config.db_max_connections = 1;
+```
+
 ## 애플리케이션
 
 | 키 | 기본값 | 설명 |
@@ -13,13 +20,13 @@
 | `APP_PORT` | 3000 | 바인딩 포트 |
 | `VIEW_DIR` | views | 개발 모드 템플릿 경로 (운영은 바이너리 내장) |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
-| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청을 기다리는 최대 시간(초) |
+| `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청과 실행 중인 큐 작업·크론을 기다리는 최대 시간(초). 컨테이너·systemd 의 강제 종료 시간은 이보다 3초 이상 길게 둔다 |
 
 ## 데이터베이스
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`. 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
+| `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`, SQLite 빌드는 `sqlite://storage/app.db`(실행 폴더 기준. 절대 경로는 `sqlite:///var/lib/app/app.db`) 또는 `sqlite::memory:`(재시작하면 사라짐, 연결 1개). 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
 | `AUTO_MIGRATE` | production만 true | 부팅 시 마이그레이션 자동 적용 |
 | `TEST_DATABASE_URL` | - | 통합 테스트 DB. 이름이 `_test`로 끝나야 하며 없으면 DB 테스트는 건너뜀 |

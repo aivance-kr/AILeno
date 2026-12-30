@@ -1,5 +1,7 @@
 [alias]
 spark = "run --"
+# SQLite 빌드로 실행한다(DB 서버 불필요). DATABASE_URL 도 sqlite:// 여야 한다
+spark-sqlite = "run --no-default-features --features sqlite --"
 
 # 비공개 git 의존성(ainex-core)은 git 의 자격 증명(gh, SSH 등)으로 받는다
 [net]

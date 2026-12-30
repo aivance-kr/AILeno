@@ -58,7 +58,7 @@ CI4의 폴더 구조·Model·Filter·Validation·spark CLI 감성을 그대로 �
 | 영역 | 내용 |
 |------|------|
 | 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션·경로 파라미터·응답 처리 |
-| DB | SQLx 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 (MySQL 8 · MariaDB 10.6+ · PostgreSQL) |
+| DB | SQLx 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 (SQLite · MySQL 8 · MariaDB 10.6+ · PostgreSQL) |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
 | 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝, rate limit |
 | 세션 | `SESSION_DRIVER=database\|redis\|file\|memory` (기본: DB 저장, 재시작 후에도 유지) |
@@ -105,17 +105,15 @@ aileno 는 라이브러리 crate 이지만, 뷰·정적 파일·마이그레이�
 
 ```bash
 git clone https://github.com/aivance-kr/AILeno.git && cd AILeno/apps/aileno
-cp .env.example .env            # DATABASE_URL 등 수정
+cp .env.example .env                   # 기본값은 SQLite (DB 서버 불필요)
 
-# DB가 없다면
-docker run -d --name aileno-mysql -e MYSQL_ROOT_PASSWORD=password \
-  -e MYSQL_DATABASE=aileno -p 3306:3306 mysql:8.0
-
-cargo spark migrate             # 마이그레이션 적용
-cargo spark serve               # http://127.0.0.1:3000
-cargo spark make:auth           # 로그인·회원가입 일괄 생성
-cargo spark make:resource Post  # 모델·CRUD 컨트롤러·뷰·마이그레이션 일괄 생성
+cargo spark-sqlite migrate             # 마이그레이션 적용 (storage/app.db 를 만든다)
+cargo spark-sqlite serve               # http://127.0.0.1:3000
+cargo spark-sqlite make:auth           # 로그인·회원가입 일괄 생성
+cargo spark-sqlite make:resource Post  # 모델·CRUD 컨트롤러·뷰·마이그레이션 일괄 생성
 ```
+
+MySQL·MariaDB 는 `DATABASE_URL` 을 `mysql://…` 로 바꾸고 `cargo spark …` 로 실행합니다. 자세한 내용은 [설치와 첫 실행](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/guide/getting-started.md)을 보세요.
 
 다음은 [게시판 튜토리얼](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/tutorial/board.md)을 따라 해 보세요.
 
@@ -137,27 +135,28 @@ touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
 
 ```toml
 [dependencies]
-aileno = "0.3"
+aileno = { version = "0.4", default-features = false, features = ["sqlite"] }
+# #[tokio::main] 비동기 런타임
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "mysql", "migrate"] }
+# migrate!() 매크로와 모델의 FromRow derive (매크로가 앱에서 sqlx 경로를 직접 찾는다)
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "migrate"] }
+# 뷰에 값을 넘기는 context! 매크로
 minijinja = "2"
+# views/ · public/ 을 바이너리에 내장하는 derive
 rust-embed = "8"
+# 모델·작업의 Serialize/Deserialize derive
 serde = { version = "1", features = ["derive"] }
+# JSON API 를 만들 때 쓰는 json! 매크로와 Value (안 쓰면 빼도 된다)
 serde_json = "1"
+# 모델의 날짜 컬럼 타입 DateTime<Utc>
 chrono = { version = "0.4", features = ["serde"] }
+# 로그 매크로 (info!, error! 등)
 tracing = "0.1"
-# cargo spark make:* 가 만드는 코드가 사용 (버전은 aileno 와 같아야 함)
-argon2 = "0.5"
-async-trait = "0.1"
-axum = "0.7"
 ```
 
-PostgreSQL 을 쓰려면 위의 두 줄을 아래처럼 바꿉니다.
+axum·argon2·async-trait 는 적지 않아도 됩니다. aileno 가 재노출하므로 `crate::framework::axum::…` 처럼 씁니다.
 
-```toml
-aileno = { version = "0.3", default-features = false, features = ["postgres"] }
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "migrate"] }
-```
+`sqlite` feature 는 0.4.0 부터 있습니다. MySQL·MariaDB 를 쓰려면 위의 두 줄에서 `sqlite` 를 `mysql` 로, PostgreSQL 은 `postgres` 로 바꿉니다.
 
 **3. `.cargo/config.toml`**: `cargo spark` 별칭
 
@@ -276,7 +275,7 @@ async fn main() {
 **9. `.env` 와 실행**
 
 ```bash
-echo 'DATABASE_URL=mysql://root:password@127.0.0.1:3306/myapp' > .env   # .env 는 커밋하지 않는다
+echo 'DATABASE_URL=sqlite://storage/app.db' > .env   # .env 와 storage/ 는 커밋하지 않는다
 cargo spark migrate
 cargo spark serve        # http://127.0.0.1:3000
 ```
@@ -308,13 +307,14 @@ AINoto 는 별도 저장소에서 관리하며 `aileno` crate 에 의존합니�
 |---------|------|
 | `mysql` (기본) | MySQL 8 / MariaDB 10.6+ |
 | `postgres` | PostgreSQL. `default-features = false` 와 함께 사용 |
+| `sqlite` | SQLite(서버 불필요, C 컴파일러 필요). `default-features = false` 와 함께 사용. 쓰기는 한 번에 하나씩 실행된다 |
 
 DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다.
 
 ## 요구사항
 
 - Rust 1.94 이상 (edition 2021)
-- MySQL 8 / MariaDB 10.6+ / PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
+- SQLite / MySQL 8 / MariaDB 10.6+ / PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
 - (선택) Redis — 운영 환경의 캐시·rate limit·세션 공유에 권장
 
 ## 상태

@@ -10,7 +10,7 @@
 | 언어 | Rust stable, edition 2021 | |
 | HTTP | axum 0.7 (+`multipart`, `ws`) | tower 0.5 기반 |
 | 런타임 | tokio (full) | |
-| DB | sqlx 0.9, MySQL·PostgreSQL, `migrate` | 컴파일 타임 쿼리 매크로 미사용(DB 없이 빌드) |
+| DB | sqlx 0.9, MySQL·PostgreSQL·SQLite, `migrate` | 컴파일 타임 쿼리 매크로 미사용(DB 없이 빌드) |
 | 템플릿 | minijinja 2 (`loader`) | |
 | 세션 | tower-sessions 0.13 `MemoryStore` | 영속화 과제(§11) |
 | 인증 | jsonwebtoken 12(HS256, `rust_crypto` 백엔드), argon2 0.5 | |
@@ -35,14 +35,15 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 
 | 파일 | 책임 |
 |------|------|
-| `config.rs` | `.env` 로드, `AppConfig`(OnceLock), `env/env_bool/env_num`, production 필수값 검증 |
+| `config.rs` | `.env` 로드, `AppConfig`(OnceLock, `#[non_exhaustive]`, 사본은 `from_env()`), `env/env_bool/env_num`, production 필수값 검증 |
 | `core.rs` | `AppError`, `AppSession`, `AppState`, `Ctx`(+`FromRequest`), `Filter`, `App` 빌더 |
 | `db.rs` | `Model` 트레이트, `ModelBuilder`, `Pager`(MiniJinja Object), `MIGRATOR` |
 | `validation.rs` | 파이프 규칙 검증기(ko/en 메시지·필드 라벨·커스텀 규칙·`unique` DB 규칙) |
 | `rate_limit.rs` | `RateLimitFilter`(IP 기준, 캐시 `incr` 고정 윈도우, 429+`Retry-After`), `LoginThrottle`(계정+IP 시도 횟수 원자 카운터, 초과·캐시 오류 시 거부), `client_ip` |
 | `csrf.rs` | `CsrfFilter`, `CsrfPending`, 토큰 헬퍼 |
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, 내용 시그니처 검사(`is_valid_mime`, `detected_mime`), `store()` |
-| `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`), 패닉 → 500 변환 |
+| `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`, 요청·큐 작업·크론 대기), 패닉 → 500 변환 |
+| `helpers/` | 요청 상태가 없는 공용 순수 함수(`number::size_label`, 뷰 필터 `size_label`) |
 | `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
 | `realtime.rs` | `RealtimeHub`(broadcast 채널), SSE 스트림 |
 | `worker.rs` | `Job`, `JobQueue`, `spawn_worker`, `Scheduler` |
