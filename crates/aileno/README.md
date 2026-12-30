@@ -28,6 +28,7 @@ pub async fn index(ctx: Ctx) -> AppResult {
 | [배포 가이드](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/deployment.md) | 릴리즈 빌드, 환경변수, 프록시, 다중 인스턴스 |
 | [실전 예제: AINoto](https://github.com/aivance-kr/AINoto) | aileno 로 만든 게시판 엔진 전체 소스 |
 | [CI4와 성능 비교](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/benchmark-ci4.md) | 같은 게시판 API의 처리량·지연 측정 |
+| [AI 코딩 가이드 (CLAUDE.md)](https://github.com/aivance-kr/AILeno/blob/main/CLAUDE.md) | CI-Rust Web Framework Development Manual (AI Coding Guide): AI 코딩 도구용 개발 규칙·폴더 구조·`cargo spark` 명령 |
 | [Rust API 문서 (docs.rs)](https://docs.rs/aileno) | 타입·함수 시그니처 |
 | [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md) | 버전 정책과 변경 내역 |
 
