@@ -48,7 +48,7 @@ paths:
   - `ctx.session.regenerate().await?;` (new session ID — **must be called right after successful login, before storing `user_id`**, to prevent session fixation; included in `make:auth`)
   - `ctx.session.destroy().await;` (destroy the session on logout)
   - Idle expiry: a session is saved only when it changes; read-only web requests refresh the expiry at most once every 60 seconds.
-  - Store: `SESSION_DRIVER=database` (default, any DB; old name `mysql` accepted; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes), `redis` (uses `REDIS_URL`, shared across instances), `file` (`SESSION_FILE_PATH`, default `storage/sessions`; single server only) or `memory` (no DB, reset on restart, single instance only)
+  - Store: `SESSION_DRIVER=database` (default, any DB; old name `mysql` accepted; `sessions` table auto-created at boot, logins survive restarts, expired sessions purged every 10 minutes), `redis` (needs the `redis` cargo feature; uses `REDIS_URL`, shared across instances), `file` (`SESSION_FILE_PATH`, default `storage/sessions`; single server only) or `memory` (no DB, reset on restart, single instance only)
   - `ctx.session.set_flashdata("success", "저장되었습니다.").await?;` (disappears after the next request)
 - **Responses (`AppResult`):**
   - Render HTML view: `ctx.view("board/index.html", minijinja::context! { posts, title => "목록" })`
@@ -59,7 +59,7 @@ paths:
 - **Realtime push and async queue:**
   - SSE broadcast: `ctx.broadcast("notice_created", "새 공지가 등록되었습니다.");`
   - Dispatch a background job: `ctx.dispatch(SendEmailJob { to, subject }).await;`
-- **Cache (`ctx.cache`):** values are JSON-serialized. `CACHE_DRIVER=memory|redis` (default memory; redis uses `REDIS_URL`).
+- **Cache (`ctx.cache`):** values are JSON-serialized. `CACHE_DRIVER=memory|redis` (default memory; redis uses `REDIS_URL` and needs the `redis` cargo feature: without it a `redis` driver refuses to boot, no fallback).
   - Read-through: `let v: T = ctx.cache.remember("posts:list", 300, || async { Ok::<_, AppError>(...) }).await?;` (TTL in seconds, 0 = no expiry)
   - Direct: `ctx.cache.get::<T>(k)` / `set(k, &v, ttl)` / `forget(k)` (invalidate related keys on writes)
   - Atomic counter: `ctx.cache.incr(k, 1, ttl).await?` (TTL applies only when the key is first created)

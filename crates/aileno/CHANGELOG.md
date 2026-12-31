@@ -12,6 +12,11 @@
   - enum `AppError`, `DbValue`, `SessionDriver`, `CacheDriver`, `Locale`: 변형을 모두 나열한 `match` 에는 `_ => ..` 가지를 더한다. `AppError::Status(..)` 처럼 값을 만드는 코드와 `==` 비교는 그대로 된다.
   - struct `CacheError`, `RouteInfo`, `RealtimeMessage`, `TestResponse`: 앱에서 직접 만들 수 없다. 프레임워크가 돌려준 값의 필드 읽기는 그대로 된다. 구조 분해에는 `..` 를 더한다 (`RealtimeMessage { event, data, .. }`, `CacheError(msg, ..)`).
   - `CacheError` 를 직접 만들어 돌려주던 코드는 `AppError::msg("..")` 를 쓴다.
+- **Redis 드라이버가 `redis` feature 뒤로 옮겨졌고 기본으로 꺼져 있다.** Redis 를 쓰지 않는 앱의 빌드가 가벼워진다. (#354)
+  - `.env` 의 `CACHE_DRIVER` 나 `SESSION_DRIVER` 가 `redis` 인 앱은 feature 를 켠다: `aileno = { version = "0.5", features = ["redis"] }`. DB 백엔드를 고르는 앱은 `default-features = false, features = ["postgres", "redis"]` 처럼 함께 적는다.
+  - 켜지 않고 드라이버를 `redis` 로 두면 다른 저장소로 대체하지 않고 서버가 시작되지 않는다. 배포 전에 운영 `.env` 를 확인한다.
+  - `cache::RedisCache`, `session_redis::RedisSessionStore` 를 직접 쓰는 코드도 feature 가 필요하다.
+  - AINoto: 코드에서 두 타입을 쓰지 않고 `.env.example` 기본값도 `database`·`memory` 다. 다만 Redis 를 설정으로 고를 수 있게 안내하고 CI 에서 Redis 테스트를 돌리므로, 0.5 로 올릴 때 `redis` 를 켜야 지금 동작이 그대로 유지된다.
 
 ## [0.4.0] - 2026-12-30
 

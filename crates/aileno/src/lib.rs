@@ -39,6 +39,7 @@ pub mod resources;
 pub mod security_headers;
 mod server;
 pub mod session_file;
+#[cfg(feature = "redis")]
 pub mod session_redis;
 pub mod session_store;
 pub mod theme;

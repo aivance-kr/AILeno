@@ -64,7 +64,8 @@ fn resolve_jwt_secret(app_env: Option<&str>, secret: Option<&str>) -> Result<Str
     }
 }
 
-/// 세션 저장소 종류 (`SESSION_DRIVER=memory|database|redis|file` (`mysql` 은 `database` 의 옛 이름))
+/// 세션 저장소 종류 (`SESSION_DRIVER=memory|database|redis|file` (`mysql` 은 `database` 의 옛 이름)).
+/// `redis` 는 `redis` feature 가 필요하다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SessionDriver {
@@ -87,7 +88,13 @@ impl SessionDriver {
     }
 }
 
-/// 캐시 저장소 종류 (`CACHE_DRIVER=memory|redis`)
+/// `redis` feature 없이 빌드했는데 드라이버가 redis 일 때의 안내.
+/// 조용히 다른 저장소로 바꾸면 인스턴스 간 공유가 깨지므로 부팅을 거부한다.
+#[cfg(not(feature = "redis"))]
+pub(crate) const REDIS_FEATURE_OFF: &str = "이 빌드에는 Redis 지원이 없습니다. \
+    Cargo.toml 의 aileno 의존성에 features = [\"redis\"] 를 추가해 다시 빌드하세요.";
+
+/// 캐시 저장소 종류 (`CACHE_DRIVER=memory|redis`). `redis` 는 `redis` feature 가 필요하다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CacheDriver {

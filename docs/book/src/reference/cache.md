@@ -1,6 +1,13 @@
 # 캐시
 
 값은 JSON으로 직렬화됩니다. `CACHE_DRIVER=memory|redis`(기본 memory, redis는 `REDIS_URL`).
+
+Redis 드라이버는 `redis` feature 로 빌드해야 합니다. 없이 빌드하고 `CACHE_DRIVER=redis` 로 두면 메모리로 대체하지 않고 서버가 시작되지 않습니다.
+
+```toml
+aileno = { version = "0.5", features = ["redis"] }
+```
+
 메모리 드라이버는 10,000개 상한을 넘으면 오래된 항목을 퇴출합니다.
 
 ```rust

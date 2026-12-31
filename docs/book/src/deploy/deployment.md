@@ -125,7 +125,7 @@ mdbook build docs/book -d "$PWD/public/docs"
 |------|------|------|
 | 세션 | DB 저장(기본) | 그대로 공유됨 |
 | 큐 · 크론 락 | DB(`queue_jobs`, `cron_locks`) | 그대로 공유됨. Job은 멱등하게 |
-| 캐시 · rate limit · 로그인 잠금 · JWT 폐기 | 기본 `memory`(프로세스 단위) | **`CACHE_DRIVER=redis` + `REDIS_URL`** |
+| 캐시 · rate limit · 로그인 잠금 · JWT 폐기 | 기본 `memory`(프로세스 단위) | **`redis` feature 로 빌드 + `CACHE_DRIVER=redis` + `REDIS_URL`** |
 | SSE/WebSocket 브로드캐스트 | 프로세스 내부 채널 | 인스턴스 간 전파 안 됨 |
 
 `sessions`, `queue_jobs`, `cron_locks` 테이블은 부팅 시 자동 생성됩니다.

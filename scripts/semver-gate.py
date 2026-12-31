@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parent.parent
 APPROVED = ROOT / "crates/aileno/semver-approved.txt"
 # DB 백엔드 feature 는 서로 배타적이라 도구 기본값(모든 feature)을 쓸 수 없다.
 FEATURES = "mysql,testing"
+# 기준 버전(0.4.0)에 없는 feature 는 현재 쪽에만 켠다. 그래야 RedisCache 등이 계속 비교된다.
+# 기준 버전을 0.5.0 으로 올리면 FEATURES 로 옮긴다.
+CURRENT_ONLY_FEATURES = "redis"
 EXIT_BREAKING = 100  # 이 밖의 0 아닌 종료 코드는 도구·빌드 오류다
 
 
@@ -81,7 +84,7 @@ def main():
     run = subprocess.run(
         ["cargo", "semver-checks", "-p", "aileno", "--baseline-version", baseline,
          "--release-type", "minor", "--only-explicit-features", "--features", FEATURES,
-         "--color", "never"],
+         "--current-features", CURRENT_ONLY_FEATURES, "--color", "never"],
         cwd=ROOT, stdout=subprocess.PIPE, text=True,
     )
     print(run.stdout)
