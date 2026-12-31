@@ -4,13 +4,14 @@
 //! (미설정이면 DB가 필요한 테스트는 건너뛰고, CI에서는 실패로 처리한다.)
 //! 템플릿은 디버그 빌드의 디스크 로더를 쓰므로 이 모듈은 디버그 프로파일 전용이다.
 
+#[cfg(feature = "jwt")]
+use crate::jwt::{create_jwt, JwtAuthFilter};
 use crate::{
     config::AppConfig,
     core::{App, AppError, AppResult, AppSession, Ctx, Filter},
     csrf::CsrfFilter,
     db::{rollback_latest, Model},
     db_value::DbValue,
-    jwt::{create_jwt, JwtAuthFilter},
     rate_limit::LoginThrottle,
     testing::{test_db, FilePart, TestClient, TestDb},
 };
@@ -19,9 +20,11 @@ use argon2::{
     Argon2,
 };
 use async_trait::async_trait;
+#[cfg(feature = "jwt")]
+use axum::http::Method;
 use axum::{
     extract::Request,
-    http::{Method, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Redirect, Response},
 };
 use minijinja::context;
@@ -267,10 +270,12 @@ async fn cache_invalidate(ctx: Ctx) -> AppResult {
     ctx.json(json!({ "ok": true }))
 }
 
+#[cfg(feature = "jwt")]
 async fn api_me(ctx: Ctx) -> AppResult {
     ctx.api_ok(json!({ "id": ctx.auth_id() }), "ok")
 }
 
+#[cfg(feature = "jwt")]
 async fn api_echo(ctx: Ctx) -> AppResult {
     ctx.api_ok(ctx.json_body.clone(), "echo")
 }
@@ -330,10 +335,11 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/cache-forget", cache_invalidate)
         .group("/dashboard", &[AuthFilter::boxed()], |g| {
             g.get("/", dashboard)
-        })
-        .group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
-            g.get("/me", api_me).post("/echo", api_echo)
         });
+    #[cfg(feature = "jwt")]
+    let app = app.group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
+        g.get("/me", api_me).post("/echo", api_echo)
+    });
 
     let client = TestClient::new(app.into_router()).csrf_source("/form");
     Some(TestApp {
@@ -831,6 +837,7 @@ async fn pagination_renders_links_and_slices_rows() {
 
 // ───────────────────────────── JWT API ─────────────────────────────
 
+#[cfg(feature = "jwt")]
 #[tokio::test]
 async fn jwt_protected_api_requires_valid_bearer() {
     let mut app = app!();
@@ -852,6 +859,7 @@ async fn jwt_protected_api_requires_valid_bearer() {
     assert_eq!(res.json()["data"]["id"], 42);
 }
 
+#[cfg(feature = "jwt")]
 #[tokio::test]
 async fn api_routes_skip_session_csrf() {
     let mut app = app!();

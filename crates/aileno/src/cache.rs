@@ -41,7 +41,7 @@ impl From<redis::RedisError> for CacheError {
 
 /// 캐시 백엔드. 구현체는 키 단위 TTL을 지원해야 한다.
 #[async_trait]
-pub trait CacheStore: Send + Sync + 'static {
+pub(crate) trait CacheStore: Send + Sync + 'static {
     async fn get(&self, key: &str) -> Result<Option<String>, CacheError>;
     /// `ttl`이 `None`이면 만료 없음
     async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> Result<(), CacheError>;
@@ -55,7 +55,7 @@ pub trait CacheStore: Send + Sync + 'static {
 
 /// 프로세스 내 캐시. 재시작 시 초기화되고 인스턴스 간 공유되지 않는다.
 #[derive(Default)]
-pub struct MemoryCache {
+pub(crate) struct MemoryCache {
     entries: Mutex<Entries>,
 }
 
@@ -155,7 +155,7 @@ impl CacheStore for MemoryCache {
 
 /// Redis 캐시. 다중 인스턴스 간 공유된다. 모든 키에 `prefix`를 붙인다.
 #[cfg(feature = "redis")]
-pub struct RedisCache {
+pub(crate) struct RedisCache {
     conn: redis::aio::ConnectionManager,
     prefix: String,
 }
@@ -243,7 +243,7 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn new(store: impl CacheStore) -> Self {
+    pub(crate) fn new(store: impl CacheStore) -> Self {
         Self {
             store: Arc::new(store),
         }

@@ -31,7 +31,7 @@ chrono = { version = "0.4", features = ["serde"] }
 time = "0.3"
 argon2 = "0.5"
 async-trait = "0.1"
-jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", optional = true, features = ["rust_crypto"] }
 cron = "0.12"
 mime_guess = "2"
 tracing = "0.1"
@@ -56,9 +56,11 @@ sqlite = ["sqlx/sqlite"]
 testing = ["dep:tower"]
 # Redis 캐시·세션 드라이버(CACHE_DRIVER=redis, SESSION_DRIVER=redis). 끄면 해당 설정으로 부팅할 수 없다.
 redis = ["dep:redis"]
+# JWT 인증(`aileno::jwt`, `Ctx::jwt_user`·`revoke_jwt`)
+jwt = ["dep:jsonwebtoken"]
 
 [package.metadata.docs.rs]
-features = ["testing"]
+features = ["testing", "jwt"]
 
 [dev-dependencies]
 base64 = "0.22"

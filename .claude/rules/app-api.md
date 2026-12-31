@@ -119,13 +119,14 @@ paths:
 - **Wasm widget** (`aileno_wasm::WasmWidgets`): runs an `http-filter` plugin as a screen fragment: `render(file, sha256, slot)` calls it with a virtual `GET /_widget/<slot>` and reads the `respond` 200 body (max 64KB). Use a directory separate from filters. The hash must match the stored one, and the caller **must sanitize** the HTML (AINoto: `services/plugin.rs`, `/admin/plugins`).
 
 ### ⑤ Error handling (`AppError`)
-- With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
+- With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `argon2`, session and (with the `jwt` feature) `jsonwebtoken` errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
 - Set a status code: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`; construct directly: `AppError::msg("..")`, `AppError::Status(code, msg)`. `AppError` and `DbValue` are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
 - A panic in a handler or filter becomes a logged 500 (message shown only in development) and session changes from that request are not saved. Do not rely on it: return `AppError` instead.
 - `ctx.validate_or_back(..).await?` returns early with a **redirect to the previous page** on failure (errors and old input are flashed → `errors.field`, `old('field')`).
 
 ### ⑥ REST API and JWT
 - Responses: `ctx.api_ok(data, msg)` (200), `api_created` (201), `api_fail(StatusCode, msg)`, `api_validation_errors(map)` (422).
+- JWT needs the `jwt` cargo feature (default off): `aileno = { .., features = ["jwt"] }`. Without it `aileno::jwt`, `ctx.jwt_user` and `ctx.revoke_jwt` do not exist and `ctx.auth_id()` is always `None`.
 - Auth: inside a `JwtAuthFilter::boxed()` group, `ctx.auth_id()` -> `Option<i64>`. Issue tokens with `create_jwt(user_id, email)?` (HS256 only, expiry `JWT_EXPIRE_HOURS`, unique `jti` per token). To revoke tokens on logout or theft, use `JwtAuthFilter::with_revocation(app.cache_handle())` on the group and call `ctx.revoke_jwt().await?` in the logout action (`boxed()` does not check the revocation list; use `CACHE_DRIVER=redis` in production). With the revocation filter, old tokens without `jti` are rejected (re-login needed). Unless `APP_ENV` is development/dev/local/test, `JWT_SECRET` must be at least 32 bytes and not a published example value, or startup is refused (both unset: random per-process key).
 - Paths under `/api` are stateless: no session, CSRF or flash.
 
@@ -139,7 +140,7 @@ paths:
 - Builder: `where_eq` `where_eq_ci` `where_ne` `where_gt` `where_lt` `where_like`, `order_by(col, "ASC"|"DESC")`, `limit(n)`, `offset(n)`; terminals: `get` `first` `count` `paginate(&ctx, per_page)`.
 - `Model` provides `all`, `find`, `insert`, `update`, `delete`. `insert`/`update`/`where_eq/ne/gt/lt` take typed values (`Into<DbValue>`: strings, integers, `bool`, floats, `DateTime<Utc>`, `Option<T>`; `None` is SQL `NULL`). One slice holds **one type**; to mix types wrap each as `DbValue`: `&[("qty", 5.into()), ("label", "a".into())]` (`use crate::framework::db_value::DbValue;`). Bind a value of the column's type, not its string form.
 - Name DB types with the aliases `crate::framework::db::{Db, DbPool, DbRow}`, not `sqlx::MySql*`/`sqlx::Pg*`.
-- **DB backends** (cargo feature `mysql` default, `postgres` or `sqlite`): write raw SQL with `?` placeholders and run it with `crate::framework::dialect::query(..)` / `query_as::<T>(..)` / `query_scalar::<T>(..)` (converted to `$n` on PostgreSQL; `dialect::sql(..)` returns just the converted string). Since sqlx 0.9 these take `impl SqlSafeStr`: pass a string literal, or wrap a built string in `sqlx::AssertSqlSafe(..)` only when every interpolated piece is a constant or validated identifier — values always go through `.bind()`; use `dialect` helpers (`EPOCH_NOW`, `insert_ignore`, `quote_ident`, `utc_ago("?", "DAY")`/`utc_after`) instead of DB-only syntax. Start a transaction that reads and then writes with `dialect::begin_write(&ctx.db)`, not `ctx.db.begin()` (on SQLite the latter can fail with `database is locked`). Case-insensitive equality (emails, tags): `where_eq_ci(col, val)`. PostgreSQL has no unsigned integers (use `i64`/`i32` in models) and needs `TIMESTAMPTZ` for `DateTime<Utc>` fields; `Model::insert` returns the new id on all. SQLite: `where_eq_ci`/`LIKE` ignore case for ASCII only, `interval()` does not exist (use `utc_ago`/`utc_after`), and raw SQL must bind `DateTime<Utc>` as `.naive_utc()` (the builder converts it).
+- **DB backends** (cargo feature `mysql` default, `postgres` or `sqlite`): write raw SQL with `?` placeholders and run it with `crate::framework::dialect::query(..)` / `query_as::<T>(..)` / `query_scalar::<T>(..)` (converted to `$n` on PostgreSQL; `dialect::sql(..)` returns just the converted string). Since sqlx 0.9 these take `impl SqlSafeStr`: pass a string literal, or wrap a built string in `sqlx::AssertSqlSafe(..)` only when every interpolated piece is a constant or validated identifier — values always go through `.bind()`; use `dialect` helpers (`insert_ignore`, `quote_ident`, `utc_ago("?", "DAY")`/`utc_after`) instead of DB-only syntax. Start a transaction that reads and then writes with `dialect::begin_write(&ctx.db)`, not `ctx.db.begin()` (on SQLite the latter can fail with `database is locked`). Case-insensitive equality (emails, tags): `where_eq_ci(col, val)`. PostgreSQL has no unsigned integers (use `i64`/`i32` in models) and needs `TIMESTAMPTZ` for `DateTime<Utc>` fields; `Model::insert` returns the new id on all. SQLite: `where_eq_ci`/`LIKE` ignore case for ASCII only, and raw SQL must bind `DateTime<Utc>` as `.naive_utc()` (the builder converts it).
 - Models need `Serialize` + `FromRow` derives. Map `TIMESTAMP` columns to `chrono::DateTime<chrono::Utc>` (do not use `NaiveDateTime`). Put `#[serde(skip_serializing)]` on password hash fields.
 - Files using model methods (`find`, `insert` …) must `use crate::framework::db::Model;`.
 
@@ -210,7 +211,7 @@ pub async fn show(ctx: Ctx) -> AppResult {
 
 ### Example 2: router and filter binding (`src/main.rs`)
 ```rust
-use framework::{core::Filter, csrf::CsrfFilter, jwt::JwtAuthFilter};
+use framework::{core::Filter, csrf::CsrfFilter, jwt::JwtAuthFilter}; // jwt 는 `jwt` feature 필요
 use app::filters::auth::AuthFilter;
 
 // body of `fn routes(app: App, config: &AppConfig) -> App`; `main` calls `.run(..)` on the result
@@ -241,9 +242,9 @@ The framework crate does not embed `views/`, `public/` or `migrations/`; each ap
 Themes swap templates and static assets at runtime without a restart. The overlay is process-global state; with no overlay the template lookup is unchanged.
 
 - `aileno::theme::ThemeOverlay { views_dir: Option<PathBuf>, embedded_prefix: Option<String>, asset_base: String, rev: String }`: where to look first (disk dir, then embedded views under `embedded_prefix`) the URL base for `theme_asset()`, and a content revision `rev` (uploaded theme: first 16 chars of its hash; builtin: empty). `rev` takes part in equality, so a same-slug reinstall bumps the generation; `theme_asset()` appends `?v=<rev>` when `rev` is non-empty.
-- `set_overlay(Option<ThemeOverlay>)`: replace/clear the overlay. The generation counter only bumps when the value changes; the template env cache rebuilds when `generation()` changes.
-- `asset_base()` returns `""` when there is no overlay. `overlay_source(name)` returns the overlay source or `None`. Names are normalized first (`.` and empty segments dropped), then `admin/*`, `layouts/admin.html`, absolute paths and `..` are rejected, so admin templates are **never** themed.
-- `is_active()` / `asset_rev()` report overlay state. `Ctx::view` falls back once to an overlay-free env (`AppState::base_jinja_env()`, warn log) when a themed template fails to load or render, so a broken theme never takes the site down.
+- `set_overlay(Option<ThemeOverlay>)`: replace/clear the overlay. The generation counter only bumps when the value changes; the template env cache rebuilds when it changes.
+- `set_overlay` and `ThemeOverlay` are the only public items; the rest of the module is internal. Template names are normalized first (`.` and empty segments dropped), then `admin/*`, `layouts/admin.html`, absolute paths and `..` are rejected, so admin templates are **never** themed.
+- `Ctx::view` falls back once to an overlay-free env (warn log) when a themed template fails to load or render, so a broken theme never takes the site down.
 - Template function `theme_asset("css/style.css")` = `asset_base()` + path (see `.claude/rules/views.md`).
 - App side (AINoto repo): `services::theme` (`validate_zip`, `install`, `activate`, `delete`, `list`, `find`, `apply_active`) keeps one active theme in the `themes` table; `apply_active(&pool)` reads the active row and calls `set_overlay`. Call it once at boot (then `filters::theme_sync::mark_synced()`).
 - `ThemeSyncFilter::with_db(app.db_handle())` is a global filter that re-syncs at most every 5 s (2 s timeout, skips `/public/`, failure only warns) so other instances follow an activation.

@@ -8,15 +8,15 @@ use axum::{
 use uuid::Uuid;
 
 pub const CSRF_SESSION_KEY: &str = "_csrf_token";
-pub const CSRF_FIELD_NAME: &str = "_csrf_token";
-pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
+pub(crate) const CSRF_FIELD_NAME: &str = "_csrf_token";
+pub(crate) const CSRF_HEADER_NAME: &str = "x-csrf-token";
 
 /// 폼 본문(urlencoded/multipart) 검증이 필요한 요청에 붙는 표식.
 /// 본문은 `Ctx` 추출 단계에서 파싱되므로 실제 비교는 거기서 수행한다.
 #[derive(Clone, Debug)]
-pub struct CsrfPending(pub String);
+pub(crate) struct CsrfPending(pub String);
 
-pub async fn get_or_create_csrf_token(session: &AppSession) -> String {
+pub(crate) async fn get_or_create_csrf_token(session: &AppSession) -> String {
     if let Some(token) = session.get::<String>(CSRF_SESSION_KEY).await {
         return token;
     }

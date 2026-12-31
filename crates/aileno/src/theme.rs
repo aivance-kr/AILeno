@@ -26,12 +26,12 @@ pub fn set_overlay(o: Option<ThemeOverlay>) {
     }
 }
 
-pub fn generation() -> u64 {
+pub(crate) fn generation() -> u64 {
     STATE.read().unwrap_or_else(|e| e.into_inner()).0
 }
 
 /// 오버레이가 없으면 `""`.
-pub fn asset_base() -> String {
+pub(crate) fn asset_base() -> String {
     STATE
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -42,12 +42,12 @@ pub fn asset_base() -> String {
 }
 
 /// 오버레이가 설정돼 있는지.
-pub fn is_active() -> bool {
+pub(crate) fn is_active() -> bool {
     STATE.read().unwrap_or_else(|e| e.into_inner()).1.is_some()
 }
 
 /// 오버레이의 `rev`. 없으면 `""`.
-pub fn asset_rev() -> String {
+pub(crate) fn asset_rev() -> String {
     STATE
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -62,7 +62,7 @@ fn excluded(name: &str) -> bool {
 }
 
 /// 오버레이에서 템플릿 소스를 찾는다. 제외 이름·`..`·없는 파일이면 `None`.
-pub fn overlay_source(name: &str) -> Option<String> {
+pub(crate) fn overlay_source(name: &str) -> Option<String> {
     let name = name.replace('\\', "/");
     if name.starts_with('/') || name.split('/').any(|s| s == "..") {
         return None;

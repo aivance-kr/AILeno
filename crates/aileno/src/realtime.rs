@@ -48,7 +48,7 @@ impl RealtimeHub {
     }
 
     /// SSE 스트림. `filter_event`가 있으면 해당 이벤트만 전달한다.
-    pub fn sse_stream(
+    pub(crate) fn sse_stream(
         &self,
         filter_event: Option<String>,
     ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {

@@ -1,4 +1,6 @@
 use crate::db::DbPool;
+#[cfg(feature = "jwt")]
+use crate::jwt::Claims;
 use crate::{
     assets::{configure_jinja_loader, serve_public},
     cache::Cache,
@@ -6,7 +8,6 @@ use crate::{
     cors::{build_cors_layer, ws_origin_allowed},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     force_https::force_https,
-    jwt::Claims,
     observability::{healthz, readyz, request_log},
     rate_limit::client_ip,
     realtime::RealtimeHub,
@@ -122,11 +123,12 @@ app_error_from_display!(
     minijinja::Error,
     std::io::Error,
     serde_json::Error,
-    jsonwebtoken::errors::Error,
     argon2::password_hash::Error,
     tower_sessions::session::Error,
     crate::cache::CacheError,
 );
+#[cfg(feature = "jwt")]
+app_error_from_display!(jsonwebtoken::errors::Error);
 
 impl From<Response> for AppError {
     fn from(r: Response) -> Self {
@@ -254,7 +256,7 @@ static PROD_JINJA_ENV: std::sync::RwLock<Option<(u64, Environment<'static>)>> =
 
 impl AppState {
     /// 개발: 요청마다 디스크 로더 생성(수정 즉시 반영) / 운영: 1회 구성 후 캐시
-    pub fn jinja_env(&self) -> Environment<'static> {
+    pub(crate) fn jinja_env(&self) -> Environment<'static> {
         #[cfg(debug_assertions)]
         {
             let mut env = Environment::new();
@@ -282,7 +284,7 @@ impl AppState {
     }
 
     /// 테마 오버레이를 무시한 기본 환경. 테마 렌더가 실패했을 때 한 번 더 렌더하는 데 쓴다.
-    pub fn base_jinja_env(&self) -> Environment<'static> {
+    pub(crate) fn base_jinja_env(&self) -> Environment<'static> {
         #[cfg(debug_assertions)]
         {
             let mut env = Environment::new();
@@ -321,6 +323,7 @@ pub struct Ctx {
     pub json_body: Option<serde_json::Value>,
     pub files: HashMap<String, Vec<UploadedFile>>,
     pub session: AppSession,
+    #[cfg(feature = "jwt")]
     pub jwt_user: Option<Claims>,
     headers: HeaderMap,
     /// 뷰 렌더링용으로 요청 시작 시 미리 읽어 둔 값 (CSRF 토큰, 플래시, 검증 에러, 이전 입력)
@@ -514,12 +517,17 @@ impl Ctx {
 
     // ── REST API (CI4 APIResponseTrait 감성) ──
 
-    /// JWT 인증된 사용자 ID (`JwtAuthFilter` 통과 시)
+    /// JWT 인증된 사용자 ID (`JwtAuthFilter` 통과 시). `jwt` feature 를 끄면 항상 `None` 이다.
     pub fn auth_id(&self) -> Option<i64> {
-        self.jwt_user.as_ref().map(|c| c.sub)
+        #[cfg(feature = "jwt")]
+        let id = self.jwt_user.as_ref().map(|c| c.sub);
+        #[cfg(not(feature = "jwt"))]
+        let id = None;
+        id
     }
 
     /// 현재 요청의 JWT를 만료 시각까지 폐기한다(API 로그아웃). `JwtAuthFilter::with_revocation`과 함께 쓴다.
+    #[cfg(feature = "jwt")]
     pub async fn revoke_jwt(&self) -> Result<(), AppError> {
         if let Some(claims) = &self.jwt_user {
             crate::jwt::revoke_jwt(&self.cache, claims).await?;
@@ -655,6 +663,7 @@ impl FromRequest<AppState> for Ctx {
         let query = Query::<HashMap<String, String>>::try_from_uri(&parts.uri)
             .map(|q| q.0)
             .unwrap_or_default();
+        #[cfg(feature = "jwt")]
         let jwt_user = parts.extensions.remove::<Claims>();
         let csrf_pending = parts.extensions.remove::<CsrfPending>();
         let is_ws = parts.extensions.remove::<WsRequest>().is_some();
@@ -750,6 +759,7 @@ impl FromRequest<AppState> for Ctx {
             json_body,
             files,
             session,
+            #[cfg(feature = "jwt")]
             jwt_user,
             headers,
             shared,
@@ -941,7 +951,7 @@ impl App {
     }
 
     /// 영속 큐 핸들(테스트·부팅 코드에서 직접 투입할 때).
-    pub fn queue_handle(&self) -> JobQueue {
+    pub(crate) fn queue_handle(&self) -> JobQueue {
         self.state.queue.clone()
     }
 
@@ -1122,7 +1132,7 @@ impl App {
     }
 
     /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
-    pub fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
+    pub(crate) fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
         let config = AppConfig::get();
         let log_patterns: Arc<Vec<String>> = Arc::new(
             self.route_list()

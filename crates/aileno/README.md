@@ -60,7 +60,7 @@ CI4의 폴더 구조·Model·Filter·Validation·spark CLI 감성을 그대로 �
 | 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션·경로 파라미터·응답 처리 |
 | DB | SQLx 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 (SQLite · MySQL 8 · MariaDB 10.6+ · PostgreSQL) |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
-| 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝, rate limit |
+| 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정, `jwt` feature), Argon2, 업로드 확장자 차단·서빙 하드닝, rate limit |
 | 세션 | `SESSION_DRIVER=database\|redis\|file\|memory` (기본: DB 저장, 재시작 후에도 유지) |
 | 뷰 | MiniJinja 템플릿. 개발 중엔 F5로 즉시 반영, 운영은 바이너리에 내장 |
 | 실시간/백그라운드 | SSE·WebSocket 브로드캐스트, 내장 작업 큐(재시도), 코드 기반 크론(다중 인스턴스 분산 락) |
