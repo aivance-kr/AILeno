@@ -8,7 +8,7 @@
 //!
 //! ```toml
 //! [dev-dependencies]
-//! aileno = { version = "0.4", default-features = false, features = ["testing"] }
+//! aileno = { version = "0.5", default-features = false, features = ["testing"] }
 //! ```
 //!
 //! # 예제
