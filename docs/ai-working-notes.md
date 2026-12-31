@@ -40,12 +40,12 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
 ## 8. Local Verification Hooks and CI
 
 - CI (`.github/workflows/ci.yml`) runs **only on `dev → main` deploy PRs**. Local hooks cover verification before `feature → dev`.
-- Exception: the public API gate (`.github/workflows/semver.yml`) also runs on `feature → dev` PRs that touch `crates/aileno/`. It runs `scripts/semver-gate.py`, which compares `cargo-semver-checks` findings against the last release with `crates/aileno/semver-approved.txt`. The `redis` and `jwt` features are enabled only on the current side because the 0.4.0 baseline lacks them; when the baseline moves to 0.5.0, move them from `CURRENT_ONLY_FEATURES` to `FEATURES`.
+- Exception: the public API gate (`.github/workflows/semver.yml`) also runs on `feature → dev` PRs that touch `crates/aileno/`. It runs `scripts/semver-gate.py`, which compares `cargo-semver-checks` findings against the last release with `crates/aileno/semver-approved.txt`. A new optional feature that the baseline lacks must be enabled only on the current side (`--current-features`) until the baseline includes it.
   - It fails on a breaking change that is not listed, and on a listed one that no longer exists, so the file always equals the real list of breaks since the last release.
   - To approve an intended break: paste the line printed in the failure log into the file with a reason (`lint | item # #354 D2`), and add the migration to the CHANGELOG. The file's diff in the PR is the approval record. There is no label or skip switch.
   - 0.x rule: listed breaks pass while the version is unreleased or goes up by a minor (0.4 → 0.5). They fail in a patch release (0.4.0 → 0.4.1). From 1.0 on they need a major.
   - After publishing a release: set `baseline` in the file to that version and delete all entries.
-  - Only the `mysql` + `testing` features are checked (DB backends are mutually exclusive). The Rust and tool versions are pinned together in the workflow; bump both at once.
+  - Only the `mysql` + `testing` + `redis` + `jwt` features are checked (DB backends are mutually exclusive). The Rust and tool versions are pinned together in the workflow; bump both at once.
   - Not covered: breaks the tool has no lint for, such as some type and generic-bound changes. A green gate is not proof of compatibility.
 - Enable once per clone: `git config core.hooksPath .githooks`
   - `pre-commit`: formats staged `*.rs` with `cargo fmt` and re-stages
