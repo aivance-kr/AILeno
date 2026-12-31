@@ -75,7 +75,7 @@ jobs:
           rm -rf docs-out
           docker cp "$name-docs:/out" docs-out
           docker cp docs-out "$name:/src/apps/aileno/public/docs"
-          docker exec "$name" cargo build --release --locked --offline -p aileno-app --features redis
+          docker exec "$name" cargo build --release --locked --offline -p aileno-app
           docker cp "$name:/src/target/release/aileno" ./aileno
 
       - name: Tailscale 연결
