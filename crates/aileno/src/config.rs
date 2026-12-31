@@ -66,6 +66,7 @@ fn resolve_jwt_secret(app_env: Option<&str>, secret: Option<&str>) -> Result<Str
 
 /// 세션 저장소 종류 (`SESSION_DRIVER=memory|database|redis|file` (`mysql` 은 `database` 의 옛 이름))
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SessionDriver {
     Memory,
     Mysql,
@@ -88,6 +89,7 @@ impl SessionDriver {
 
 /// 캐시 저장소 종류 (`CACHE_DRIVER=memory|redis`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CacheDriver {
     Memory,
     Redis,

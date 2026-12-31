@@ -120,7 +120,7 @@ paths:
 
 ### ⑤ Error handling (`AppError`)
 - With `?`, `sqlx`, `minijinja`, `io`, `serde_json`, `jsonwebtoken`, `argon2` and session errors convert automatically (500). Detailed messages are exposed in responses only when `APP_ENV=development`.
-- Set a status code: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`; construct directly: `AppError::msg("..")`, `AppError::Status(code, msg)`.
+- Set a status code: `.ok_or((StatusCode::NOT_FOUND, "없음"))?`; construct directly: `AppError::msg("..")`, `AppError::Status(code, msg)`. `AppError` and `DbValue` are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
 - A panic in a handler or filter becomes a logged 500 (message shown only in development) and session changes from that request are not saved. Do not rely on it: return `AppError` instead.
 - `ctx.validate_or_back(..).await?` returns early with a **redirect to the previous page** on failure (errors and old input are flashed → `errors.field`, `old('field')`).
 
