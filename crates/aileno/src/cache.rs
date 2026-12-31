@@ -21,6 +21,7 @@ use std::{
 };
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct CacheError(pub String);
 
 impl std::fmt::Display for CacheError {
@@ -31,6 +32,7 @@ impl std::fmt::Display for CacheError {
 
 impl std::error::Error for CacheError {}
 
+#[cfg(feature = "redis")]
 impl From<redis::RedisError> for CacheError {
     fn from(e: redis::RedisError) -> Self {
         Self(e.to_string())
@@ -39,7 +41,7 @@ impl From<redis::RedisError> for CacheError {
 
 /// 캐시 백엔드. 구현체는 키 단위 TTL을 지원해야 한다.
 #[async_trait]
-pub trait CacheStore: Send + Sync + 'static {
+pub(crate) trait CacheStore: Send + Sync + 'static {
     async fn get(&self, key: &str) -> Result<Option<String>, CacheError>;
     /// `ttl`이 `None`이면 만료 없음
     async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> Result<(), CacheError>;
@@ -53,7 +55,7 @@ pub trait CacheStore: Send + Sync + 'static {
 
 /// 프로세스 내 캐시. 재시작 시 초기화되고 인스턴스 간 공유되지 않는다.
 #[derive(Default)]
-pub struct MemoryCache {
+pub(crate) struct MemoryCache {
     entries: Mutex<Entries>,
 }
 
@@ -152,12 +154,14 @@ impl CacheStore for MemoryCache {
 // ───────────────────────────── Redis ─────────────────────────────
 
 /// Redis 캐시. 다중 인스턴스 간 공유된다. 모든 키에 `prefix`를 붙인다.
-pub struct RedisCache {
+#[cfg(feature = "redis")]
+pub(crate) struct RedisCache {
     conn: redis::aio::ConnectionManager,
     prefix: String,
 }
 
 /// 키 생성 시에만 TTL을 거는 원자적 증가 스크립트
+#[cfg(feature = "redis")]
 const INCR_SCRIPT: &str = r"
 local v = redis.call('INCRBY', KEYS[1], ARGV[1])
 if tonumber(ARGV[2]) > 0 and redis.call('PTTL', KEYS[1]) < 0 then
@@ -166,6 +170,7 @@ end
 return v
 ";
 
+#[cfg(feature = "redis")]
 impl RedisCache {
     pub async fn connect(url: &str, prefix: &str) -> Result<Self, CacheError> {
         let client = redis::Client::open(url)?;
@@ -181,11 +186,13 @@ impl RedisCache {
     }
 }
 
+#[cfg(feature = "redis")]
 fn millis(ttl: Duration) -> u64 {
     // 0ms는 즉시 만료로 취급해 최소 1ms로 올린다
     u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1)
 }
 
+#[cfg(feature = "redis")]
 #[async_trait]
 impl CacheStore for RedisCache {
     async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
@@ -236,7 +243,7 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn new(store: impl CacheStore) -> Self {
+    pub(crate) fn new(store: impl CacheStore) -> Self {
         Self {
             store: Arc::new(store),
         }
@@ -248,9 +255,16 @@ impl Cache {
     }
 
     /// 설정(`CACHE_DRIVER`)에 맞는 캐시를 만든다. Redis 연결 실패는 부팅 오류로 돌려준다.
+    /// `redis` feature 없이 `CACHE_DRIVER=redis` 이면 메모리로 대체하지 않고 오류를 돌려준다.
     pub async fn from_config(config: &AppConfig) -> Result<Self, CacheError> {
         match config.cache_driver {
             CacheDriver::Memory => Ok(Self::memory()),
+            #[cfg(not(feature = "redis"))]
+            CacheDriver::Redis => Err(CacheError(format!(
+                "CACHE_DRIVER=redis: {}",
+                crate::config::REDIS_FEATURE_OFF
+            ))),
+            #[cfg(feature = "redis")]
             CacheDriver::Redis => {
                 let store = RedisCache::connect(&config.redis_url, &config.cache_prefix).await?;
                 Ok(Self::new(store))
@@ -429,7 +443,23 @@ mod tests {
         assert_eq!(cache.incr("hits", 0, 0).await.unwrap(), 50);
     }
 
+    /// feature 없이 redis 를 고르면 메모리로 대체하지 않고 부팅 오류가 나야 한다.
+    #[cfg(not(feature = "redis"))]
+    #[tokio::test]
+    async fn redis_driver_without_feature_is_refused() {
+        let mut config = AppConfig::from_env();
+        config.cache_driver = CacheDriver::Redis;
+        let err = Cache::from_config(&config)
+            .await
+            .err()
+            .expect("feature 없이 redis 캐시가 만들어지면 안 된다")
+            .to_string();
+        assert!(err.contains("CACHE_DRIVER=redis"), "{err}");
+        assert!(err.contains(r#"features = ["redis"]"#), "{err}");
+    }
+
     /// `TEST_REDIS_URL`이 없으면 건너뛰고, CI에서는 실패로 처리한다.
+    #[cfg(feature = "redis")]
     #[tokio::test]
     async fn redis_cache_contract() {
         let Ok(url) = std::env::var("TEST_REDIS_URL") else {

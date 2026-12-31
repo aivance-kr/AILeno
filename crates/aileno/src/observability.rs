@@ -21,16 +21,16 @@ use std::{sync::Arc, time::Instant};
 use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
-pub const REQUEST_ID_HEADER: &str = "x-request-id";
+pub(crate) const REQUEST_ID_HEADER: &str = "x-request-id";
 const MAX_REQUEST_ID_LEN: usize = 64;
 
-/// 요청 확장에 담기는 요청 ID (핸들러에서 `req.extensions().get::<RequestId>()`로 조회)
+/// 요청 확장에 담기는 요청 ID (프레임워크 내부용)
 #[derive(Debug, Clone)]
-pub struct RequestId(pub String);
+pub(crate) struct RequestId(pub String);
 
 /// 로그 출력 형식
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogFormat {
+pub(crate) enum LogFormat {
     Pretty,
     Json,
 }
@@ -88,14 +88,14 @@ fn resolve_request_id(incoming: Option<&HeaderValue>) -> String {
 }
 
 /// 패턴과 맞지 않는 경로를 로그에 남길 때 쓰는 값(원문 경로는 기록하지 않는다)
-pub const UNMATCHED_PATH: &str = "/<unmatched>";
+pub(crate) const UNMATCHED_PATH: &str = "/<unmatched>";
 
 /// 요청 경로를 로그용 라우트 패턴으로 바꾼다. 메서드는 보지 않는다(405도 마스킹).
 ///
 /// 세그먼트 단위 매칭: 정적은 일치, `:param`은 비어 있지 않은 1세그먼트, `*wild`는 나머지 1개 이상.
 /// 여러 패턴이 맞으면 앞쪽 세그먼트부터 정적 > `:param` > `*wild` 순으로 더 구체적인 패턴을 고른다.
 /// 하나도 맞지 않으면 [`UNMATCHED_PATH`].
-pub fn log_path(path: &str, patterns: &[String]) -> String {
+pub(crate) fn log_path(path: &str, patterns: &[String]) -> String {
     let segs: Vec<&str> = path.split('/').skip(1).collect();
     let mut best: Option<(Vec<u8>, &str)> = None;
     for pattern in patterns {
@@ -140,7 +140,11 @@ fn match_score(segs: &[&str], pattern: &str) -> Option<Vec<u8>> {
 
 /// 요청 ID 부여 + 요청당 1줄 로그 + 응답 `X-Request-Id` 헤더. 가장 바깥 레이어로 적용한다.
 /// `patterns`는 등록된 라우트 패턴 목록이며, 로그 `path`는 원문 대신 매칭된 패턴이다.
-pub async fn request_log(patterns: Arc<Vec<String>>, mut req: Request, next: Next) -> Response {
+pub(crate) async fn request_log(
+    patterns: Arc<Vec<String>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let request_id = resolve_request_id(req.headers().get(REQUEST_ID_HEADER));
     let method = req.method().clone();
     let raw_path = req.uri().path();
@@ -171,12 +175,12 @@ pub async fn request_log(patterns: Arc<Vec<String>>, mut req: Request, next: Nex
 }
 
 /// `GET /healthz` — 프로세스 생존 확인(의존성 점검 없음)
-pub async fn healthz() -> &'static str {
+pub(crate) async fn healthz() -> &'static str {
     "ok"
 }
 
 /// `GET /readyz` — DB 핑 포함 준비 상태. 실패 시 503(상세 원인은 로그에만 남긴다).
-pub async fn readyz(State(state): State<AppState>) -> Response {
+pub(crate) async fn readyz(State(state): State<AppState>) -> Response {
     match sqlx::query("SELECT 1").execute(&state.db).await {
         Ok(_) => (StatusCode::OK, "ok").into_response(),
         Err(e) => {

@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 /// 검증 메시지 로케일 (`APP_LOCALE=ko|en`, 기본 ko)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Locale {
     #[default]
     Ko,

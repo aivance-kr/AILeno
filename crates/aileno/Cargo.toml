@@ -31,12 +31,12 @@ chrono = { version = "0.4", features = ["serde"] }
 time = "0.3"
 argon2 = "0.5"
 async-trait = "0.1"
-jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", optional = true, features = ["rust_crypto"] }
 cron = "0.12"
 mime_guess = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-redis = { version = "1.8.3", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+redis = { version = "1.8.3", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 tower-http = { version = "0.5", features = ["catch-panic", "cors"] }
 regex = "1"
 infer = "0.22"
@@ -54,9 +54,13 @@ postgres = ["sqlx/postgres"]
 sqlite = ["sqlx/sqlite"]
 # 앱 테스트용 `aileno::testing`. 앱의 [dev-dependencies] 에서만 켠다.
 testing = ["dep:tower"]
+# Redis 캐시·세션 드라이버(CACHE_DRIVER=redis, SESSION_DRIVER=redis). 끄면 해당 설정으로 부팅할 수 없다.
+redis = ["dep:redis"]
+# JWT 인증(`aileno::jwt`, `Ctx::jwt_user`·`revoke_jwt`)
+jwt = ["dep:jsonwebtoken"]
 
 [package.metadata.docs.rs]
-features = ["testing"]
+features = ["testing", "jwt"]
 
 [dev-dependencies]
 base64 = "0.22"

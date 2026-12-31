@@ -5,7 +5,7 @@
 - Rust 안정 버전 (`cargo`). 최소 설치(minimal 프로필, Docker `rust` 이미지 등)라면 `rustup component add clippy`도 실행합니다.
 - C 컴파일러(링커). 우분투·데비안은 `sudo apt-get install -y build-essential`, macOS는 `xcode-select --install`
 - DB: SQLite(설치할 서버 없음), MySQL 8, MariaDB 10.6+, PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
-- (선택) Redis — 운영의 캐시·rate limit에 권장
+- (선택) Redis — 운영의 캐시·rate limit에 권장 (`redis` feature 필요)
 
 ## 실행
 

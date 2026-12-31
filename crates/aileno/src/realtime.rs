@@ -7,6 +7,7 @@ use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 
 /// 실시간으로 전달되는 이벤트
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct RealtimeMessage {
     pub event: String,
     pub data: String,
@@ -47,7 +48,7 @@ impl RealtimeHub {
     }
 
     /// SSE 스트림. `filter_event`가 있으면 해당 이벤트만 전달한다.
-    pub fn sse_stream(
+    pub(crate) fn sse_stream(
         &self,
         filter_event: Option<String>,
     ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {

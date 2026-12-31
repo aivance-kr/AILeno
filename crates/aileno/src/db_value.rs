@@ -6,6 +6,7 @@ use sqlx::QueryBuilder;
 
 /// `Model`·쿼리 빌더가 바인딩하는 값. 컬럼 타입에 맞는 타입으로 바인딩해야 DB 가 받아 준다.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum DbValue {
     Null,
     Bool(bool),

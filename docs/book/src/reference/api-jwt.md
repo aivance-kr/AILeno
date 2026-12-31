@@ -13,6 +13,13 @@
 
 ## JWT 인증
 
+JWT 는 `jwt` feature 로 빌드해야 합니다. 없이 빌드하면 `aileno::jwt`, `ctx.jwt_user`, `ctx.revoke_jwt`가 없고 `ctx.auth_id()`는 항상 `None`입니다.
+
+```toml
+[dependencies]
+aileno = { version = "0.5", features = ["jwt"] }
+```
+
 ```rust
 // 토큰 발급 (HS256 고정, 만료 JWT_EXPIRE_HOURS, 토큰마다 고유 jti)
 let token = create_jwt(user.id, &user.email)?;

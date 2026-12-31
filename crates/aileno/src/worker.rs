@@ -122,7 +122,7 @@ const CREATE_TABLES_SQL: &[&str] = &[
 ///
 /// PostgreSQL 은 `CREATE TABLE IF NOT EXISTS` 를 동시에 실행하면 `pg_type` 유니크 위반(23505)이
 /// 날 수 있다(다중 인스턴스 동시 부팅). 트랜잭션 수준 advisory 락으로 DDL 을 직렬화한다.
-pub async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_tables(db: &DbPool) -> Result<(), sqlx::Error> {
     let mut tx = dialect::begin_write(db).await?;
     #[cfg(feature = "postgres")]
     sqlx::query("SELECT pg_advisory_xact_lock(7_351_022_001)")
@@ -212,7 +212,7 @@ impl JobQueue {
     }
 
     /// 작업을 큐에 저장하고 워커를 깨운다. 저장된 작업 id를 반환한다.
-    pub async fn try_dispatch<J: Job + Serialize + DeserializeOwned>(
+    pub(crate) async fn try_dispatch<J: Job + Serialize + DeserializeOwned>(
         &self,
         job: J,
     ) -> Result<u64, sqlx::Error> {
@@ -429,7 +429,7 @@ fn truncate(error: &str) -> String {
 
 /// 큐 워커 가동. DB를 폴링해 작업을 점유하고 독립 태스크로 실행한다.
 /// 종료가 시작되면 새 작업을 집지 않고 끝난다.
-pub fn spawn_worker(queue: JobQueue, state: AppState) {
+pub(crate) fn spawn_worker(queue: JobQueue, state: AppState) {
     let background = queue.background();
     let guard = background.track();
     tokio::spawn(async move {
@@ -493,7 +493,11 @@ pub fn spawn_worker(queue: JobQueue, state: AppState) {
 
 /// 크론 실행권 획득. 같은 `(name, fire_at)`에 대해 정확히 한 호출만 `true`를 받는다.
 /// `fire_at`은 스케줄이 계산한 예정 시각(유닉스 초)이라 인스턴스마다 같은 값이다.
-pub async fn acquire_cron_lock(db: &DbPool, name: &str, fire_at: i64) -> Result<bool, sqlx::Error> {
+pub(crate) async fn acquire_cron_lock(
+    db: &DbPool,
+    name: &str,
+    fire_at: i64,
+) -> Result<bool, sqlx::Error> {
     let insert = dialect::insert_ignore(
         "cron_locks",
         "name, fire_at, created_at",

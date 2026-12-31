@@ -95,7 +95,10 @@ async fn connect_sqlite(pool: PoolOptions<Db>, url: &str) -> Result<DbPool, sqlx
 }
 
 /// 가장 최근에 적용된 마이그레이션 1건만 되돌린다. 되돌린 버전을 반환하고, 적용된 것이 없으면 `None`.
-pub async fn rollback_latest(db: &DbPool, migrator: &Migrator) -> Result<Option<i64>, AppError> {
+pub(crate) async fn rollback_latest(
+    db: &DbPool,
+    migrator: &Migrator,
+) -> Result<Option<i64>, AppError> {
     let versions: Vec<i64> = sqlx::query_scalar(
         "SELECT version FROM _sqlx_migrations WHERE success = TRUE ORDER BY version DESC LIMIT 2",
     )

@@ -8,7 +8,7 @@
 //!
 //! ```toml
 //! [dev-dependencies]
-//! aileno = { version = "0.4", default-features = false, features = ["testing"] }
+//! aileno = { version = "0.5", default-features = false, features = ["testing"] }
 //! ```
 //!
 //! # 예제
@@ -382,6 +382,7 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
 
 /// 본문까지 모두 읽은 응답.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct TestResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
