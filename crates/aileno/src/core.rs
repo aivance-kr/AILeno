@@ -13,7 +13,6 @@ use crate::{
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
     server::{panic_response, serve_until, shutdown_signal},
     session_file::FileSessionStore,
-    session_redis::RedisSessionStore,
     session_store::DbSessionStore,
     upload::UploadedFile,
     validation::Validator,
@@ -1230,16 +1229,25 @@ impl App {
                 });
                 self.into_router_with_store(store)
             }
+            #[cfg(not(feature = "redis"))]
             SessionDriver::Redis => {
-                let store =
-                    match RedisSessionStore::connect(&config.redis_url, &config.cache_prefix).await
-                    {
-                        Ok(store) => store,
-                        Err(e) => {
-                            tracing::error!(error = %e, "Redis 세션 저장소 연결 실패");
-                            std::process::exit(1);
-                        }
-                    };
+                tracing::error!("SESSION_DRIVER=redis: {}", crate::config::REDIS_FEATURE_OFF);
+                std::process::exit(1);
+            }
+            #[cfg(feature = "redis")]
+            SessionDriver::Redis => {
+                let store = match crate::session_redis::RedisSessionStore::connect(
+                    &config.redis_url,
+                    &config.cache_prefix,
+                )
+                .await
+                {
+                    Ok(store) => store,
+                    Err(e) => {
+                        tracing::error!(error = %e, "Redis 세션 저장소 연결 실패");
+                        std::process::exit(1);
+                    }
+                };
                 tracing::info!("세션 저장소: redis");
                 self.into_router_with_store(store)
             }

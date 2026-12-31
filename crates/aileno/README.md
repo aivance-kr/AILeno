@@ -308,6 +308,7 @@ AINoto 는 별도 저장소에서 관리하며 `aileno` crate 에 의존합니�
 | `mysql` (기본) | MySQL 8 / MariaDB 10.6+ |
 | `postgres` | PostgreSQL. `default-features = false` 와 함께 사용 |
 | `sqlite` | SQLite(서버 불필요, C 컴파일러 필요). `default-features = false` 와 함께 사용. 쓰기는 한 번에 하나씩 실행된다 |
+| `redis` | `CACHE_DRIVER=redis`·`SESSION_DRIVER=redis` 를 쓸 때 켠다. 없이 빌드하고 드라이버를 redis 로 두면 서버가 시작되지 않는다 |
 
 DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL` 스킴이 빌드와 같아야 합니다.
 
@@ -315,7 +316,7 @@ DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL
 
 - Rust 1.94 이상 (edition 2021)
 - SQLite / MySQL 8 / MariaDB 10.6+ / PostgreSQL 16 중 하나 (세션·큐·마이그레이션에 사용)
-- (선택) Redis — 운영 환경의 캐시·rate limit·세션 공유에 권장
+- (선택) Redis — 운영 환경의 캐시·rate limit·세션 공유에 권장 (`redis` feature 필요)
 
 ## 상태
 

@@ -36,7 +36,7 @@ config.db_max_connections = 1;
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `SESSION_DRIVER` | database | `database`(옛 이름 `mysql` 도 받음) \| `redis` \| `file` \| `memory` |
+| `SESSION_DRIVER` | database | `database`(옛 이름 `mysql` 도 받음) \| `redis`(`redis` feature 필요) \| `file` \| `memory` |
 | `SESSION_FILE_PATH` | storage/sessions | `file` 드라이버의 세션 디렉터리 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `SESSION_SECURE` | 개발 환경만 false | 쿠키 Secure |
@@ -62,7 +62,7 @@ config.db_max_connections = 1;
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
-| `CACHE_DRIVER` | memory | `memory` \| `redis` |
+| `CACHE_DRIVER` | memory | `memory` \| `redis`(`redis` feature 필요) |
 | `REDIS_URL` | redis://127.0.0.1:6379 | Redis 접속 |
 | `CACHE_PREFIX` | aileno: | 캐시 키 접두사 |
 | `RATE_LIMIT_ENABLED` | true | rate limit 사용 |

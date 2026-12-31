@@ -61,6 +61,28 @@
 | `tower-http` | `cors::build_cors_layer` | 사라짐 |
 | `tower-sessions` | `App::into_router_with_store` | 멤버 후보까지 내리면 사라짐 |
 
+## 의존성 분리 검토 (4단계)
+
+항상 컴파일되던 의존성을 같은 기준으로 봤다. "줄어드는 수"는 그 의존성만 뺐을 때 함께 사라지는 크레이트 수다(Linux 대상, `cargo metadata` 로 계산). `cargo tree` 로 세면 `aileno` 기본 빌드는 266개에서 256개로 줄었다.
+
+| 의존성 | 줄어드는 수 | 쓰는 곳 | 판단 | 이유 |
+|---|---|---|---|---|
+| `redis` | 10 | `cache`, `session_redis` | **지금 분리** (`redis` feature, 기본 꺼짐) | 두 드라이버 모두 기본값이 아니고, 경계가 두 파일로 분명하다 |
+| `jsonwebtoken` | 23 | `jwt`, `core` | 5단계에서 분리 | `jwt` feature 분리가 이미 승인됐고 공개 표면 변경이라 5단계 PR 에 묶는다 |
+| `clap` | 12 | `cli` | 유지 | `cargo spark` 가 모든 앱의 기본 기능이다 |
+| `tracing-subscriber` | 8 | 로그 초기화 | 유지 | 요청 로그가 기본 기능이다 |
+| `infer` | 4 | `upload` | 유지 | 업로드 내용 검사를 끌 수 있게 하면 보안이 약해진다 |
+| `cron` | 3 | `worker` | 유지 | 줄어드는 양이 적고 큐·스케줄러와 한 모듈이다 |
+| `argon2` | 3 | `core`, 재노출 | 유지 | `make:auth` 생성 코드가 재노출 경로를 쓴다 |
+| `mime_guess` | 2 | `assets` | 유지 | 정적 파일 응답에 필요하다 |
+| `regex` | 1 | `validation` | 유지 | `regex_match` 규칙에 필요하고 줄어드는 양이 거의 없다 |
+| `tower-http` | 1 | 패닉 처리, CORS | 유지 | 패닉 처리는 항상 켜져 있다 |
+| `axum`, `sqlx`, `tower-sessions`, `minijinja` | 2~38 | 전체 | 유지 | 프레임워크의 뼈대다 |
+
+나머지 직접 의존성은 빼도 줄어드는 크레이트가 없다.
+
+`redis` feature 를 끄면 `session_redis` 모듈과 `cache::RedisCache` 는 공개 표면에서 사라진다. `SessionDriver::Redis`, `CacheDriver::Redis`, `AppConfig::redis_url` 은 남는다. 설정값이 feature 에 따라 "모르는 값"이 되지 않고, 부팅 때 이유를 알려 주며 거부하기 위해서다.
+
 ## 조사 방법과 한계
 
 - 항목은 rustdoc JSON 에서 뽑았다. MySQL·PostgreSQL·SQLite 백엔드를 각각 뽑아 비교했고, 차이는 `dialect::interval`(SQLite 에 없음) 하나다.
@@ -283,7 +305,7 @@
 
 | 항목 | 종류 | 기준 앱 | stubs | wasm | AINoto | AIVoca | 제안 | 근거 |
 |---|---|---|---|---|---|---|---|---|
-| `RedisSessionStore` | struct | - | - | - | - | - | 축소 | `SESSION_DRIVER` 로 고름. 4단계에서 `redis` feature 뒤로도 옮김 |
+| `RedisSessionStore` | struct | - | - | - | - | - | 축소 | `SESSION_DRIVER` 로 고름. 4단계에서 `redis` feature 뒤로 옮겼다 |
 
 ### `session_store`
 
