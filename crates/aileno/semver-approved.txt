@@ -3,3 +3,12 @@
 # 추가할 줄은 게이트 실패 로그에 그대로 나온다. 이 파일의 diff 가 PR 에서의 승인 기록이다.
 # 새 버전을 crates.io 에 게시한 뒤: baseline 을 그 버전으로 올리고 아래 항목을 모두 지운다.
 baseline = 0.4.0
+enum_marked_non_exhaustive | enum AppError in src/core.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+enum_marked_non_exhaustive | enum CacheDriver in src/config.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+enum_marked_non_exhaustive | enum DbValue in src/db_value.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+enum_marked_non_exhaustive | enum Locale in src/validation.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+enum_marked_non_exhaustive | enum SessionDriver in src/config.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+struct_marked_non_exhaustive | struct CacheError in src/cache.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+struct_marked_non_exhaustive | struct RealtimeMessage in src/realtime.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+struct_marked_non_exhaustive | struct RouteInfo in src/core.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+struct_marked_non_exhaustive | struct TestResponse in src/testing.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음

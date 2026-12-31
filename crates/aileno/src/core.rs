@@ -52,6 +52,7 @@ use tower_sessions::{
 // ───────────────────────────── 에러 ─────────────────────────────
 
 /// 컨트롤러 공통 에러. `?`로 대부분의 에러(sqlx, minijinja, io …)가 자동 변환된다.
+#[non_exhaustive]
 pub enum AppError {
     /// 500 — 상세 메시지는 개발 환경에서만 노출
     Message(String),
@@ -812,6 +813,7 @@ fn apply_filters(router: Router<AppState>, filters: &[BoxedFilter]) -> Router<Ap
 
 /// 등록된 라우트 한 건. `filters`는 실행 순서(전역 → 바깥 그룹 → 안쪽 그룹).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RouteInfo {
     pub method: &'static str,
     pub path: String,

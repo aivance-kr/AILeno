@@ -21,6 +21,7 @@ use std::{
 };
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct CacheError(pub String);
 
 impl std::fmt::Display for CacheError {

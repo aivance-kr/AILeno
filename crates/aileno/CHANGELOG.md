@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### ⚠️ 호환성 깨짐 (Breaking)
+
+- **공개 타입 9개에 `#[non_exhaustive]` 를 붙였다.** 이후 변형·필드 추가가 앱을 깨지 않게 하기 위해서다. (#354)
+  - enum `AppError`, `DbValue`, `SessionDriver`, `CacheDriver`, `Locale`: 변형을 모두 나열한 `match` 에는 `_ => ..` 가지를 더한다. `AppError::Status(..)` 처럼 값을 만드는 코드와 `==` 비교는 그대로 된다.
+  - struct `CacheError`, `RouteInfo`, `RealtimeMessage`, `TestResponse`: 앱에서 직접 만들 수 없다. 프레임워크가 돌려준 값의 필드 읽기는 그대로 된다. 구조 분해에는 `..` 를 더한다 (`RealtimeMessage { event, data, .. }`, `CacheError(msg, ..)`).
+  - `CacheError` 를 직접 만들어 돌려주던 코드는 `AppError::msg("..")` 를 쓴다.
+
 ## [0.4.0] - 2026-12-30
 
 ### ⚠️ 호환성 깨짐 (Breaking)

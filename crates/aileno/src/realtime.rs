@@ -7,6 +7,7 @@ use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 
 /// 실시간으로 전달되는 이벤트
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct RealtimeMessage {
     pub event: String,
     pub data: String,

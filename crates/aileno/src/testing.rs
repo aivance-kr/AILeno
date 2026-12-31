@@ -382,6 +382,7 @@ async fn drop_schema(admin: &DbPool, schema: &str) {
 
 /// 본문까지 모두 읽은 응답.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct TestResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
