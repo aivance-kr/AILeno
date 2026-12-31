@@ -1,0 +1,63 @@
+name: Semver
+
+# 공개 API breaking 게이트. 축소·변경 PR 이 dev 로 들어오므로 ci.yml 과 달리 dev PR 에서도 돈다.
+# 판정 규칙과 승인 절차: docs/ai-working-notes.md 8절
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "crates/aileno/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/semver-gate.py"
+      - ".github/workflows/semver.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semver-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # 도구가 읽는 rustdoc JSON 형식이 Rust 버전마다 달라 둘을 함께 고정한다. 올릴 때도 함께 올린다.
+  RUSTUP_TOOLCHAIN: "1.100.0"
+  SEMVER_CHECKS_VERSION: "0.52.0"
+  SEMVER_CHECKS_SHA256: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+
+jobs:
+  semver:
+    name: semver-checks (aileno)
+    # 포크 PR 코드는 돌리지 않는다(같은 저장소 브랜치에서 온 PR만).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure Rust toolchain
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-semver-checks
+        run: |
+          f=cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/$f" \
+            "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v${SEMVER_CHECKS_VERSION}/$f"
+          echo "$SEMVER_CHECKS_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: 승인 목록과 실제 breaking 대조
+        run: python3 scripts/semver-gate.py
