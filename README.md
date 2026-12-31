@@ -21,7 +21,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | 요청/응답 | 통합 컨텍스트 `Ctx` 하나로 쿼리·폼·JSON·파일·세션(기본 DB 저장, `SESSION_DRIVER=database\|redis\|file\|memory`)·응답 처리 |
 | DB | SQLx(SQLite·MySQL·MariaDB·PostgreSQL) 기반 `Model` + 체이닝 쿼리 빌더 + 자동 페이지네이션 |
 | 폼 | 파이프(`\|`) 규칙 검증, 실패 시 자동 리다이렉트 + `old()` 입력 복원 |
-| 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정), Argon2, 업로드 확장자 차단·서빙 하드닝 |
+| 보안 | 세션 CSRF(폼/multipart/헤더), JWT(HS256 고정, `jwt` feature), Argon2, 업로드 확장자 차단·서빙 하드닝 |
 | 뷰 | MiniJinja 템플릿, 개발 중 F5 즉시 반영, 운영은 바이너리 내장 |
 | 실시간/백그라운드 | SSE·WebSocket 브로드캐스트, 내장 작업 큐(재시도), 코드 기반 크론 |
 | 개발 도구 | `cargo spark` CLI: 스캐폴딩, 마이그레이션, 시더, `make:auth` |

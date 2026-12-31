@@ -48,7 +48,7 @@ pub fn create_jwt(user_id: i64, email: &str) -> Result<String, AppError> {
 }
 
 /// JWT 검증: 서명 + 만료 + 알고리즘(HS256 고정)
-pub fn verify_jwt(token: &str) -> Result<Claims, String> {
+pub(crate) fn verify_jwt(token: &str) -> Result<Claims, String> {
     let cfg = AppConfig::get();
     // jsonwebtoken 12 부터 빈 시크릿은 키 생성 단계에서 거부된다.
     let key = DecodingKey::from_secret(cfg.jwt_secret.as_bytes())
@@ -73,7 +73,7 @@ pub async fn revoke_jwt(cache: &Cache, claims: &Claims) -> Result<(), CacheError
 }
 
 /// 폐기된 토큰인지 확인한다.
-pub async fn is_jwt_revoked(cache: &Cache, jti: &str) -> Result<bool, CacheError> {
+pub(crate) async fn is_jwt_revoked(cache: &Cache, jti: &str) -> Result<bool, CacheError> {
     if jti.is_empty() {
         return Ok(false);
     }

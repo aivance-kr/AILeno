@@ -18,30 +18,31 @@ pub use argon2;
 pub use async_trait;
 pub use axum;
 
-pub mod assets;
+mod assets;
 pub mod cache;
 pub mod cli;
 pub mod config;
 pub mod core;
-pub mod cors;
+mod cors;
 pub mod csrf;
 pub mod db;
 pub mod db_value;
 pub mod dialect;
-pub mod force_https;
+mod force_https;
 pub mod helpers;
+#[cfg(feature = "jwt")]
 pub mod jwt;
 pub mod observability;
 pub mod prelude;
 pub mod rate_limit;
 pub mod realtime;
 pub mod resources;
-pub mod security_headers;
+mod security_headers;
 mod server;
-pub mod session_file;
+mod session_file;
 #[cfg(feature = "redis")]
-pub mod session_redis;
-pub mod session_store;
+mod session_redis;
+mod session_store;
 pub mod theme;
 pub mod upload;
 pub mod validation;

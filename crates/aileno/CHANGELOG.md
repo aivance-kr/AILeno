@@ -2,7 +2,7 @@
 
 버전 정책: 0.x 동안 breaking 변경은 minor 를 올리고, 호환되는 수정은 patch 를 올린다. 1.0 이후 SemVer 를 따른다.
 
-공개 API 정책: 0.x 동안 모든 `pub mod` 를 유지하되, 사용처가 적은 모듈(`assets`, `cors`, `force_https`, `jwt`, `security_headers`, `session_file`, `session_redis`, `session_store`, `validation`)은 minor 버전에서 breaking 변경(축소·이름 변경)이 있을 수 있다.
+공개 API 정책: 0.x 동안 모든 `pub mod` 를 유지하되, 사용처가 적은 모듈(`jwt`, `validation`)은 minor 버전에서 breaking 변경(축소·이름 변경)이 있을 수 있다.
 
 ## [Unreleased]
 
@@ -15,8 +15,23 @@
 - **Redis 드라이버가 `redis` feature 뒤로 옮겨졌고 기본으로 꺼져 있다.** Redis 를 쓰지 않는 앱의 빌드가 가벼워진다. (#354)
   - `.env` 의 `CACHE_DRIVER` 나 `SESSION_DRIVER` 가 `redis` 인 앱은 feature 를 켠다: `aileno = { version = "0.5", features = ["redis"] }`. DB 백엔드를 고르는 앱은 `default-features = false, features = ["postgres", "redis"]` 처럼 함께 적는다.
   - 켜지 않고 드라이버를 `redis` 로 두면 다른 저장소로 대체하지 않고 서버가 시작되지 않는다. 배포 전에 운영 `.env` 를 확인한다.
-  - `cache::RedisCache`, `session_redis::RedisSessionStore` 를 직접 쓰는 코드도 feature 가 필요하다.
   - AINoto: 코드에서 두 타입을 쓰지 않고 `.env.example` 기본값도 `database`·`memory` 다. 다만 Redis 를 설정으로 고를 수 있게 안내하고 CI 에서 Redis 테스트를 돌리므로, 0.5 로 올릴 때 `redis` 를 켜야 지금 동작이 그대로 유지된다.
+- **JWT 인증이 `jwt` feature 뒤로 옮겨졌고 기본으로 꺼져 있다.** (#354)
+  - `aileno::jwt`(`Claims`, `create_jwt`, `revoke_jwt`, `JwtAuthFilter`), `Ctx::jwt_user`, `Ctx::revoke_jwt` 를 쓰는 앱은 feature 를 켠다: `aileno = { version = "0.5", features = ["jwt"] }`. 코드는 그대로 둔다.
+  - `Ctx::auth_id()` 는 feature 와 상관없이 있다. 꺼져 있으면 항상 `None` 이다.
+  - 개발 환경 외의 `JWT_SECRET` 기동 검사는 feature 와 상관없이 그대로다.
+- **앱이 쓰지 않는 내부 항목을 공개 API 에서 뺐다.** 전체 목록과 이유는 [공개 API 감사](https://github.com/aivance-kr/AILeno/blob/main/docs/public-api-audit.md)에 있다. (#354)
+  - 모듈 전체: `assets`, `cors`, `force_https`, `security_headers`, `session_file`, `session_redis`, `session_store`. 동작은 지금처럼 `.env` 로 고른다.
+  - `cache`: `CacheStore`, `MemoryCache`, `RedisCache`, `Cache::new`. 캐시는 `ctx.cache` 나 `App::cache_handle()` 로 받는다. 앱이 만든 캐시 저장소는 더 끼울 수 없다.
+  - `cli`: `Cli`, `Commands`. `cli::handle_cli` 는 그대로다.
+  - `csrf`: `CSRF_FIELD_NAME`, `CSRF_HEADER_NAME`, `CsrfPending`, `get_or_create_csrf_token`. 뷰에서 `csrf_field()` 를 쓴다.
+  - `db`: `rollback_latest`. `cargo spark migrate:rollback` 을 쓴다.
+  - `dialect`: `EPOCH_NOW`, `interval`, `SKIP_LOCKED`, `check_url_scheme`. 시각 계산은 `utc_ago`·`utc_after` 로 바꾸고, 현재 epoch 초는 `chrono::Utc::now().timestamp()` 를 바인딩한다.
+  - `jwt`: `verify_jwt`, `is_jwt_revoked`. 검증은 `JwtAuthFilter` 가 한다.
+  - `observability`: `REQUEST_ID_HEADER`, `RequestId`, `LogFormat`, `UNMATCHED_PATH`, `log_path`, `request_log`, `healthz`, `readyz`. 요청 로그와 `/healthz`·`/readyz` 는 그대로 동작한다.
+  - `theme`: `generation`, `asset_base`, `is_active`, `asset_rev`, `overlay_source`. `set_overlay` 와 템플릿 함수 `theme_asset()` 을 쓴다.
+  - `worker`: `ensure_tables`, `spawn_worker`, `acquire_cron_lock`, `JobQueue::try_dispatch`. 작업은 `ctx.dispatch(..)` 로 넣는다.
+  - 메서드: `AppState::jinja_env`, `AppState::base_jinja_env`, `App::into_router_with_store`, `App::queue_handle`, `RealtimeHub::sse_stream`. 라우터는 `App::into_router()`, SSE 는 `ctx.sse(..)` 를 쓴다.
 
 ## [0.4.0] - 2026-12-30
 

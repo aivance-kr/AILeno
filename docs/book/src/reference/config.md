@@ -74,6 +74,8 @@ config.db_max_connections = 1;
 
 ## JWT
 
+JWT 인증은 `jwt` feature 로 빌드해야 쓸 수 있습니다. `JWT_SECRET` 기동 검사는 feature 를 꺼도 동작합니다.
+
 | 키 | 기본값 | 설명 |
 |----|--------|------|
 | `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상, 공개된 예시 값 거부**. `APP_ENV`도 없으면 프로세스마다 임의 키(재시작 시 토큰 무효) |

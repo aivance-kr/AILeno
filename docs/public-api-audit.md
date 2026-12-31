@@ -1,6 +1,6 @@
 # 공개 API 감사 (0.5.0 준비)
 
-이슈 [#354](https://github.com/aivance-kr/AILeno/issues/354) 1단계 산출물이다. 여기 적힌 분류는 **제안**이며, 운영자가 승인하기 전에는 공개 표면을 줄이지 않는다.
+이슈 [#354](https://github.com/aivance-kr/AILeno/issues/354) 1단계 산출물이다. 운영자가 D1~D7 을 권고대로 승인했고(2026-12-31) 5단계에서 실행했다. 아래 분류와 표는 실행 전 상태를 기준으로 쓴 기록이다.
 
 - 기준: AILeno dev `d5259e1` (0.4.0)
 - 사용처 기준: AINoto dev `a9f4fe9`, AIVoca dev (2026-12-31 확인)
@@ -16,7 +16,9 @@
 | 결정 필요 | 24 | 소비처는 없지만 앱용 문서에 있거나 확장 지점이다. 아래 D1~D7 |
 | 합계 | 133 | |
 
-축소안을 실행하면 모듈 7개(`assets`, `cors`, `force_https`, `security_headers`, `session_file`, `session_redis`, `session_store`)가 공개 표면에서 통째로 사라져 `pub mod` 는 20개가 된다. `redis`, `tower-http` 타입도 공개 시그니처에서 사라져, 두 크레이트의 메이저 업데이트가 앱에 breaking 으로 번지지 않는다.
+실행 결과: 유지 83, 축소 46, `jwt` feature 뒤로 4. 아래 멤버 후보와 `Cache::new` 도 내렸다. breaking 전체 목록은 `crates/aileno/semver-approved.txt` 에 있다.
+
+모듈 7개(`assets`, `cors`, `force_https`, `security_headers`, `session_file`, `session_redis`, `session_store`)가 공개 표면에서 통째로 사라져 `pub mod` 는 20개가 됐다. `redis`, `tower-http` 타입도 공개 시그니처에서 사라져, 두 크레이트의 메이저 업데이트가 앱에 breaking 으로 번지지 않는다.
 
 ## 결정 필요
 
@@ -30,7 +32,7 @@
 | D6 | `prelude` 의 5개 | 문서가 안내하지만 어느 소비처도 쓰지 않는다 | **유지**: 원본이 유지 항목이라 비용이 거의 없다 |
 | D7 | `validation` 의 `Validator`, `RuleFn`, `Locale` | `Validator::register_rule`(커스텀 규칙)과 `validate_with`(언어 지정)가 문서에 있다. 쓰는 앱은 없다 | **유지**: 커스텀 규칙의 유일한 통로다 |
 
-권고대로 정하면 최종 분류는 유지 83, 축소 46, feature 뒤로 4 가 된다.
+모두 권고대로 승인됐다. 최종 분류는 유지 83, 축소 46, feature 뒤로 4 다.
 
 ## 멤버 단위 축소 후보
 
@@ -68,7 +70,7 @@
 | 의존성 | 줄어드는 수 | 쓰는 곳 | 판단 | 이유 |
 |---|---|---|---|---|
 | `redis` | 10 | `cache`, `session_redis` | **지금 분리** (`redis` feature, 기본 꺼짐) | 두 드라이버 모두 기본값이 아니고, 경계가 두 파일로 분명하다 |
-| `jsonwebtoken` | 23 | `jwt`, `core` | 5단계에서 분리 | `jwt` feature 분리가 이미 승인됐고 공개 표면 변경이라 5단계 PR 에 묶는다 |
+| `jsonwebtoken` | 23 | `jwt`, `core` | 5단계에서 분리함 (`jwt` feature, 기본 꺼짐) | `jwt` feature 분리가 이미 승인됐고 공개 표면 변경이라 5단계 PR 에 묶는다 |
 | `clap` | 12 | `cli` | 유지 | `cargo spark` 가 모든 앱의 기본 기능이다 |
 | `tracing-subscriber` | 8 | 로그 초기화 | 유지 | 요청 로그가 기본 기능이다 |
 | `infer` | 4 | `upload` | 유지 | 업로드 내용 검사를 끌 수 있게 하면 보안이 약해진다 |

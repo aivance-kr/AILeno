@@ -44,7 +44,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | `upload.rs` | `UploadedFile`, 확장자 차단 목록, 내용 시그니처 검사(`is_valid_mime`, `detected_mime`), `store()` |
 | `server.rs` | 무중단 종료(SIGTERM·Ctrl+C, `SHUTDOWN_TIMEOUT_SECS`, 요청·큐 작업·크론 대기), 패닉 → 500 변환 |
 | `helpers/` | 요청 상태가 없는 공용 순수 함수(`number::size_label`, 뷰 필터 `size_label`) |
-| `jwt.rs` | `Claims`, `create_jwt/verify_jwt`, `JwtAuthFilter` |
+| `jwt.rs` | `Claims`, `create_jwt`, `revoke_jwt`, `JwtAuthFilter` (`jwt` feature, 기본 꺼짐) |
 | `realtime.rs` | `RealtimeHub`(broadcast 채널), SSE 스트림 |
 | `worker.rs` | `Job`, `JobQueue`, `spawn_worker`, `Scheduler` |
 | `assets.rs` | rust-embed 뷰/정적 파일, 템플릿 로더, `/public` 서빙 |

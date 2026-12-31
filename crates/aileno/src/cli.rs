@@ -130,13 +130,13 @@ const RESERVED_NAMES: &[&str] = &[
     name = "spark",
     about = "AILeno — CI4 감성의 Rust 경량 웹 프레임워크 CLI"
 )]
-pub struct Cli {
+pub(crate) struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
-pub enum Commands {
+pub(crate) enum Commands {
     /// 웹 서버 실행 (기본값)
     Serve {
         /// .rs 변경 시 자동 재시작 (cargo-watch 필요)

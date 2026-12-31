@@ -44,7 +44,7 @@ jobs:
             userinfo: root:ci_password
             scheme: mysql
             args: --innodb-flush-log-at-trx-commit=0 --innodb-flush-method=nosync --sync-binlog=0 --innodb-redo-log-capacity=536870912
-            test: cargo test --workspace --all-targets --features aileno-app/wasm,aileno-app/redis
+            test: cargo test --workspace --all-targets --features aileno-app/wasm,aileno-app/redis,aileno-app/jwt
             full: true
           # PostgreSQL 은 프레임워크(aileno)·aileno 앱 모두 지원한다(이슈 #117).
           - name: postgres-16
@@ -111,11 +111,11 @@ jobs:
         if: matrix.db.full
         run: cargo check --release
 
-      - name: No wasmtime/redis without their features
+      - name: No wasmtime/redis/jsonwebtoken without their features
         if: matrix.db.full
         run: |
           tree="$(cargo tree --locked -e normal,build)"
-          ! grep -Eq 'wasmtime|redis v' <<<"$tree"
+          ! grep -Eq 'wasmtime|redis v|jsonwebtoken v' <<<"$tree"
 
       - name: Start ${{ matrix.db.name }} (per-run network)
         id: db

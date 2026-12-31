@@ -12,3 +12,65 @@ struct_marked_non_exhaustive | struct CacheError in src/cache.rs # #354 3단계,
 struct_marked_non_exhaustive | struct RealtimeMessage in src/realtime.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
 struct_marked_non_exhaustive | struct RouteInfo in src/core.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
 struct_marked_non_exhaustive | struct TestResponse in src/testing.rs # #354 3단계, 앱에서 리터럴·전수 match 사용처 없음
+enum_missing | enum aileno::cli::Commands, previously in file src/cli.rs # #354 감사 축소
+enum_missing | enum aileno::force_https::HttpsDecision, previously in file src/force_https.rs # #354 감사 축소
+enum_missing | enum aileno::observability::LogFormat, previously in file src/observability.rs # #354 감사 축소
+function_missing | function aileno::assets::configure_jinja_loader, previously in file src/assets.rs # #354 감사 축소
+function_missing | function aileno::assets::serve_public, previously in file src/assets.rs # #354 감사 축소
+function_missing | function aileno::cors::build_cors_layer, previously in file src/cors.rs # #354 감사 축소
+function_missing | function aileno::cors::parse_origins, previously in file src/cors.rs # #354 감사 축소
+function_missing | function aileno::csrf::get_or_create_csrf_token, previously in file src/csrf.rs # #354 감사 축소
+function_missing | function aileno::db::rollback_latest, previously in file src/db.rs # #354 감사 축소
+function_missing | function aileno::dialect::check_url_scheme, previously in file src/dialect.rs # #354 감사 축소
+function_missing | function aileno::dialect::interval, previously in file src/dialect.rs # #354 D4
+function_missing | function aileno::force_https::decide, previously in file src/force_https.rs # #354 감사 축소
+function_missing | function aileno::force_https::force_https, previously in file src/force_https.rs # #354 감사 축소
+function_missing | function aileno::force_https::parse_hosts, previously in file src/force_https.rs # #354 감사 축소
+function_missing | function aileno::force_https::validate_hosts, previously in file src/force_https.rs # #354 감사 축소
+function_missing | function aileno::jwt::is_jwt_revoked, previously in file src/jwt.rs # #354 감사 축소
+function_missing | function aileno::jwt::verify_jwt, previously in file src/jwt.rs # #354 감사 축소
+function_missing | function aileno::observability::healthz, previously in file src/observability.rs # #354 감사 축소
+function_missing | function aileno::observability::log_path, previously in file src/observability.rs # #354 감사 축소
+function_missing | function aileno::observability::readyz, previously in file src/observability.rs # #354 감사 축소
+function_missing | function aileno::observability::request_log, previously in file src/observability.rs # #354 감사 축소
+function_missing | function aileno::theme::asset_base, previously in file src/theme.rs # #354 D3
+function_missing | function aileno::theme::asset_rev, previously in file src/theme.rs # #354 D3
+function_missing | function aileno::theme::generation, previously in file src/theme.rs # #354 D3
+function_missing | function aileno::theme::is_active, previously in file src/theme.rs # #354 D3
+function_missing | function aileno::theme::overlay_source, previously in file src/theme.rs # #354 D3
+function_missing | function aileno::worker::acquire_cron_lock, previously in file src/worker.rs # #354 감사 축소
+function_missing | function aileno::worker::ensure_tables, previously in file src/worker.rs # #354 감사 축소
+function_missing | function aileno::worker::spawn_worker, previously in file src/worker.rs # #354 감사 축소
+inherent_method_missing | aileno::cache::Cache::new, previously in file src/cache.rs # #354 D2
+inherent_method_missing | aileno::core::App::into_router_with_store, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::core::App::queue_handle, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::core::AppState::base_jinja_env, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::core::AppState::jinja_env, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::prelude::App::into_router_with_store, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::prelude::App::queue_handle, previously in file src/core.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::realtime::RealtimeHub::sse_stream, previously in file src/realtime.rs # #354 감사 멤버 단위 축소
+inherent_method_missing | aileno::worker::JobQueue::try_dispatch, previously in file src/worker.rs # #354 감사 멤버 단위 축소
+module_missing | mod aileno::assets, previously in file src/assets.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::cors, previously in file src/cors.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::force_https, previously in file src/force_https.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::security_headers, previously in file src/security_headers.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::session_file, previously in file src/session_file.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::session_redis, previously in file src/session_redis.rs # #354 감사 축소(모듈 전체)
+module_missing | mod aileno::session_store, previously in file src/session_store.rs # #354 감사 축소(모듈 전체)
+pub_module_level_const_missing | CSRF_FIELD_NAME in file src/csrf.rs # #354 감사 축소
+pub_module_level_const_missing | CSRF_HEADER_NAME in file src/csrf.rs # #354 감사 축소
+pub_module_level_const_missing | EPOCH_NOW in file src/dialect.rs # #354 D4
+pub_module_level_const_missing | REQUEST_ID_HEADER in file src/observability.rs # #354 감사 축소
+pub_module_level_const_missing | SKIP_LOCKED in file src/dialect.rs # #354 감사 축소
+pub_module_level_const_missing | UNMATCHED_PATH in file src/observability.rs # #354 감사 축소
+struct_missing | struct aileno::cache::MemoryCache, previously in file src/cache.rs # #354 감사 축소
+struct_missing | struct aileno::cache::RedisCache, previously in file src/cache.rs # #354 감사 축소
+struct_missing | struct aileno::cli::Cli, previously in file src/cli.rs # #354 감사 축소
+struct_missing | struct aileno::csrf::CsrfPending, previously in file src/csrf.rs # #354 감사 축소
+struct_missing | struct aileno::observability::RequestId, previously in file src/observability.rs # #354 감사 축소
+struct_missing | struct aileno::security_headers::SecurityHeaders, previously in file src/security_headers.rs # #354 감사 축소
+struct_missing | struct aileno::security_headers::SecurityHeadersSettings, previously in file src/security_headers.rs # #354 감사 축소
+struct_missing | struct aileno::session_file::FileSessionStore, previously in file src/session_file.rs # #354 감사 축소
+struct_missing | struct aileno::session_redis::RedisSessionStore, previously in file src/session_redis.rs # #354 감사 축소
+struct_missing | struct aileno::session_store::DbSessionStore, previously in file src/session_store.rs # #354 감사 축소
+trait_missing | trait aileno::cache::CacheStore, previously in file src/cache.rs # #354 D2

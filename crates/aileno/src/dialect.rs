@@ -7,11 +7,11 @@ use std::borrow::Cow;
 
 /// 현재 시각(유닉스 초, UTC) SQL 식.
 #[cfg(feature = "mysql")]
-pub const EPOCH_NOW: &str = "UNIX_TIMESTAMP()";
+pub(crate) const EPOCH_NOW: &str = "UNIX_TIMESTAMP()";
 #[cfg(feature = "postgres")]
-pub const EPOCH_NOW: &str = "(EXTRACT(EPOCH FROM now())::bigint)";
+pub(crate) const EPOCH_NOW: &str = "(EXTRACT(EPOCH FROM now())::bigint)";
 #[cfg(feature = "sqlite")]
-pub const EPOCH_NOW: &str = "unixepoch()";
+pub(crate) const EPOCH_NOW: &str = "unixepoch()";
 
 /// 이 빌드가 받는 `DATABASE_URL` 스킴. MariaDB 는 `mysql://` 또는 `mariadb://` 를 쓴다.
 #[cfg(feature = "mysql")]
@@ -27,7 +27,7 @@ pub fn dummy_url(db_name: &str) -> String {
 }
 
 /// `DATABASE_URL` 스킴이 빌드한 DB 백엔드와 맞는지 확인한다. 어긋나면 사람이 알아볼 오류 문구를 돌려준다.
-pub fn check_url_scheme(url: &str) -> Result<(), String> {
+pub(crate) fn check_url_scheme(url: &str) -> Result<(), String> {
     let scheme = url.split("://").next().unwrap_or("");
     #[cfg(not(feature = "sqlite"))]
     let ok = url.contains("://") && URL_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str());
@@ -139,12 +139,12 @@ pub const UTC_NOW: &str = "datetime('now')";
 ///
 /// SQLite 에는 간격 타입이 없어 이 함수가 없다. 세 DB 에서 모두 도는 코드는 [`utc_ago`]·[`utc_after`] 를 쓴다.
 #[cfg(feature = "mysql")]
-pub fn interval(n: &str, unit: &str) -> String {
+pub(crate) fn interval(n: &str, unit: &str) -> String {
     format!("INTERVAL {n} {unit}")
 }
 
 #[cfg(feature = "postgres")]
-pub fn interval(n: &str, unit: &str) -> String {
+pub(crate) fn interval(n: &str, unit: &str) -> String {
     let field = match unit.to_ascii_uppercase().as_str() {
         "SECOND" => "secs",
         "MINUTE" => "mins",
@@ -204,9 +204,9 @@ pub const SIGNED: &str = "INTEGER";
 /// 다른 워커가 잡은 행을 건너뛰는 행 잠금 절. SQLite 는 행 잠금이 없어 비어 있고,
 /// 대신 [`begin_write`] 가 쓰기 트랜잭션을 한 번에 하나로 만든다.
 #[cfg(not(feature = "sqlite"))]
-pub const SKIP_LOCKED: &str = "FOR UPDATE SKIP LOCKED";
+pub(crate) const SKIP_LOCKED: &str = "FOR UPDATE SKIP LOCKED";
 #[cfg(feature = "sqlite")]
-pub const SKIP_LOCKED: &str = "";
+pub(crate) const SKIP_LOCKED: &str = "";
 
 /// 읽은 값으로 쓰는 트랜잭션을 시작한다.
 ///
