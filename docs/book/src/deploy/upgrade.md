@@ -1,0 +1,117 @@
+# 업그레이드와 버전 정책
+
+aileno 를 다음 minor 로 올릴 때 볼 문서입니다. 변경 전체 목록은 [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md)에 있고, 여기에는 앱에서 **무엇을 바꿔야 하는지**만 적습니다.
+
+## 버전 정책
+
+- 0.x 동안 breaking 변경은 minor 를, 호환되는 수정은 patch 를 올립니다. 1.0 이후에는 SemVer 를 따릅니다.
+- 한 번에 한 minor 씩 올립니다. 이 문서의 안내는 0.4 → 0.5 부터 있고, 그 이전 구간은 CHANGELOG 의 "호환성 깨짐" 항목을 봅니다.
+
+### 공개 항목 제거 (deprecation)
+
+0.6.0 부터 적용합니다.
+
+- 공개 항목은 **최소 한 minor 전에** `#[deprecated]` 로 예고한 뒤에만 제거합니다. 0.6 에서 예고한 항목은 빨라도 0.7 에서 제거합니다.
+- 예고에는 시작 버전과 대체 방법을 적습니다: `#[deprecated(since = "0.6.0", note = "utc_ago 를 쓰세요")]`. CHANGELOG 에도 같은 내용을 적습니다.
+- 이름 변경도 제거입니다. 새 이름을 먼저 추가하고 옛 이름은 예고한 채로 한 minor 이상 남겨 둡니다.
+- 예고 기간에는 앱이 그대로 컴파일되고 경고만 나옵니다. `-D warnings` 로 빌드하는 앱은 이 경고가 오류가 되므로, 올릴 때 함께 고칩니다.
+
+0.5.0 의 제거는 이 규칙을 정하기 전이라 예고 없이 이루어졌습니다.
+
+### 최소 Rust 버전 (MSRV)
+
+- 현재 `aileno` 의 MSRV 는 **Rust 1.94** 입니다(`Cargo.toml` 의 `rust-version`).
+- MSRV 는 minor 에서만 올리고 patch 에서는 올리지 않습니다. 올릴 때는 CHANGELOG 의 호환성 깨짐 항목에 이전 버전, 새 버전, 이유를 적습니다.
+- `wasm` 기능(`aileno-wasm`)은 wasmtime 때문에 Rust 1.97 이상이 필요합니다.
+- CI 는 최신 안정 버전으로 빌드합니다. 1.94 로 직접 빌드하는 검사는 아직 없습니다.
+
+## 0.4 → 0.5
+
+대부분의 앱은 버전과 feature 만 바꾸면 됩니다. 실제 앱 [AINoto](https://github.com/aivance-kr/AINoto) 는 소스 수정 없이 올라갔습니다([측정 기록](#측정-기록-ainoto)).
+
+### 1. 버전 올리기 (자동 치환)
+
+앱의 `Cargo.toml` 이 있는 폴더에서 실행합니다. crates.io 버전으로 적은 앱:
+
+```bash
+sed -i.bak -E '/^aileno(-wasm)? *=/s/"0\.4(\.[0-9]+)?"/"0.5"/' Cargo.toml && rm Cargo.toml.bak
+```
+
+git 태그로 적은 앱:
+
+```bash
+sed -i.bak -E '/^aileno(-wasm)? *=/s/tag = "v0\.4\.[0-9]+"/tag = "v0.5.0"/' Cargo.toml && rm Cargo.toml.bak
+```
+
+### 2. feature 켜기 (판단 필요)
+
+`redis` 와 `jwt` 가 기본에서 빠졌습니다. 아래에 해당하면 `aileno` 의존성의 `features` 에 더합니다.
+
+| 조건 | 더할 feature | 빠뜨리면 |
+|---|---|---|
+| 운영·개발 `.env` 중 하나라도 `CACHE_DRIVER=redis` 또는 `SESSION_DRIVER=redis` | `redis` | **컴파일은 되고 서버가 시작되지 않는다** |
+| 앱을 설치하는 사람이 Redis 를 고를 수 있게 안내한다 | `redis` | 위와 같다 |
+| `aileno::jwt`, `ctx.jwt_user()`, `ctx.revoke_jwt()` 를 쓴다 | `jwt` | 컴파일 오류(E0432, E0599) |
+
+```toml
+aileno = { version = "0.5", default-features = false, features = ["postgres", "redis"] }
+```
+
+`redis` 는 컴파일러가 잡아 주지 못합니다. 배포 전에 서버의 `.env` 를 직접 확인합니다.
+
+```bash
+grep -nE '^(CACHE|SESSION)_DRIVER=' .env
+```
+
+### 3. 컴파일 오류 고치기 (호출부 수정)
+
+`cargo check --all-targets` 를 실행하고 오류 코드로 찾습니다. 앱이 여러 DB 를 지원하면 DB feature 마다 확인합니다.
+
+| 오류 | 원인 | 고치는 방법 |
+|---|---|---|
+| E0004 `_` not covered | `AppError`, `DbValue`, `SessionDriver`, `CacheDriver`, `Locale` 의 변형을 모두 나열한 `match` | `_ => ..` 가지를 더한다 |
+| E0638 `..` required | `RealtimeMessage`, `RouteInfo`, `TestResponse` 구조 분해 | 끝에 `..` 를 더한다 |
+| E0603 `CacheError` is private | `CacheError(..)` 를 직접 만듦 | `AppError::msg("..")` 를 쓴다 |
+| E0432, E0603, E0624 | 공개 API 에서 빠진 모듈·타입·메서드 | 아래 대체 표를 본다 |
+
+| 빠진 항목 | 대체 |
+|---|---|
+| `dialect::interval` | `dialect::utc_ago`, `dialect::utc_after` |
+| `dialect::EPOCH_NOW` | `chrono::Utc::now().timestamp()` 를 바인딩 |
+| `db::rollback_latest` | `cargo spark migrate:rollback` |
+| `MemoryCache`, `RedisCache`, `CacheStore`, `Cache::new` | `ctx.cache`, `App::cache_handle()` |
+| `csrf::get_or_create_csrf_token` 등 `csrf` 상수 | 뷰의 `csrf_field()` |
+| `jwt::verify_jwt`, `jwt::is_jwt_revoked` | `JwtAuthFilter` |
+| `App::into_router_with_store` | `App::into_router()` |
+| `RealtimeHub::sse_stream` | `ctx.sse(..)` |
+| `JobQueue::try_dispatch`, `App::queue_handle` | `ctx.dispatch(..)` |
+
+여기 없는 항목은 CHANGELOG 의 0.5.0 절에 모두 있습니다. 이름만 바꾸면 되는 항목은 없어서 소스용 자동 치환 명령은 제공하지 않습니다.
+
+### 4. 확인
+
+```bash
+cargo check --all-targets && cargo test
+```
+
+그다음 운영과 같은 `.env` 로 한 번 실행해 `/readyz` 가 200 을 돌려주는지 봅니다. 2번의 `redis` 누락은 이 단계에서만 드러납니다.
+
+### 측정 기록 (AINoto)
+
+2027-01-01, AINoto `dev` (`3976c8e`) 를 aileno 0.4.0 에서 0.5.0 으로 올린 기록입니다.
+
+| 항목 | 결과 |
+|---|---|
+| 수정 파일 | 3개 (`Cargo.toml` 2줄, `README.md` 1줄, `Cargo.lock`). 소스 수정 0개 |
+| 컴파일 오류·경고 | 0건 (SQLite, MySQL + wasm, PostgreSQL 빌드 각각) |
+| 시작부터 테스트 통과까지 | 7분 42초. 이 중 전체 테스트가 약 5분(세 DB 를 동시에 실행) |
+| 테스트 | SQLite 692개, MySQL + wasm 689개, PostgreSQL 689개 모두 통과 |
+| 실행 확인 | 메모리 캐시와 Redis(캐시·세션) 설정으로 각각 실행해 `/readyz`, `/`, `/login` 이 200 |
+
+변경을 세 종류로 나누면 다음과 같습니다.
+
+- **자동 치환:** 버전 태그 2줄.
+- **호출부 수정:** 없음. AINoto 는 0.5.0 에서 빠진 항목을 쓰지 않는다.
+- **판단 필요:** `redis` feature 1건. 켜지 않아도 컴파일은 되지만 `CACHE_DRIVER=redis` 로 실행하면 시작하지 못한다. AINoto 는 Redis 를 선택지로 안내하므로 켰다.
+
+시간은 AI 코딩 도구로 작업한 값이고 CHANGELOG 를 읽은 시간은 들어 있지 않습니다. 앱 하나의 결과이므로 0.5.0 에서 빠진 항목을 쓰는 앱은 3번 단계만큼 더 걸립니다.

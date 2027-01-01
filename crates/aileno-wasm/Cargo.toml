@@ -3,6 +3,8 @@ name = "aileno-wasm"
 version.workspace = true
 edition.workspace = true
 description = "AILeno 용 ai-Nex Wasm 필터·위젯 (wasmtime 포함, Rust 1.97+)"
+# ainex-core(wasmtime) 요구 버전. 워크스페이스 기본값 1.94 보다 높다
+rust-version = "1.97"
 license.workspace = true
 publish = false
 

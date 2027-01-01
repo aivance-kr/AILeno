@@ -320,7 +320,7 @@ DB 백엔드는 빌드당 정확히 하나만 고를 수 있으며 `DATABASE_URL
 
 ## 상태
 
-0.x 단계입니다. 0.x 동안 breaking 변경은 minor 버전을, 호환되는 수정은 patch 버전을 올립니다. 자세한 내용은 [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md)를 보세요.
+0.x 단계입니다. 0.x 동안 breaking 변경은 minor 버전을, 호환되는 수정은 patch 버전을 올립니다. 버전을 올리는 방법과 deprecation·MSRV 정책은 [업그레이드와 버전 정책](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/upgrade.md)에, 변경 내역은 [CHANGELOG](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/CHANGELOG.md)에 있습니다.
 
 ## 링크
 
