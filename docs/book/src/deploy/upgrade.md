@@ -112,6 +112,6 @@ cargo check --all-targets && cargo test
 
 - **자동 치환:** 버전 태그 2줄.
 - **호출부 수정:** 없음. AINoto 는 0.5.0 에서 빠진 항목을 쓰지 않는다.
-- **판단 필요:** `redis` feature 1건. 켜지 않아도 컴파일과 테스트는 통과하지만 `CACHE_DRIVER=redis` 로 실행하면 시작하지 못한다. AINoto 는 Redis 를 선택지로 안내하므로 켰다.
+- **판단 필요:** `redis` feature 1건. 켜지 않아도 컴파일은 되지만 `CACHE_DRIVER=redis` 로 실행하면 시작하지 못한다. AINoto 는 Redis 를 선택지로 안내하므로 켰다.
 
 시간은 AI 코딩 도구로 작업한 값이고 CHANGELOG 를 읽은 시간은 들어 있지 않습니다. 앱 하나의 결과이므로 0.5.0 에서 빠진 항목을 쓰는 앱은 3번 단계만큼 더 걸립니다.
