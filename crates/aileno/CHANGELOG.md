@@ -4,6 +4,8 @@
 
 공개 API 정책: 0.x 동안 모든 `pub mod` 를 유지하되, 사용처가 적은 모듈(`jwt`, `validation`)은 minor 버전에서 breaking 변경(축소·이름 변경)이 있을 수 있다.
 
+제거·MSRV 정책: 0.6.0 부터 공개 항목은 최소 한 minor 전에 `#[deprecated]` 로 예고한 뒤에만 제거한다. MSRV 는 minor 에서만 올리고 여기에 적는다. 자세한 내용과 버전별 업그레이드 방법은 [업그레이드와 버전 정책](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/upgrade.md)에 있다.
+
 ## [Unreleased]
 
 ## [0.5.0] - 2026-12-31
