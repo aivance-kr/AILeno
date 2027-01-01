@@ -328,7 +328,7 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/size", size_page)
         .post("/register", register)
         .post("/login", login)
-        .get("/logout", logout)
+        .post("/logout", logout)
         .post("/upload", upload)
         .get("/items", items)
         .get("/cached-count", cached_count)
@@ -386,7 +386,7 @@ async fn login_locks_after_repeated_failures_and_success_clears() {
     }
     let ok = app.client.post_form("/login", &login("secret123")).await;
     assert_eq!(ok.location(), Some("/dashboard"));
-    app.client.get("/logout").await;
+    app.client.post_form("/logout", &[]).await;
 
     // 3회 연속 실패 → 잠금: 올바른 비밀번호도 거부
     for _ in 0..3 {
@@ -457,7 +457,7 @@ async fn register_login_logout_flow() {
     assert!(res.json()["user_id"].as_i64().unwrap_or(0) > 0);
 
     // 로그아웃 → 세션 파기, 다시 보호 페이지는 막힘
-    let res = app.client.get("/logout").await;
+    let res = app.client.post_form("/logout", &[]).await;
     assert_eq!(res.location(), Some("/form"));
     assert_eq!(
         app.client.get("/dashboard").await.location(),

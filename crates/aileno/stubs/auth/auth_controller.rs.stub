@@ -7,6 +7,48 @@ use crate::framework::core::{AppError, AppResult, Ctx};
 use crate::framework::db::Model;
 use crate::framework::rate_limit::LoginThrottle;
 use minijinja::context;
+use tokio::sync::Semaphore;
+
+/// 동시에 계산할 비밀번호 해시 수. Argon2 는 한 건에 약 19MB 를 쓰므로 로그인이 몰려도 메모리가 넘치지 않게 막는다.
+static HASH_SLOTS: Semaphore = Semaphore::const_new(4);
+
+/// 무거운 Argon2 계산을 블로킹 스레드에서 실행해 다른 요청이 멈추지 않게 한다.
+async fn run_hashing<T, F>(work: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+{
+    let slot = HASH_SLOTS
+        .acquire()
+        .await
+        .map_err(|e| AppError::msg(format!("비밀번호 처리 대기 실패: {e}")))?;
+    tokio::task::spawn_blocking(move || {
+        // 요청이 취소돼도 계산이 끝날 때까지 자리를 유지한다
+        let _slot = slot;
+        work()
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("비밀번호 처리 실패: {e}")))?
+}
+
+fn hash_password(password: &str) -> Result<String, AppError> {
+    let salt = SaltString::generate(&mut OsRng);
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| AppError::msg(format!("비밀번호 암호화 실패: {e}")))?
+        .to_string())
+}
+
+/// 저장된 해시와 비교한다. 계정이 없으면(`None`) 더미 해시를 계산하고 실패로 처리해,
+/// 응답 시간으로 가입 여부를 알 수 없게 한다.
+fn verify_password(password: &str, stored: Option<&str>) -> Result<bool, AppError> {
+    let Some(stored) = stored else {
+        hash_password(password)?;
+        return Ok(false);
+    };
+    let parsed = PasswordHash::new(stored)?;
+    Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+}
 
 /// 로그인 폼 (GET /login)
 pub async fn login_form(ctx: Ctx) -> AppResult {
@@ -19,7 +61,7 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
         .await?;
 
     let email = ctx.post("email").map(String::as_str).unwrap_or_default();
-    let password = ctx.post("password").map(String::as_str).unwrap_or_default();
+    let password = ctx.post("password").cloned().unwrap_or_default();
 
     // 로그인 시도 제한(계정+IP 기준): 시도를 센 뒤 한도 초과·캐시 오류면 인증 자체를 하지 않는다
     let throttle = LoginThrottle::from_config(&ctx.cache);
@@ -27,16 +69,11 @@ pub async fn login_process(ctx: Ctx) -> AppResult {
         return ctx.redirect_with("/login", "error", format!("로그인 시도가 너무 많습니다. {wait}초 후 다시 시도해 주세요.")).await;
     }
 
-    // 없는 계정과 비밀번호 불일치를 같은 메시지로 처리(계정 존재 여부 비노출)
+    // 없는 계정과 비밀번호 불일치를 같은 메시지와 비슷한 응답 시간으로 처리(계정 존재 여부 비노출)
     let mismatch = "이메일 또는 비밀번호가 일치하지 않습니다.";
     let user = User::find_by_email(&ctx.db, email).await?;
-    let verified = match &user {
-        Some(u) => {
-            let parsed = PasswordHash::new(&u.password_hash)?;
-            Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
-        }
-        None => false,
-    };
+    let stored = user.as_ref().map(|u| u.password_hash.clone());
+    let verified = run_hashing(move || verify_password(&password, stored.as_deref())).await?;
     let Some(user) = user.filter(|_| verified) else {
         return ctx.redirect_with("/login", "error", mismatch).await;
     };
@@ -72,11 +109,7 @@ pub async fn register_process(ctx: Ctx) -> AppResult {
         return ctx.redirect_with("/register", "error", "이미 가입된 이메일 주소입니다.").await;
     }
 
-    let salt = SaltString::generate(&mut OsRng);
-    let password_hash = Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| AppError::msg(format!("비밀번호 암호화 실패: {e}")))?
-        .to_string();
+    let password_hash = run_hashing(move || hash_password(&password)).await?;
 
     User::insert(
         &ctx.db,
@@ -87,7 +120,7 @@ pub async fn register_process(ctx: Ctx) -> AppResult {
     ctx.redirect_with("/login", "success", "회원가입이 완료되었습니다. 로그인해주세요.").await
 }
 
-/// 로그아웃 (GET /logout)
+/// 로그아웃 (POST /logout). 다른 사이트의 링크로 로그아웃되지 않도록 CSRF 토큰이 있는 폼으로만 받는다.
 pub async fn logout(ctx: Ctx) -> AppResult {
     ctx.session.destroy().await;
     ctx.redirect("/login")

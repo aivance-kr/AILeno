@@ -192,6 +192,7 @@ DATABASE_URL=... APP_ENV=production JWT_SECRET=... ../../target/release/aileno s
 - [`docs/PRD.md`](docs/PRD.md) — 제품 요구사항
 - [`docs/TRD.md`](docs/TRD.md) — 기술 설계
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — 0.4.0에서 1.0.0까지 로드맵
+- [`SECURITY.md`](SECURITY.md) — 취약점 제보 방법과 지원 버전
 
 ## 라이선스
 

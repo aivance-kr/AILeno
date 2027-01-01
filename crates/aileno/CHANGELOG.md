@@ -4,7 +4,17 @@
 
 공개 API 정책: 0.x 동안 모든 `pub mod` 를 유지하되, 사용처가 적은 모듈(`jwt`, `validation`)은 minor 버전에서 breaking 변경(축소·이름 변경)이 있을 수 있다.
 
+제거·MSRV 정책: 0.6.0 부터 공개 항목은 최소 한 minor 전에 `#[deprecated]` 로 예고한 뒤에만 제거한다. MSRV 는 minor 에서만 올리고 여기에 적는다. 자세한 내용과 버전별 업그레이드 방법은 [업그레이드와 버전 정책](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/upgrade.md)에 있다.
+
 ## [Unreleased]
+
+### 보안
+
+`make:auth` 가 만드는 `src/app/controllers/auth.rs` 를 고쳤다. **이미 만든 앱에는 적용되지 않으므로** 업그레이드 가이드의 "0.5 → 0.6" 을 보고 직접 고친다.
+
+- 로그인: 없는 계정이어도 더미 해시를 계산한다. 응답 시간으로 가입 여부를 알아낼 수 있었다.
+- 로그인·회원가입: Argon2 계산을 블로킹 스레드로 옮기고 동시에 4건까지만 실행한다. 로그인이 몰리면 다른 요청까지 멈출 수 있었다.
+- 로그아웃: `GET` 대신 CSRF 토큰이 있는 `POST /logout` 으로 받는다. 다른 사이트의 링크로 로그아웃시킬 수 있었다.
 
 ## [0.5.0] - 2026-12-31
 
