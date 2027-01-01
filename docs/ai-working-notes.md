@@ -47,6 +47,7 @@ The framework's value is "a narrow path that lets AI write safe, consistent code
   - After publishing a release: set `baseline` in the file to that version and delete all entries.
   - Only the `mysql` + `testing` + `redis` + `jwt` features are checked (DB backends are mutually exclusive). The Rust and tool versions are pinned together in the workflow; bump both at once.
   - Not covered: breaks the tool has no lint for, such as some type and generic-bound changes. A green gate is not proof of compatibility.
+- Exception: the MSRV build (`.github/workflows/msrv.yml`) also runs on `feature → dev` PRs that touch `crates/aileno/` or the root `Cargo.toml`/`Cargo.lock`. It builds only `-p aileno` with the `rust-version` from the root `Cargo.toml` (`.0` patch), once per DB, with and without `redis`, `jwt` and `testing`. `aileno-wasm` and `ainex-core` need a newer Rust and are not covered.
 - Enable once per clone: `git config core.hooksPath .githooks`
   - `pre-commit`: formats staged `*.rs` with `cargo fmt` and re-stages
   - `pre-push`: `fmt --check` → confirms wasmtime, redis and jsonwebtoken are not included without the `wasm`/`redis`/`jwt` features → `check --release` → tests with the `wasm`, `redis` and `jwt` features, linted by clippy in the same build (`RUSTC_WORKSPACE_WRAPPER=clippy-driver`, `-D warnings`; without the `wasm32-wasip2` target: `wasm` clippy, then tests with only `redis` and `jwt`) → `audit` (if installed). Blocks direct pushes to `main`; skipped for docs-only changes
