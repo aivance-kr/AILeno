@@ -23,7 +23,8 @@ aileno 를 다음 minor 로 올릴 때 볼 문서입니다. 변경 전체 목록
 - 현재 `aileno` 의 MSRV 는 **Rust 1.94** 입니다(`Cargo.toml` 의 `rust-version`).
 - MSRV 는 minor 에서만 올리고 patch 에서는 올리지 않습니다. 올릴 때는 CHANGELOG 의 호환성 깨짐 항목에 이전 버전, 새 버전, 이유를 적습니다.
 - `wasm` 기능(`aileno-wasm`)은 wasmtime 때문에 Rust 1.97 이상이 필요합니다.
-- CI 는 최신 안정 버전으로 빌드합니다. 1.94 로 직접 빌드하는 검사는 아직 없습니다.
+- CI 는 최신 안정 버전으로 테스트하고, `aileno` 를 바꾸는 PR 에서는 Rust 1.94.0 으로도 빌드합니다(`.github/workflows/msrv.yml`). MySQL, PostgreSQL, SQLite 를 각각 기본 구성과 `redis`·`jwt`·`testing` 을 켠 구성으로 확인합니다.
+- 이 검사는 저장소의 `Cargo.lock` 에 고정된 의존성 기준입니다. 앱에서 의존성을 더 새 버전으로 올리면 그 의존성이 더 높은 Rust 를 요구할 수 있습니다.
 
 ## 0.4 → 0.5
 
