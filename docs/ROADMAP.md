@@ -116,7 +116,7 @@ axum 0.8 기반으로 AINoto가 빌드되고 테스트를 통과한다.
 
 - `cargo audit`/`cargo deny`를 CI 게이트로. 예외는 사유와
   만료일을 적어 관리한다.
-- SECURITY.md와 취약점 제보 경로 공개.
+- SECURITY.md와 취약점 제보 경로 공개. (완료, 2027-01-01)
 - validation·업로드·라우터 파싱에 퍼징 또는 프로퍼티 테스트.
   업로드 내용 검사(0.3.0)는 우회 케이스를 테스트로 고정한다.
 - 장시간 부하·soak 테스트: 큐·크론·세션·SSE/WebSocket 연결의
@@ -155,7 +155,7 @@ soak 테스트 결과가 기록돼 있다.
 - [ ] 업그레이드 가이드·MSRV 정책·deprecation 규칙 문서화
 - [ ] 지원 정책 명문화: 패치 백포트를 어디까지 하는지
       (예: 최신 minor만, 또는 1.x 전체 보안 패치)
-- [ ] SECURITY.md와 제보 경로 공개
+- [x] SECURITY.md와 제보 경로 공개
 - [ ] CHANGELOG에 1.0 약속 명시: breaking은 major에서만
 
 ## 1.0 이후로 미루는 것
