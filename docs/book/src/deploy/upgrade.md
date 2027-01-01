@@ -26,6 +26,25 @@ aileno 를 다음 minor 로 올릴 때 볼 문서입니다. 변경 전체 목록
 - CI 는 최신 안정 버전으로 테스트하고, `aileno` 를 바꾸는 PR 에서는 Rust 1.94.0 으로도 빌드합니다(`.github/workflows/msrv.yml`). MySQL, PostgreSQL, SQLite 를 각각 기본 구성과 `redis`·`jwt`·`testing` 을 켠 구성으로 확인합니다.
 - 이 검사는 저장소의 `Cargo.lock` 에 고정된 의존성 기준입니다. 앱에서 의존성을 더 새 버전으로 올리면 그 의존성이 더 높은 Rust 를 요구할 수 있습니다.
 
+## 0.5 → 0.6
+
+### 로그인 코드 고치기 (`make:auth` 를 쓴 앱)
+
+`make:auth` 가 만든 파일은 앱의 코드라서 aileno 버전을 올려도 바뀌지 않습니다. 고치지 않아도 컴파일과 동작은 그대로지만 아래 보안 문제가 남습니다.
+
+`src/app/controllers/auth.rs` 를 [새 생성 코드](https://github.com/aivance-kr/AILeno/blob/main/crates/aileno/stubs/auth/auth_controller.rs.stub)와 비교해 옮깁니다.
+
+1. **해시 함수:** `HASH_SLOTS`, `run_hashing`, `hash_password`, `verify_password` 를 추가하고 `login_process` 와 `register_process` 가 이 함수를 쓰게 합니다. 없는 계정도 같은 계산을 거치고, 계산이 다른 요청을 막지 않습니다. 앱에 `tokio` 의존성이 필요합니다.
+2. **로그아웃 라우트:** `src/main.rs` 의 `.get("/logout", ..)` 을 `.post("/logout", ..)` 으로 바꿉니다.
+3. **로그아웃 링크:** 뷰의 `<a href="/logout">` 을 아래 폼으로 바꿉니다. 남겨 둔 링크는 405 를 돌려줍니다.
+
+```html
+<form method="POST" action="/logout">
+  {{ csrf_field() | safe }}
+  <button type="submit">로그아웃</button>
+</form>
+```
+
 ## 0.4 → 0.5
 
 대부분의 앱은 버전과 feature 만 바꾸면 됩니다. 실제 앱 [AINoto](https://github.com/aivance-kr/AINoto) 는 소스 수정 없이 올라갔습니다([측정 기록](#측정-기록-ainoto)).

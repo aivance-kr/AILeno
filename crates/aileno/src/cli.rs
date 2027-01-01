@@ -595,6 +595,9 @@ fn generate_resource(name: &str) {
     }
 }
 
+/// 로그아웃은 POST 로만 받으므로 링크 대신 뷰에 넣을 폼을 안내한다.
+const LOGOUT_FORM: &str = r#"<form method="POST" action="/logout">{{ csrf_field() | safe }}<button type="submit">로그아웃</button></form>"#;
+
 fn generate_auth_scaffold() {
     if !ensure_project_root() {
         return;
@@ -636,8 +639,10 @@ fn generate_auth_scaffold() {
     println!("      .post(\"/login\", app::controllers::auth::login_process)");
     println!("      .get(\"/register\", app::controllers::auth::register_form)");
     println!("      .post(\"/register\", app::controllers::auth::register_process)");
-    println!("      .get(\"/logout\", app::controllers::auth::logout)");
+    println!("      .post(\"/logout\", app::controllers::auth::logout)");
     println!("   3. 보호할 라우트: .group(\"/admin\", &[AuthFilter::boxed()], |g| ...)");
+    println!("   4. 뷰에 로그아웃 버튼 추가:");
+    println!("      {LOGOUT_FORM}");
 }
 
 // ───────────────────────────── 라우트 목록 ─────────────────────────────

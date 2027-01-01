@@ -209,7 +209,7 @@ use app::filters::auth::AuthFilter;
         .post("/login", app::controllers::auth::login_process)
         .get("/register", app::controllers::auth::register_form)
         .post("/register", app::controllers::auth::register_process)
-        .get("/logout", app::controllers::auth::logout)
+        .post("/logout", app::controllers::auth::logout)
         .get("/posts", app::controllers::post::index)
         .get("/posts/:id", app::controllers::post::show)
         .group("/posts", &[AuthFilter::boxed()], |g| {
@@ -219,6 +219,15 @@ use app::filters::auth::AuthFilter;
 ```
 
 `/posts/:id`와 `/posts/create`가 겹치면 정적 경로가 우선합니다.
+
+로그아웃은 `POST`만 받습니다. 주소창이나 링크로는 동작하지 않으므로 뷰에 버튼을 둡니다.
+
+```html
+<form method="POST" action="/logout">
+  {{ csrf_field() | safe }}
+  <button type="submit">로그아웃</button>
+</form>
+```
 
 ## 7. 확인
 
