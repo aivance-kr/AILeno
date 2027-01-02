@@ -17,7 +17,7 @@ JWT 는 `jwt` feature 로 빌드해야 합니다. 없이 빌드하면 `aileno::j
 
 ```toml
 [dependencies]
-aileno = { version = "0.5", features = ["jwt"] }
+aileno = { version = "0.6", features = ["jwt"] }
 ```
 
 ```rust
