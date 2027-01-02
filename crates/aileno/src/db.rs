@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use minijinja::value::{Enumerator, Object, Value};
 use serde::{Serialize, Serializer};
 use sqlx::{migrate::Migrator, pool::PoolOptions, AssertSqlSafe, FromRow, QueryBuilder};
-use std::{collections::BTreeMap, fmt::Display, sync::Arc};
+use std::{collections::BTreeMap, fmt::Display, sync::Arc, time::Duration};
 
 /// 이 빌드가 쓰는 DB 드라이버. 앱·스텁은 sqlx 의 DB 별 타입 대신 아래 별칭을 쓴다.
 #[cfg(feature = "mysql")]
@@ -25,9 +25,82 @@ pub type DbRow = <Db as sqlx::Database>::Row;
 /// - WAL, 외래 키 검사, 쓰기 잠금 대기 5초. 파일과 상위 폴더가 없으면 만든다(`?mode=` 를 쓰면 그 값을 따른다).
 /// - `sqlite::memory:` 는 연결 하나를 닫지 않고 계속 쓴다. 메모리 DB 는 연결이 모두 닫히면 사라지고,
 ///   여러 연결이 캐시를 공유하면 `busy_timeout` 이 듣지 않는 잠금 오류가 난다.
+///
+/// 풀 크기 외의 설정은 기본값이다. `App::from_config`는 `DB_*` 환경변수를 모두 적용한다.
 pub async fn connect(url: &str, max_connections: u32) -> Result<DbPool, sqlx::Error> {
+    connect_with(url, PoolSettings::new(max_connections)).await
+}
+
+/// 커넥션 풀 설정 (`DB_MAX_CONNECTIONS`, `DB_MIN_CONNECTIONS`, `DB_ACQUIRE_TIMEOUT_SECS`,
+/// `DB_IDLE_TIMEOUT_SECS`, `DB_MAX_LIFETIME_SECS`)
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PoolSettings {
+    pub max_connections: u32,
+    pub min_connections: u32,
+    /// 빈 연결을 기다리는 최대 시간. 넘으면 `PoolTimedOut`(응답은 503)
+    pub acquire_timeout: Duration,
+    /// 쓰지 않는 연결을 닫기까지의 시간. `None`이면 닫지 않는다
+    pub idle_timeout: Option<Duration>,
+    /// 연결을 새로 바꾸기까지의 시간. `None`이면 바꾸지 않는다
+    pub max_lifetime: Option<Duration>,
+}
+
+impl PoolSettings {
+    /// 풀 크기만 정하고 나머지는 기본값(환경변수 기본값과 같다)
+    pub fn new(max_connections: u32) -> Self {
+        Self {
+            max_connections,
+            min_connections: 0,
+            acquire_timeout: Duration::from_secs(30),
+            idle_timeout: Some(Duration::from_secs(600)),
+            max_lifetime: Some(Duration::from_secs(1800)),
+        }
+    }
+
+    pub fn from_config(config: &crate::config::AppConfig) -> Self {
+        Self {
+            max_connections: config.db_max_connections,
+            min_connections: config.db_min_connections,
+            acquire_timeout: Duration::from_secs(config.db_acquire_timeout_secs),
+            idle_timeout: crate::config::secs_or_off(config.db_idle_timeout_secs),
+            max_lifetime: crate::config::secs_or_off(config.db_max_lifetime_secs),
+        }
+    }
+
+    /// 부팅은 되지만 요청을 처리하지 못하게 되는 값을 미리 거른다.
+    pub fn check(&self) -> Result<(), String> {
+        if self.max_connections == 0 {
+            return Err("DB_MAX_CONNECTIONS 는 1 이상이어야 합니다.".into());
+        }
+        if self.min_connections > self.max_connections {
+            return Err(format!(
+                "DB_MIN_CONNECTIONS({}) 는 DB_MAX_CONNECTIONS({}) 보다 클 수 없습니다.",
+                self.min_connections, self.max_connections
+            ));
+        }
+        if self.acquire_timeout.is_zero() {
+            return Err("DB_ACQUIRE_TIMEOUT_SECS 는 1 이상이어야 합니다.".into());
+        }
+        Ok(())
+    }
+
+    fn options(&self) -> PoolOptions<Db> {
+        PoolOptions::new()
+            .max_connections(self.max_connections)
+            .min_connections(self.min_connections)
+            .acquire_timeout(self.acquire_timeout)
+            .idle_timeout(self.idle_timeout)
+            .max_lifetime(self.max_lifetime)
+    }
+}
+
+/// [`connect`]와 같지만 풀 설정을 모두 받는다.
+pub(crate) async fn connect_with(url: &str, settings: PoolSettings) -> Result<DbPool, sqlx::Error> {
     dialect::check_url_scheme(url).map_err(|e| sqlx::Error::Configuration(e.into()))?;
-    let pool = PoolOptions::<Db>::new().max_connections(max_connections);
+    settings
+        .check()
+        .map_err(|e| sqlx::Error::Configuration(e.into()))?;
+    let pool = settings.options();
     #[cfg(not(feature = "sqlite"))]
     {
         pool.connect(url).await
@@ -58,7 +131,6 @@ fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
 #[cfg(feature = "sqlite")]
 async fn connect_sqlite(pool: PoolOptions<Db>, url: &str) -> Result<DbPool, sqlx::Error> {
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-    use std::time::Duration;
 
     let options: SqliteConnectOptions = url.parse()?;
     let options = options
@@ -557,6 +629,80 @@ impl Serialize for Pager {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pool_settings_reach_the_pool_and_zero_means_unlimited() {
+        let settings = PoolSettings {
+            max_connections: 7,
+            min_connections: 2,
+            acquire_timeout: Duration::from_secs(3),
+            idle_timeout: Some(Duration::from_secs(60)),
+            max_lifetime: None,
+        };
+        let options = settings.options();
+        assert_eq!(options.get_max_connections(), 7);
+        assert_eq!(options.get_min_connections(), 2);
+        assert_eq!(options.get_acquire_timeout(), Duration::from_secs(3));
+        assert_eq!(options.get_idle_timeout(), Some(Duration::from_secs(60)));
+        assert_eq!(options.get_max_lifetime(), None);
+    }
+
+    #[test]
+    fn pool_settings_follow_config_fields() {
+        let mut config = crate::config::AppConfig::from_env();
+        config.db_max_connections = 8;
+        config.db_min_connections = 1;
+        config.db_acquire_timeout_secs = 5;
+        config.db_idle_timeout_secs = 0;
+        config.db_max_lifetime_secs = 90;
+        let options = PoolSettings::from_config(&config).options();
+        assert_eq!(options.get_max_connections(), 8);
+        assert_eq!(options.get_min_connections(), 1);
+        assert_eq!(options.get_acquire_timeout(), Duration::from_secs(5));
+        assert_eq!(options.get_idle_timeout(), None);
+        assert_eq!(options.get_max_lifetime(), Some(Duration::from_secs(90)));
+    }
+
+    #[test]
+    fn default_pool_settings_match_sqlx_defaults() {
+        let ours = PoolSettings::new(10).options();
+        let sqlx = PoolOptions::<Db>::new();
+        assert_eq!(ours.get_min_connections(), sqlx.get_min_connections());
+        assert_eq!(ours.get_acquire_timeout(), sqlx.get_acquire_timeout());
+        assert_eq!(ours.get_idle_timeout(), sqlx.get_idle_timeout());
+        assert_eq!(ours.get_max_lifetime(), sqlx.get_max_lifetime());
+    }
+
+    #[test]
+    fn unusable_pool_settings_are_rejected() {
+        let ok = PoolSettings::new(10);
+        assert!(ok.check().is_ok());
+        for (bad, key) in [
+            (
+                PoolSettings {
+                    max_connections: 0,
+                    ..ok
+                },
+                "DB_MAX_CONNECTIONS",
+            ),
+            (
+                PoolSettings {
+                    min_connections: 11,
+                    ..ok
+                },
+                "DB_MIN_CONNECTIONS",
+            ),
+            (
+                PoolSettings {
+                    acquire_timeout: Duration::ZERO,
+                    ..ok
+                },
+                "DB_ACQUIRE_TIMEOUT_SECS",
+            ),
+        ] {
+            assert!(bad.check().unwrap_err().contains(key), "{key}");
+        }
+    }
+
     #[derive(sqlx::FromRow)]
     struct Row {
         #[allow(dead_code)]
@@ -807,6 +953,21 @@ mod tests {
                 .await;
             assert!(write.is_err());
             db.close().await;
+        }
+
+        #[tokio::test]
+        async fn memory_database_ignores_connection_recycling() {
+            let settings = PoolSettings {
+                min_connections: 3,
+                idle_timeout: Some(Duration::from_secs(1)),
+                max_lifetime: Some(Duration::from_secs(1)),
+                ..PoolSettings::new(10)
+            };
+            let db = connect_with("sqlite::memory:", settings).await.unwrap();
+            assert_eq!(db.options().get_max_connections(), 1);
+            assert_eq!(db.options().get_min_connections(), 1);
+            assert_eq!(db.options().get_idle_timeout(), None);
+            assert_eq!(db.options().get_max_lifetime(), None);
         }
 
         #[tokio::test]

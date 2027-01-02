@@ -242,6 +242,15 @@ mod tests {
         (buf, tracing::subscriber::set_default(subscriber))
     }
 
+    #[test]
+    fn pool_exhaustion_is_logged_as_error_with_the_setting_to_check() {
+        let (logs, _guard) = capture_logs();
+        let _ = crate::core::AppError::from(sqlx::Error::PoolTimedOut);
+        let text = logs.text();
+        assert!(text.contains("\"level\":\"ERROR\""), "{text}");
+        assert!(text.contains("DB_MAX_CONNECTIONS"), "{text}");
+    }
+
     fn test_router() -> Router {
         Router::new()
             .route("/hello", get(|| async { "hi" }))

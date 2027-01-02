@@ -33,6 +33,7 @@ pub mod helpers;
 #[cfg(feature = "jwt")]
 pub mod jwt;
 pub mod observability;
+mod pool_exhausted;
 pub mod prelude;
 pub mod rate_limit;
 pub mod realtime;
@@ -44,6 +45,7 @@ mod session_file;
 mod session_redis;
 mod session_store;
 pub mod theme;
+mod timeouts;
 pub mod upload;
 pub mod validation;
 pub mod view_globals;

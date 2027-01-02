@@ -46,7 +46,7 @@ if let Some(file) = ctx.file("thumbnail") {
 
 ## 에러 처리 (`AppError`)
 
-`?`로 `sqlx`, `minijinja`, `io`, `serde_json` 등이 자동 변환(500)됩니다. 상세 메시지는 `APP_ENV=development`에서만 노출됩니다.
+`?`로 `sqlx`, `minijinja`, `io`, `serde_json` 등이 자동 변환(500)됩니다. DB 연결 풀이 고갈된 오류만 503 입니다. 상세 메시지는 `APP_ENV=development`에서만 노출됩니다.
 
 ```rust
 let post = Post::find(&ctx.db, id).await?

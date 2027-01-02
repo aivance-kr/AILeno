@@ -25,6 +25,11 @@ pub fn env_num<T: std::str::FromStr>(key: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// 초 단위 설정값 → 시간. 0은 끔(`None`)
+pub(crate) fn secs_or_off(secs: u64) -> Option<std::time::Duration> {
+    (secs > 0).then(|| std::time::Duration::from_secs(secs))
+}
+
 /// 개발 환경 여부. 알려진 개발용 값만 true — 그 외(오타 포함)는 운영과 같은 안전 쪽 기본값을 쓴다.
 fn is_dev_env(app_env: &str) -> bool {
     matches!(
@@ -137,6 +142,14 @@ pub struct AppConfig {
     pub view_dir: String,
     pub database_url: String,
     pub db_max_connections: u32,
+    /// 놀고 있어도 유지할 최소 연결 수 (`DB_MIN_CONNECTIONS`)
+    pub db_min_connections: u32,
+    /// 빈 연결을 기다리는 최대 시간 (`DB_ACQUIRE_TIMEOUT_SECS`). 넘으면 503으로 응답한다
+    pub db_acquire_timeout_secs: u64,
+    /// 쓰지 않는 연결을 닫기까지의 시간 (`DB_IDLE_TIMEOUT_SECS`, 0이면 닫지 않음)
+    pub db_idle_timeout_secs: u64,
+    /// 연결을 새로 바꾸기까지의 시간 (`DB_MAX_LIFETIME_SECS`, 0이면 바꾸지 않음)
+    pub db_max_lifetime_secs: u64,
     pub auto_migrate: bool,
     pub session_driver: SessionDriver,
     /// 파일 세션 디렉터리 (`SESSION_FILE_PATH`, `SESSION_DRIVER=file`일 때)
@@ -168,6 +181,12 @@ pub struct AppConfig {
     pub cors_credentials: bool,
     pub cors_max_age_secs: u64,
     pub max_body_mb: usize,
+    /// 요청 헤더를 기다리는 최대 시간(초) (`HEADER_TIMEOUT_SECS`, 0이면 제한 없음). 요청 사이에 쉬는 연결도 같이 닫는다
+    pub header_timeout_secs: u64,
+    /// 요청 본문 전송이 멈추거나 지나치게 느릴 때 끊기까지의 시간(초) (`BODY_TIMEOUT_SECS`, 0이면 제한 없음)
+    pub body_timeout_secs: u64,
+    /// 컨트롤러 액션의 최대 실행 시간(초) (`REQUEST_TIMEOUT_SECS`, 기본 0 = 제한 없음)
+    pub request_timeout_secs: u64,
     /// 종료 신호 뒤 처리 중인 요청을 기다리는 최대 시간(초) (`SHUTDOWN_TIMEOUT_SECS`)
     pub shutdown_timeout_secs: u64,
     pub jwt_secret: String,
@@ -294,6 +313,10 @@ impl AppConfig {
             view_dir: env("VIEW_DIR", "views"),
             database_url: env("DATABASE_URL", ""),
             db_max_connections: env_num("DB_MAX_CONNECTIONS", 10),
+            db_min_connections: env_num("DB_MIN_CONNECTIONS", 0),
+            db_acquire_timeout_secs: env_num("DB_ACQUIRE_TIMEOUT_SECS", 30),
+            db_idle_timeout_secs: env_num("DB_IDLE_TIMEOUT_SECS", 600),
+            db_max_lifetime_secs: env_num("DB_MAX_LIFETIME_SECS", 1800),
             auto_migrate: env_bool("AUTO_MIGRATE", is_prod),
             session_driver,
             session_file_path: env("SESSION_FILE_PATH", "storage/sessions"),
@@ -321,6 +344,9 @@ impl AppConfig {
             cors_credentials,
             cors_max_age_secs,
             max_body_mb: env_num("MAX_BODY_MB", 20),
+            header_timeout_secs: env_num("HEADER_TIMEOUT_SECS", 75),
+            body_timeout_secs: env_num("BODY_TIMEOUT_SECS", 30),
+            request_timeout_secs: env_num("REQUEST_TIMEOUT_SECS", 0),
             shutdown_timeout_secs: env_num("SHUTDOWN_TIMEOUT_SECS", 10),
             jwt_secret,
             jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),
