@@ -28,6 +28,22 @@ aileno 를 다음 minor 로 올릴 때 볼 문서입니다. 변경 전체 목록
 
 ## 0.5 → 0.6
 
+공개 API 는 0.5.0 과 같아서 버전만 올리면 됩니다.
+
+### 버전 올리기 (자동 치환)
+
+앱의 `Cargo.toml` 이 있는 폴더에서 실행합니다. crates.io 버전으로 적은 앱:
+
+```bash
+sed -i.bak -E '/^aileno(-wasm)? *=/s/"0\.5(\.[0-9]+)?"/"0.6"/' Cargo.toml && rm Cargo.toml.bak
+```
+
+git 태그로 적은 앱:
+
+```bash
+sed -i.bak -E '/^aileno(-wasm)? *=/s/tag = "v0\.5\.[0-9]+"/tag = "v0.6.0"/' Cargo.toml && rm Cargo.toml.bak
+```
+
 ### 로그인 코드 고치기 (`make:auth` 를 쓴 앱)
 
 `make:auth` 가 만든 파일은 앱의 코드라서 aileno 버전을 올려도 바뀌지 않습니다. 고치지 않아도 컴파일과 동작은 그대로지만 아래 보안 문제가 남습니다.
