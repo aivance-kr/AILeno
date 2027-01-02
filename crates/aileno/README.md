@@ -135,7 +135,7 @@ touch src/app/{controllers,models,filters,jobs}/mod.rs public/.gitkeep
 
 ```toml
 [dependencies]
-aileno = { version = "0.5", default-features = false, features = ["sqlite"] }
+aileno = { version = "0.6", default-features = false, features = ["sqlite"] }
 # #[tokio::main] 비동기 런타임
 tokio = { version = "1", features = ["full"] }
 # migrate!() 매크로와 모델의 FromRow derive (매크로가 앱에서 sqlx 경로를 직접 찾는다)
