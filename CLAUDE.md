@@ -90,4 +90,4 @@ Always-on essentials:
 - Do not add features to `crates/aileno/` without telling the user and getting approval; solve in `src/app/` first.
 - No guessing Axum/SQLx syntax: use only documented APIs. Verify with `cargo check`, `clippy -D warnings`, `cargo test`.
 - SQL must stay valid on MySQL 8 / MariaDB 10.6+ / PostgreSQL / SQLite; DB-specific SQL only in `dialect`/`cfg`; use `where_eq_ci` for emails/tags.
-- Pre-push hook enables with `git config core.hooksPath .githooks`; CI runs only on `dev → main`, except the public API gate (`semver.yml`), the MSRV build (`msrv.yml`) and the dependency audit (`audit.yml`), which also run on PRs to `dev`.
+- Pre-push hook enables with `git config core.hooksPath .githooks`; CI runs only on `dev → main`, except the public API gate (`semver.yml`), the MSRV build (`msrv.yml`) and the dependency gates (`audit.yml`: `cargo audit`, `cargo deny`), which also run on PRs to `dev`.
