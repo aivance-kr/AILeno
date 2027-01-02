@@ -10,9 +10,10 @@ use crate::{
     config::AppConfig,
     core::{App, AppError, AppResult, AppSession, Ctx, Filter},
     csrf::CsrfFilter,
-    db::{rollback_latest, Model},
+    db::{rollback_latest, DbPool, Model},
     db_value::DbValue,
     rate_limit::LoginThrottle,
+    session_store::DbSessionStore,
     testing::{test_db, FilePart, TestClient, TestDb},
 };
 use argon2::{
@@ -31,7 +32,11 @@ use minijinja::context;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::migrate::Migrator;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 // ───────────────────────────── 픽스처 ─────────────────────────────
 
@@ -1031,4 +1036,71 @@ async fn view_globals_are_injected_and_overridable() {
     view_globals::remove("flash");
     let res = app.client.get("/vg").await;
     assert_eq!(res.text(), "|||tok");
+}
+
+// ───────────────────────────── 연결 풀 고갈 ─────────────────────────────
+
+/// 연결이 하나뿐이고 오래 기다리지 않는 풀
+async fn tiny_pool(db: &TestDb, wait: Duration) -> DbPool {
+    sqlx::pool::PoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(wait)
+        .connect_with(db.pool.connect_options().as_ref().clone())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn exhausted_pool_in_handler_is_503_without_details() {
+    let Some(db) = test_db().await else { return };
+    db.exec_script(ITEMS_SQL).await;
+    let views = TempViews::new();
+    let pool = tiny_pool(&db, Duration::from_millis(100)).await;
+    let app = App::with_pool(AppConfig::get(), pool.clone())
+        .view_dir(views.0.to_string_lossy())
+        .get("/items", items);
+    let mut client = TestClient::new(app.into_router());
+
+    let held = pool.acquire().await.unwrap();
+    let res = client.get("/items").await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!res.text().contains("pool"), "{}", res.text());
+
+    drop(held);
+    assert_eq!(client.get("/items").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn exhausted_pool_while_loading_session_is_503_after_one_wait() {
+    let Some(db) = test_db().await else { return };
+    let views = TempViews::new();
+    let wait = Duration::from_millis(500);
+    let pool = tiny_pool(&db, wait).await;
+    let store = DbSessionStore::new(pool.clone());
+    store.ensure_table().await.unwrap();
+    let app = App::with_pool(AppConfig::get(), pool.clone())
+        .view_dir(views.0.to_string_lossy())
+        .global_filter(CsrfFilter::boxed())
+        .get("/form", form_page)
+        .group("/dashboard", &[AuthFilter::boxed()], |g| {
+            g.get("/", dashboard)
+        });
+    let mut client = TestClient::new(app.into_router_with_store(store));
+    assert_eq!(client.get("/form").await.status, StatusCode::OK);
+
+    let held = pool.acquire().await.unwrap();
+    // 로그인 여부를 알 수 없는 상태다: 세션이 없는 것처럼 로그인 화면으로 보내면 안 된다
+    for path in ["/form", "/dashboard"] {
+        let started = Instant::now();
+        let res = client.get(path).await;
+        assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert!(
+            started.elapsed() < wait * 2,
+            "{path}: 세션 작업마다 다시 기다리면 안 된다 ({:?})",
+            started.elapsed()
+        );
+    }
+
+    drop(held);
+    assert_eq!(client.get("/form").await.status, StatusCode::OK);
 }

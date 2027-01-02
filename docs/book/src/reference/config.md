@@ -28,9 +28,17 @@ config.db_max_connections = 1;
 |----|--------|------|
 | `DATABASE_URL` | (DB 사용 시 필수) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://user:pw@host:5432/db`, SQLite 빌드는 `sqlite://storage/app.db`(실행 폴더 기준. 절대 경로는 `sqlite:///var/lib/app/app.db`) 또는 `sqlite::memory:`(재시작하면 사라짐, 연결 1개). 스킴이 빌드한 DB 와 다르면 시작 시 오류) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
+| `DB_MIN_CONNECTIONS` | 0 | 놀고 있어도 유지할 최소 연결 수. `DB_MAX_CONNECTIONS` 보다 클 수 없다 |
+| `DB_ACQUIRE_TIMEOUT_SECS` | 30 | 빈 연결을 기다리는 최대 시간(초, 1 이상). 넘으면 503 으로 응답하고 오류 로그를 남긴다 |
+| `DB_IDLE_TIMEOUT_SECS` | 600 | 쓰지 않는 연결을 닫기까지의 시간(초). 0 이면 닫지 않는다 |
+| `DB_MAX_LIFETIME_SECS` | 1800 | 연결을 새로 바꾸기까지의 시간(초). 0 이면 바꾸지 않는다. DB 서버나 방화벽이 연결을 끊는 시간보다 짧게 둔다 |
 | `AUTO_MIGRATE` | production만 true | 부팅 시 마이그레이션 자동 적용 |
 | `TEST_DATABASE_URL` | - | 통합 테스트 DB. 이름이 `_test`로 끝나야 하며 없으면 DB 테스트는 건너뜀 |
 | `TEST_REDIS_URL` | - | Redis 통합 테스트용 |
+
+SQLite 메모리 DB(`sqlite::memory:`)는 연결이 닫히면 데이터가 사라지므로 위 풀 설정과 관계없이 연결 하나를 닫지 않고 씁니다.
+
+풀이 고갈되면(`DB_ACQUIRE_TIMEOUT_SECS` 안에 빈 연결을 얻지 못하면) `?` 로 넘긴 DB 오류와 DB 세션 읽기·쓰기 모두 503 으로 응답하고 `DB 연결 풀 고갈` 오류 로그를 남깁니다. 느린 쿼리를 먼저 찾고, 그래도 부족하면 `DB_MAX_CONNECTIONS` 를 늘립니다(프로세스 수 × 풀 크기가 DB 서버의 최대 연결 수를 넘지 않게).
 
 ## 세션 · 보안
 

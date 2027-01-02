@@ -135,6 +135,10 @@ PostgreSQL 은 `DATABASE_URL` 을 `postgres://…` 로 바꾸고 `cargo run --no
 | `APP_HOST` / `APP_PORT` | 127.0.0.1 / 3000 | 바인딩 주소 |
 | `DATABASE_URL` | (필수, DB 명령 시) | `mysql://user:pw@host:3306/db` (PostgreSQL 빌드는 `postgres://…`, SQLite 빌드는 `sqlite://storage/app.db`) |
 | `DB_MAX_CONNECTIONS` | 10 | 커넥션 풀 크기 |
+| `DB_MIN_CONNECTIONS` | 0 | 놀고 있어도 유지할 최소 연결 수. `DB_MAX_CONNECTIONS` 보다 클 수 없다 |
+| `DB_ACQUIRE_TIMEOUT_SECS` | 30 | 빈 연결을 기다리는 최대 시간(초, 1 이상). 넘으면 503 으로 응답하고 오류 로그를 남긴다 |
+| `DB_IDLE_TIMEOUT_SECS` | 600 | 쓰지 않는 연결을 닫기까지의 시간(초). 0 이면 닫지 않는다 |
+| `DB_MAX_LIFETIME_SECS` | 1800 | 연결을 새로 바꾸기까지의 시간(초). 0 이면 바꾸지 않는다. DB 서버나 방화벽이 연결을 끊는 시간보다 짧게 둔다 |
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |

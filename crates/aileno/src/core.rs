@@ -1,4 +1,4 @@
-use crate::db::DbPool;
+use crate::db::{DbPool, PoolSettings};
 #[cfg(feature = "jwt")]
 use crate::jwt::Claims;
 use crate::{
@@ -9,6 +9,7 @@ use crate::{
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     force_https::force_https,
     observability::{healthz, readyz, request_log},
+    pool_exhausted,
     rate_limit::client_ip,
     realtime::RealtimeHub,
     security_headers::{SecurityHeaders, SecurityHeadersSettings},
@@ -118,7 +119,6 @@ macro_rules! app_error_from_display {
 app_error_from_display!(
     String,
     &str,
-    sqlx::Error,
     sqlx::migrate::MigrateError,
     minijinja::Error,
     std::io::Error,
@@ -129,6 +129,19 @@ app_error_from_display!(
 );
 #[cfg(feature = "jwt")]
 app_error_from_display!(jsonwebtoken::errors::Error);
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        if matches!(e, sqlx::Error::PoolTimedOut) {
+            pool_exhausted::log();
+            return Self::Status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                pool_exhausted::MESSAGE.to_string(),
+            );
+        }
+        Self::Message(e.to_string())
+    }
+}
 
 impl From<Response> for AppError {
     fn from(r: Response) -> Self {
@@ -745,6 +758,11 @@ impl FromRequest<AppState> for Ctx {
             }
         }
 
+        // 세션을 읽지 못한 채 액션을 실행하지 않는다
+        if pool_exhausted::session_unavailable() {
+            return Err(pool_exhausted::response());
+        }
+
         Ok(Ctx {
             state: state.clone(),
             db: state.db.clone(),
@@ -871,7 +889,7 @@ pub struct App {
 impl App {
     pub async fn from_config(config: &AppConfig) -> Result<Self, sqlx::Error> {
         let url = config.require_database_url();
-        let db = crate::db::connect(url, config.db_max_connections).await?;
+        let db = crate::db::connect_with(url, PoolSettings::from_config(config)).await?;
 
         if config.auto_migrate {
             tracing::info!("AUTO_MIGRATE: 마이그레이션 적용 중");
@@ -1161,6 +1179,7 @@ impl App {
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
             .layer(session_layer)
+            .layer(middleware::from_fn(pool_exhausted::guard))
             // 패닉은 연결을 끊는 대신 500으로 바꾼다. 세션 바깥이라 중단된 요청의 세션 변경은 저장되지 않고,
             // CORS·보안 헤더·요청 로그보다 안쪽이라 500 응답에도 그대로 적용된다.
             .layer(CatchPanicLayer::custom(panic_response));
