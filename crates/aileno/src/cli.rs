@@ -546,7 +546,7 @@ fn scaffold_resource(root: &Path, name: &str, ts: &str) -> Result<Vec<String>, S
 fn resource_routes(snake: &str, table: &str) -> String {
     let action = |name: &str| format!("app::controllers::{snake}::{name}");
     let mut out = format!(
-        "            .get(\"/{table}\", {})\n            .get(\"/{table}/:id\", {})\n",
+        "            .get(\"/{table}\", {})\n            .get(\"/{table}/{{id}}\", {})\n",
         action("index"),
         action("show"),
     );
@@ -556,9 +556,9 @@ fn resource_routes(snake: &str, table: &str) -> String {
     let writes = [
         ("get", "/create", "create"),
         ("post", "/store", "store"),
-        ("get", "/:id/edit", "edit"),
-        ("post", "/:id/update", "update"),
-        ("post", "/:id/delete", "delete"),
+        ("get", "/{id}/edit", "edit"),
+        ("post", "/{id}/update", "update"),
+        ("post", "/{id}/delete", "delete"),
     ]
     .map(|(method, path, name)| format!(".{method}(\"{path}\", {})", action(name)));
     out.push_str(&writes.join("\n                    "));
@@ -894,19 +894,51 @@ mod tests {
             .expect("AuthFilter 그룹");
         for line in [
             r#".get("/posts", app::controllers::post::index)"#,
-            r#".get("/posts/:id", app::controllers::post::show)"#,
+            r#".get("/posts/{id}", app::controllers::post::show)"#,
         ] {
             assert!(public.contains(line), "{line}");
         }
         for line in [
             r#".get("/create", app::controllers::post::create)"#,
             r#".post("/store", app::controllers::post::store)"#,
-            r#".get("/:id/edit", app::controllers::post::edit)"#,
-            r#".post("/:id/update", app::controllers::post::update)"#,
-            r#".post("/:id/delete", app::controllers::post::delete)"#,
+            r#".get("/{id}/edit", app::controllers::post::edit)"#,
+            r#".post("/{id}/update", app::controllers::post::update)"#,
+            r#".post("/{id}/delete", app::controllers::post::delete)"#,
         ] {
             assert!(protected.contains(line), "{line}");
             assert!(!public.contains(line), "{line}");
+        }
+    }
+
+    /// 경로 문법이 틀리면 컴파일은 되고 부팅 때 panic 하므로 실제 라우터에 등록해 본다.
+    #[tokio::test]
+    async fn route_snippet_paths_register_and_match() {
+        use axum::{routing::any, Router};
+        use tower::ServiceExt;
+
+        let snippet = resource_routes("post", "posts");
+        let (public, group) = snippet.split_once(".group(").expect("그룹");
+        let router = |code: &str| {
+            code.lines()
+                .filter(|l| l.contains("app::controllers::"))
+                .map(|l| l.split('"').nth(1).expect("경로"))
+                .fold(Router::new(), |r, path| r.route(path, any(|| async {})))
+        };
+        let app = router(public).nest("/posts", router(group));
+        for uri in [
+            "/posts",
+            "/posts/7",
+            "/posts/create",
+            "/posts/store",
+            "/posts/7/edit",
+            "/posts/7/update",
+            "/posts/7/delete",
+        ] {
+            let req = axum::http::Request::get(uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let status = app.clone().oneshot(req).await.unwrap().status();
+            assert_eq!(status, axum::http::StatusCode::OK, "{uri}");
         }
     }
 
@@ -920,13 +952,13 @@ mod tests {
             },
             RouteInfo {
                 method: "DELETE",
-                path: "/posts/:id".into(),
+                path: "/posts/{id}".into(),
                 filters: vec!["A", "B"],
             },
         ];
         assert_eq!(
             format_routes(&routes),
-            "METHOD  PATH        FILTERS\nGET     /           -\nDELETE  /posts/:id  A, B\n"
+            "METHOD  PATH         FILTERS\nGET     /            -\nDELETE  /posts/{id}  A, B\n"
         );
     }
 

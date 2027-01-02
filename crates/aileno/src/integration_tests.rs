@@ -326,7 +326,7 @@ async fn spawn_app() -> Option<TestApp> {
         .get("/vg", vg_page)
         .get("/vg-override", vg_override_page)
         .post("/form", form_submit)
-        .get("/param/:id", param_page)
+        .get("/param/{id}", param_page)
         .get("/param-missing", param_missing_page)
         .post("/redirect-with", redirect_with_action)
         .post("/redirect-back-with", redirect_back_with_action)

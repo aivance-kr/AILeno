@@ -13,7 +13,7 @@ aileno = { path = "../aileno", default-features = false }
 ainex-core = { path = "../ainex-core" }
 anyhow = "1"
 async-trait = "0.1"
-axum = "0.7"
+axum = "0.8"
 tracing = "0.1"
 
 [features]

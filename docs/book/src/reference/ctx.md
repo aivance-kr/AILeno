@@ -9,7 +9,7 @@
 | `ctx.get("key")` | `Option<&String>` | URL 쿼리스트링 |
 | `ctx.post("key")` | `Option<&String>` | urlencoded / multipart 텍스트 필드 |
 | `ctx.input("key")` | `Option<&String>` | POST 우선, 없으면 GET |
-| `ctx.param("id")` | `Option<&String>` | 라우트 파라미터 (`/posts/:id`) |
+| `ctx.param("id")` | `Option<&String>` | 라우트 파라미터 (`/posts/{id}`) |
 | `ctx.param_or("id", err)?` | `T: FromStr` | 변환한 라우트 파라미터. 없거나 변환할 수 없으면 `err` 반환 (예: `(StatusCode::NOT_FOUND, "없음")`) |
 | `ctx.file("key")` | `Option<&UploadedFile>` | 업로드 파일(첫 번째) |
 | `ctx.files("key")` | `Option<&Vec<UploadedFile>>` | 같은 키의 모든 업로드 파일 |

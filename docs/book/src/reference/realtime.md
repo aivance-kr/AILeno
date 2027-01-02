@@ -40,7 +40,7 @@ app.ws_with_limits("/ws", WsLimits::new(64 * 1024), |mut socket, state| async mo
 `app.ws_with_ctx` 의 핸들러는 `AppState` 대신 `Ctx` 를 받습니다. 수신 한도는 필수입니다.
 
 ```rust
-app.ws_with_ctx("/ws/:room", WsLimits::new(64 * 1024), |mut socket, ctx| async move {
+app.ws_with_ctx("/ws/{room}", WsLimits::new(64 * 1024), |mut socket, ctx| async move {
     let Some(user_id) = ctx.session.get::<i64>("user_id").await else {
         return; // 로그인하지 않았으면 연결을 닫는다
     };

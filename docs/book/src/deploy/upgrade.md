@@ -28,6 +28,49 @@ aileno 를 다음 minor 로 올릴 때 볼 문서입니다. 변경 전체 목록
 
 ## 0.6 → 0.7
 
+axum 이 0.7 에서 0.8 로 올라 **라우트 경로 문법이 바뀌었습니다.** 경로 파라미터나 와일드카드를 쓰는 앱은 반드시 고쳐야 합니다.
+
+### 라우트 경로 바꾸기 (자동 치환)
+
+| 0.6 | 0.7 |
+|------|------|
+| `/posts/:id` | `/posts/{id}` |
+| `/files/*path` | `/files/{*path}` |
+
+> ⚠️ 옛 문법은 **컴파일은 되지만 앱이 시작할 때 panic 으로 멈춥니다.** `cargo check` 만으로는 찾을 수 없습니다.
+
+앱의 `Cargo.toml` 이 있는 폴더에서 실행합니다. 라우트를 다른 파일에도 등록했다면 그 파일도 함께 적습니다.
+
+```bash
+sed -i.bak -E 's#/:([A-Za-z_][A-Za-z0-9_]*)#/{\1}#g; s#/\*([A-Za-z_][A-Za-z0-9_]*)"#/{*\1}"#g' src/main.rs && rm src/main.rs.bak
+```
+
+바꾼 줄을 확인한 뒤 라우트를 실제로 등록해 봅니다. 남은 옛 경로가 있으면 이 명령이 panic 메시지로 알려 줍니다.
+
+```bash
+git diff src/main.rs
+```
+
+```bash
+cargo spark routes
+```
+
+`ctx.param("id")` 처럼 값을 읽는 코드와 브라우저가 쓰는 URL 은 그대로입니다.
+
+### WebSocket 메시지 만들기
+
+`Message::Text` 는 `String` 대신 `Utf8Bytes` 를, `Message::Binary` 는 `Vec<u8>` 대신 `Bytes` 를 담습니다. 보낼 때 `.into()` 를 붙입니다.
+
+```rust
+socket.send(Message::Text(text.into())).await
+```
+
+### axum 을 직접 의존하는 앱
+
+`Cargo.toml` 에 `axum`, `tower-sessions`, `tower-http` 를 직접 적었다면 `0.8`, `0.15`, `0.7` 로 올립니다. `crate::framework::axum` 만 쓴다면 할 일이 없습니다. axum 의 `FromRequest`·`FromRequestParts` 를 직접 구현했다면 그 `impl` 의 `#[async_trait]` 를 지웁니다. `Filter` 와 `Job` 구현에는 그대로 둡니다.
+
+로그인 세션은 저장 형식이 같아서 업그레이드해도 유지됩니다.
+
 ### 느린 연결 차단 확인하기
 
 서버가 느리거나 쉬는 연결을 기본으로 끊습니다. 코드 수정은 필요 없습니다.

@@ -241,6 +241,23 @@ mod tests {
         assert_session_store(&store).await;
     }
 
+    /// tower-sessions 0.13(aileno 0.6)이 쓴 파일. 업그레이드해도 로그인이 풀리지 않아야 한다.
+    /// redis 드라이버도 같은 JSON 을 저장한다.
+    #[tokio::test]
+    async fn session_written_by_aileno_0_6_still_loads() {
+        const OLD: &str = r#"{"id":-1234567890123456789012345678901234567,"data":{"user_id":7},"expiry_date":[2100,1,0,0,0,0,0,0,0]}"#;
+        let (tmp, store) = open();
+        let id = Id(-1234567890123456789012345678901234567);
+        let file = tmp
+            .path()
+            .join("sessions")
+            .join(format!("{}.session", id.0));
+        fs::write(file, OLD).unwrap();
+        let rec = store.load(&id).await.unwrap().expect("옛 세션");
+        assert_eq!(rec.id, id);
+        assert_eq!(rec.data["user_id"], serde_json::json!(7));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn directory_and_files_are_private() {

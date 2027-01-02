@@ -211,14 +211,14 @@ use app::filters::auth::AuthFilter;
         .post("/register", app::controllers::auth::register_process)
         .post("/logout", app::controllers::auth::logout)
         .get("/posts", app::controllers::post::index)
-        .get("/posts/:id", app::controllers::post::show)
+        .get("/posts/{id}", app::controllers::post::show)
         .group("/posts", &[AuthFilter::boxed()], |g| {
             g.get("/create", app::controllers::post::create)
                 .post("/store", app::controllers::post::store)
         })
 ```
 
-`/posts/:id`와 `/posts/create`가 겹치면 정적 경로가 우선합니다.
+`/posts/{id}`와 `/posts/create`가 겹치면 정적 경로가 우선합니다.
 
 로그아웃은 `POST`만 받습니다. 주소창이나 링크로는 동작하지 않으므로 뷰에 버튼을 둡니다.
 
@@ -249,6 +249,6 @@ cargo spark serve
 
 ## 다음 단계
 
-- 수정·삭제를 추가하려면 `Post::update` / `Post::delete`와 `POST /posts/:id/delete` 라우트를 그룹에 등록하세요.
+- 수정·삭제를 추가하려면 `Post::update` / `Post::delete`와 `POST /posts/{id}/delete` 라우트를 그룹에 등록하세요.
 - 목록이 느리면 [캐시](../reference/cache.md)의 `remember`로 감싸고 쓰기 때 `forget`하세요.
 - 알림 메일 같은 후속 작업은 [큐](../reference/queue.md)로 분리하세요.

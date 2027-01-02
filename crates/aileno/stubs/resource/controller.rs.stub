@@ -36,7 +36,7 @@ pub async fn index(ctx: Ctx) -> AppResult {
     ctx.view("__SNAKE__/index.html", context! { title => "__NAME__ 목록", items, pager })
 }
 
-/// 상세 (GET /__TABLE__/:id)
+/// 상세 (GET /__TABLE__/{id})
 pub async fn show(ctx: Ctx) -> AppResult {
     let id: i64 = ctx.param_or("id", NOT_FOUND)?;
     let item = __NAME__::find(&ctx.db, id).await?.ok_or(NOT_FOUND)?;
@@ -65,13 +65,13 @@ pub async fn store(ctx: Ctx) -> AppResult {
     ctx.redirect_with("/__TABLE__", "success", "저장되었습니다.").await
 }
 
-/// 수정 폼 (GET /__TABLE__/:id/edit)
+/// 수정 폼 (GET /__TABLE__/{id}/edit)
 pub async fn edit(ctx: Ctx) -> AppResult {
     let item = owned_item(&ctx).await?;
     ctx.view("__SNAKE__/edit.html", context! { title => "__NAME__ 수정", item })
 }
 
-/// 수정 저장 (POST /__TABLE__/:id/update)
+/// 수정 저장 (POST /__TABLE__/{id}/update)
 pub async fn update(ctx: Ctx) -> AppResult {
     // 값이 그대로면 변경 행이 0이므로, 존재·소유 여부는 조회로 확인한다
     let id = owned_item(&ctx).await?.id;
@@ -85,7 +85,7 @@ pub async fn update(ctx: Ctx) -> AppResult {
     ctx.redirect_with(&format!("/__TABLE__/{id}"), "success", "수정되었습니다.").await
 }
 
-/// 삭제 (POST /__TABLE__/:id/delete)
+/// 삭제 (POST /__TABLE__/{id}/delete)
 pub async fn delete(ctx: Ctx) -> AppResult {
     let id = owned_item(&ctx).await?.id;
     if !__NAME__::delete(&ctx.db, id).await? {

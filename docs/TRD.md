@@ -8,11 +8,11 @@
 | 영역 | 선택 | 비고 |
 |------|------|------|
 | 언어 | Rust stable, edition 2021 | |
-| HTTP | axum 0.7 (+`multipart`, `ws`) | tower 0.5 기반 |
+| HTTP | axum 0.8 (+`multipart`, `ws`) | tower 0.5 기반 |
 | 런타임 | tokio (full) | |
 | DB | sqlx 0.9, MySQL·PostgreSQL·SQLite, `migrate` | 컴파일 타임 쿼리 매크로 미사용(DB 없이 빌드) |
 | 템플릿 | minijinja 2 (`loader`) | |
-| 세션 | tower-sessions 0.13 `MemoryStore` | 영속화 과제(§11) |
+| 세션 | tower-sessions 0.15 `MemoryStore` | 영속화 과제(§11) |
 | 인증 | jsonwebtoken 12(HS256, `rust_crypto` 백엔드), argon2 0.5 | |
 | 임베딩 | rust-embed 8, mime_guess | |
 | 스케줄 | cron 0.12 + chrono | |
@@ -23,7 +23,7 @@
 ```text
 Client ─▶ [SessionManagerLayer] ─▶ [DefaultBodyLimit] ─▶ [전역 Filter…] ─▶ Router
                                                                          ├─ 그룹 Filter… ─▶ handler(Ctx)
-                                                                         └─ /public/*path ─▶ assets::serve_public
+                                                                         └─ /public/{*path} ─▶ assets::serve_public
 handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.broadcast(SSE)
 ```
 
@@ -86,7 +86,7 @@ handler(Ctx) ─▶ Model(SQLx) / ctx.view(MiniJinja) / ctx.dispatch(Job) / ctx.
 | 업로드 | 확장자 차단 목록(html,htm,xhtml,svg,xml,js,mjs,php,phtml,shtml)→422; UUID 파일명; `..` 경로 거부; 서빙 시 `nosniff` + `CSP: sandbox` + 활성 MIME은 octet-stream, 이미지 외 attachment |
 | 인증 | Argon2 해시, 세션 쿠키(`SESSION_SECURE`), JWT HS256 고정·서명·만료 검증 |
 | 시크릿 | `.env` gitignore, production에서 기본 JWT 시크릿이면 기동 거부 |
-| 경로 탐색 | `/public/*path`에서 `..` 세그먼트 거부 |
+| 경로 탐색 | `/public/{*path}`에서 `..` 세그먼트 거부 |
 | 정보 노출 | production 500 상세 숨김, 비밀번호 해시 `#[serde(skip_serializing)]` |
 
 **알려진 보안 한계(과제):** CSRF 토큰 세션당 고정, `UploadedFile::store()` 단독으로는 파일 내용을 검사하지 않음(컨트롤러가 `is_valid_mime` 호출), `Referer` 기반 `redirect_back`(동일 출처 검증 없음). 
@@ -132,7 +132,7 @@ CI 제안: PR마다 `cargo fmt --check` → `cargo clippy -D warnings` → `carg
 7. **프레임워크 크레이트 분리**: `framework`를 별도 lib 크레이트로 분리하면 `dead_code` 허용 없이 버전 관리 가능.
 8. **업로드**: 매직바이트 검사, 용량/개수 제한 옵션, 외부 오리진·객체 스토리지 어댑터.
 9. 보안 헤더(HSTS, X-Frame-Options 등) 기본 미들웨어. (Rate limiting / 로그인 잠금은 F-18로 구현 완료)
-10. **axum 0.8 마이그레이션**: 경로 문법(`/:id` → `/{id}`)과 `async_trait` 제거 영향 평가.
+10. ~~**axum 0.8 마이그레이션**~~: 완료. 경로 문법은 `/{id}`·`/{*path}` 이며 옛 문법은 변환하지 않는다(#356).
 
 ## 12. 결정 기록 (ADR 요약)
 

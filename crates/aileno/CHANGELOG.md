@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+업그레이드 방법은 [0.6 → 0.7](https://github.com/aivance-kr/AILeno/blob/main/docs/book/src/deploy/upgrade.md#06--07)에 있다.
+
+### ⚠️ 호환성 깨짐 (Breaking)
+
+- ⚠️ **axum 을 0.7 에서 0.8 로 올렸다. 라우트 경로는 `/:id` 대신 `/{id}`, `/*path` 대신 `/{*path}` 로 쓴다.** 옛 문법은 컴파일되지만 앱이 시작할 때 panic 으로 멈춘다. (#356)
+  - 재노출하는 `aileno::axum` 도 0.8 이다. `ws::Message::Text`·`Binary` 에는 `.into()` 를 붙이고, `FromRequest` 를 직접 구현했다면 `#[async_trait]` 를 지운다. `Filter` 와 `Job` 은 그대로다.
+  - `tower-sessions` 0.15, `tower-http` 0.7 로 함께 올렸다. 0.6 에서 저장한 세션은 그대로 읽는다.
+
 ### 추가
 
 - DB 풀 설정: `DB_MIN_CONNECTIONS`·`DB_ACQUIRE_TIMEOUT_SECS`·`DB_IDLE_TIMEOUT_SECS`·`DB_MAX_LIFETIME_SECS`. 기본값은 지금까지의 동작과 같다.
