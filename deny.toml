@@ -1,0 +1,34 @@
+# 의존성 정책 게이트(cargo deny). 규칙과 예외 절차: docs/ai-working-notes.md 8절
+# 취약점은 여기서 보지 않는다. cargo audit 게이트(.cargo/audit.toml)가 맡아 예외를 한곳에서 관리한다.
+
+[graph]
+# wasm·redis·jwt·DB 별 선택 의존성까지 모두 본다.
+all-features = true
+
+[licenses]
+# 목록에 없는 라이선스는 실패한다. 배포 조건을 확인한 뒤에만 추가한다.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[bans]
+# 같은 crate 의 여러 버전은 상위 의존성이 정하는 일이라 막지 않는다.
+multiple-versions = "allow"
+# `*` 버전은 빌드마다 다른 코드를 받을 수 있어 막는다.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# crates.io 만 허용한다. git 의존성과 다른 레지스트리는 실패한다.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

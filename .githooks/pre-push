@@ -86,4 +86,12 @@ if command -v cargo-audit >/dev/null 2>&1; then
 else
   echo "[pre-push] cargo-audit 미설치 → audit 생략 (cargo install cargo-audit --locked)"
 fi
+if [ -f "$root/deny.toml" ]; then
+  if command -v cargo-deny >/dev/null 2>&1; then
+    echo "[pre-push] cargo deny"
+    cargo deny --locked check bans licenses sources
+  else
+    echo "[pre-push] cargo-deny 미설치 → deny 생략, PR 에서 검사 (cargo install cargo-deny --locked)"
+  fi
+fi
 echo "[pre-push] 통과"
