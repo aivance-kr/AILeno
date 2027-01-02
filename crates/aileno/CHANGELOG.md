@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+### 추가
+
+- DB 풀 설정: `DB_MIN_CONNECTIONS`·`DB_ACQUIRE_TIMEOUT_SECS`·`DB_IDLE_TIMEOUT_SECS`·`DB_MAX_LIFETIME_SECS`. 기본값은 지금까지의 동작과 같다.
+
+### 변경
+
+- DB 연결 풀이 고갈되면 500 대신 503 으로 응답하고 오류 로그를 남긴다. DB 세션을 읽지 못한 요청도 로그인 화면으로 보내지 않고 503 으로 끝낸다.
+
 ## [0.6.0] - 2027-01-02
 
 공개 API 는 0.5.0 과 같다. 버전만 올리면 되고, `make:auth` 를 쓴 앱은 아래 보안 항목을 직접 옮긴다.

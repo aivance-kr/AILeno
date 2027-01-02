@@ -5,6 +5,7 @@
 
 use crate::db::DbPool;
 use crate::dialect;
+use crate::pool_exhausted;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use tower_sessions::{
@@ -67,7 +68,18 @@ fn ts_to_expiry(ts: i64) -> Result<OffsetDateTime> {
 }
 
 fn backend(e: sqlx::Error) -> Error {
+    if matches!(e, sqlx::Error::PoolTimedOut) {
+        pool_exhausted::mark_session_unavailable();
+    }
     Error::Backend(e.to_string())
+}
+
+/// 같은 요청에서 이미 연결을 얻지 못했으면 다시 기다리지 않는다.
+fn check_available() -> Result<()> {
+    if pool_exhausted::session_unavailable() {
+        return Err(Error::Backend(sqlx::Error::PoolTimedOut.to_string()));
+    }
+    Ok(())
 }
 
 impl DbSessionStore {
@@ -101,6 +113,7 @@ impl DbSessionStore {
     }
 
     async fn upsert(&self, record: &Record) -> Result<()> {
+        check_available()?;
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
         dialect::query(UPSERT_SQL)
             .bind(id_key(&record.id))
@@ -117,6 +130,7 @@ impl DbSessionStore {
 impl SessionStore for DbSessionStore {
     /// ID 충돌 시 새 ID로 재시도한다 (INSERT가 중복 키로 실패하면 ID 재발급).
     async fn create(&self, record: &mut Record) -> Result<()> {
+        check_available()?;
         let data = serde_json::to_vec(&record.data).map_err(|e| Error::Encode(e.to_string()))?;
         loop {
             let insert = dialect::insert_ignore("sessions", "id, data, expiry_date", "?, ?, ?");
@@ -140,6 +154,7 @@ impl SessionStore for DbSessionStore {
     }
 
     async fn load(&self, session_id: &Id) -> Result<Option<Record>> {
+        check_available()?;
         let row: Option<(Vec<u8>, i64)> = dialect::query_as(
             "SELECT data, expiry_date FROM sessions WHERE id = ? AND expiry_date >= ?",
         )
@@ -159,6 +174,7 @@ impl SessionStore for DbSessionStore {
     }
 
     async fn delete(&self, session_id: &Id) -> Result<()> {
+        check_available()?;
         dialect::query("DELETE FROM sessions WHERE id = ?")
             .bind(id_key(session_id))
             .execute(&self.pool)
