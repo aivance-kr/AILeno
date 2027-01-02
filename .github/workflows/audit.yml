@@ -1,7 +1,11 @@
 name: Audit
 
-# 의존성 취약점은 코드 변경과 무관하게 새로 공개되므로 주기 실행한다.
+# 의존성 취약점 게이트. 규칙과 예외 절차: docs/ai-working-notes.md 8절
 on:
+  # 취약점은 코드 변경과 무관하게 공개되므로 경로로 거르지 않고 모든 PR 에서 돈다.
+  pull_request:
+    branches: [dev, main]
+  # PR 이 없는 동안 공개된 취약점을 잡는다.
   schedule:
     - cron: "0 0 * * 1"
   workflow_dispatch:
@@ -9,22 +13,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_AUDIT_VERSION: "0.23.0"
+  CARGO_AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+
 jobs:
   audit:
+    name: cargo audit
+    # 포크 PR 코드는 돌리지 않는다(같은 저장소 브랜치에서 온 PR만).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Ensure Rust toolchain
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-          fi
-          rustup default stable
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
+
+      # 소스 빌드(3~4분) 대신 공식 바이너리를 쓴다. 버전과 체크섬은 함께 올린다.
       - name: Install cargo-audit
-        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
-      - name: cargo audit
-        run: cargo audit
+        run: |
+          f="cargo-audit-x86_64-unknown-linux-gnu-v${CARGO_AUDIT_VERSION}.tgz"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/$f" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${CARGO_AUDIT_VERSION}/$f"
+          echo "$CARGO_AUDIT_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/bin" --strip-components=1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: 예외 만료일 확인과 cargo audit
+        run: python3 scripts/audit-gate.py

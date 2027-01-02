@@ -81,7 +81,8 @@ RUSTC_WORKSPACE_WRAPPER="$clippy_driver" cargo test -p aileno -p aileno-app --al
 
 if command -v cargo-audit >/dev/null 2>&1; then
   echo "[pre-push] cargo audit"
-  cargo audit
+  # 훅은 워크트리끼리 공유하므로 스크립트가 없는 옛 브랜치에서는 cargo audit 만 돌린다.
+  if [ -f "$root/scripts/audit-gate.py" ]; then python3 "$root/scripts/audit-gate.py"; else cargo audit; fi
 else
   echo "[pre-push] cargo-audit 미설치 → audit 생략 (cargo install cargo-audit --locked)"
 fi

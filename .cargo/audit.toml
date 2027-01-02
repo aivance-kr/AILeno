@@ -1,4 +1,5 @@
-# cargo audit 예외. 근거와 해제 조건을 반드시 남긴다.
+# cargo audit 예외. 한 줄에 하나씩 사유와 만료일을 적는다. 없거나 지나면 scripts/audit-gate.py 가 실패한다.
+#   "RUSTSEC-2026-0001", # 사유 | 만료 2026-03-31
 [advisories]
 ignore = [
     # (현재 예외 없음) RUSTSEC-2026-0459(libsqlite3-sys)·RUSTSEC-2023-0071(rsa Marvin)은
