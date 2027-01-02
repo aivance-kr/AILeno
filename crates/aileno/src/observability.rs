@@ -3,7 +3,7 @@
 //! - 로그 필터: `RUST_LOG` > `LOG_LEVEL` > `info`
 //! - 로그 포맷: `LOG_FORMAT=pretty|json` (기본: production은 json, 그 외 pretty)
 //! - 요청 로그에는 메서드·경로·상태·지연시간·요청 ID만 남긴다. 경로는 원문이 아니라
-//!   **등록된 라우트 패턴**(예: `/p/:token`)으로 기록해 URL에 실린 비밀(토큰 등)이 로그에 남지 않게 한다.
+//!   **등록된 라우트 패턴**(예: `/p/{token}`)으로 기록해 URL에 실린 비밀(토큰 등)이 로그에 남지 않게 한다.
 //!   어떤 패턴과도 맞지 않는 경로(404 등)는 `/<unmatched>`로 기록한다. 쿼리스트링은 제외한다.
 //!   헤더(쿠키·Authorization)와 본문은 절대 기록하지 않는다.
 
@@ -92,8 +92,8 @@ pub(crate) const UNMATCHED_PATH: &str = "/<unmatched>";
 
 /// 요청 경로를 로그용 라우트 패턴으로 바꾼다. 메서드는 보지 않는다(405도 마스킹).
 ///
-/// 세그먼트 단위 매칭: 정적은 일치, `:param`은 비어 있지 않은 1세그먼트, `*wild`는 나머지 1개 이상.
-/// 여러 패턴이 맞으면 앞쪽 세그먼트부터 정적 > `:param` > `*wild` 순으로 더 구체적인 패턴을 고른다.
+/// 세그먼트 단위 매칭: 정적은 일치, `{param}`은 비어 있지 않은 1세그먼트, `{*wild}`는 나머지 1개 이상.
+/// 여러 패턴이 맞으면 앞쪽 세그먼트부터 정적 > `{param}` > `{*wild}` 순으로 더 구체적인 패턴을 고른다.
 /// 하나도 맞지 않으면 [`UNMATCHED_PATH`].
 pub(crate) fn log_path(path: &str, patterns: &[String]) -> String {
     let segs: Vec<&str> = path.split('/').skip(1).collect();
@@ -114,7 +114,7 @@ fn match_score(segs: &[&str], pattern: &str) -> Option<Vec<u8>> {
     let pat: Vec<&str> = pattern.split('/').skip(1).collect();
     let mut score = Vec::with_capacity(pat.len());
     for (i, p) in pat.iter().enumerate() {
-        if p.starts_with('*') {
+        if p.starts_with("{*") {
             // 와일드카드는 마지막이어야 하고 나머지가 1개 이상(비어 있지 않음)이어야 한다
             let rest = segs.get(i..)?;
             if i + 1 != pat.len() || rest.is_empty() || rest.iter().all(|s| s.is_empty()) {
@@ -124,7 +124,7 @@ fn match_score(segs: &[&str], pattern: &str) -> Option<Vec<u8>> {
             return Some(score);
         }
         let seg = segs.get(i)?;
-        if p.starts_with(':') {
+        if p.starts_with('{') {
             if seg.is_empty() {
                 return None;
             }
@@ -258,11 +258,11 @@ mod tests {
                 "/boom",
                 get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "x") }),
             )
-            .route("/p/:token", get(|| async { "preview" }))
+            .route("/p/{token}", get(|| async { "preview" }))
             .route("/b/new", get(|| async { "new" }))
-            .route("/b/:slug", get(|| async { "slug" }))
-            .route("/b/:slug/:id", get(|| async { "item" }))
-            .route("/public/*path", get(|| async { "file" }))
+            .route("/b/{slug}", get(|| async { "slug" }))
+            .route("/b/{slug}/{id}", get(|| async { "item" }))
+            .route("/public/{*path}", get(|| async { "file" }))
             .layer(log_layer())
     }
 
@@ -281,11 +281,11 @@ mod tests {
                 "/hello",
                 "/boom",
                 "/healthz",
-                "/p/:token",
+                "/p/{token}",
                 "/b/new",
-                "/b/:slug",
-                "/b/:slug/:id",
-                "/public/*path",
+                "/b/{slug}",
+                "/b/{slug}/{id}",
+                "/public/{*path}",
             ]
             .map(String::from)
             .to_vec(),
@@ -423,22 +423,22 @@ mod tests {
 
     #[tokio::test]
     async fn token_path_is_logged_as_route_pattern() {
-        assert_eq!(logged_path("/p/SECRETTOKEN123").await, "/p/:token");
+        assert_eq!(logged_path("/p/SECRETTOKEN123").await, "/p/{token}");
     }
 
     #[tokio::test]
     async fn multi_param_and_wildcard_log_patterns() {
-        assert_eq!(logged_path("/b/SECRETTOKEN/42").await, "/b/:slug/:id");
+        assert_eq!(logged_path("/b/SECRETTOKEN/42").await, "/b/{slug}/{id}");
         assert_eq!(
             logged_path("/public/css/SECRETTOKEN.css").await,
-            "/public/*path"
+            "/public/{*path}"
         );
     }
 
     #[tokio::test]
     async fn static_route_wins_over_param() {
         assert_eq!(logged_path("/b/new").await, "/b/new");
-        assert_eq!(logged_path("/b/other").await, "/b/:slug");
+        assert_eq!(logged_path("/b/other").await, "/b/{slug}");
     }
 
     #[tokio::test]
@@ -462,13 +462,13 @@ mod tests {
         assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
         let text = buf.text();
         assert!(!text.contains("SECRETTOKEN"));
-        assert!(text.contains("\"path\":\"/p/:token\""));
+        assert!(text.contains("\"path\":\"/p/{token}\""));
     }
 
     #[test]
     fn log_path_handles_percent_encoding_and_empty_segments() {
-        let pats = ["/p/:token".to_string()];
-        assert_eq!(log_path("/p/a%2Fb", &pats), "/p/:token");
+        let pats = ["/p/{token}".to_string()];
+        assert_eq!(log_path("/p/a%2Fb", &pats), "/p/{token}");
         assert_eq!(log_path("/p/", &pats), UNMATCHED_PATH);
         assert_eq!(log_path("/", &pats), UNMATCHED_PATH);
     }

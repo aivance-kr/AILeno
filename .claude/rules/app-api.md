@@ -24,7 +24,7 @@ paths:
 - **Saving files (`UploadedFile`):**
   - `let saved_path = file.store("uploads/board").await?;` (saves to `public/uploads/board/<uuid>.ext`, returns web path `/public/uploads/board/<uuid>.ext`)
   - Check first with `file.is_valid_ext(&["png"])` and `file.is_valid_mime(&["image/png"])`. `is_valid_mime` requires the client-declared MIME to be allowed; for image/audio/video the content signature must be allowed too, and for everything else (documents, text, `application/octet-stream`) only executables are rejected, so a fake PDF passes — check `detected_mime()` when the exact type matters. `file.detected_mime()` -> `Option<&'static str>`. `store()` alone does not check content.
-- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/:id`). Typed: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;` (any `FromStr` type; missing or unparsable returns the given error)
+- **Route parameters:** `ctx.param("id")` -> `Option<&String>` (`/posts/{id}`). Typed: `let id: i64 = ctx.param_or("id", (StatusCode::NOT_FOUND, "없음"))?;` (any `FromStr` type; missing or unparsable returns the given error)
 - **Other fields:** `ctx.db` (`DbPool`), `ctx.path` (full path including group prefixes), `ctx.method`, `ctx.query`, `ctx.post_data`, `ctx.referer`
 - **Validation:**
   - For web forms (on failure: automatic `redirect_back` + `errors` flash + `old` input saved):
@@ -106,7 +106,7 @@ paths:
 
 ### ④ Routing and filters (`crates/aileno/src/core.rs`)
 - `App` is a **builder (takes ownership)**: chain it as `app.get(..).post(..).group(..)...run(addr).await`. Writing `app.get(..);` and discarding the result loses the route.
-- Methods: `get` `post` `put` `delete` `ws` `ws_with_limits` `ws_with_ctx`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/:id`.
+- Methods: `get` `post` `put` `delete` `ws` `ws_with_limits` `ws_with_ctx`, `group(prefix, &[filters..], |g| g.get(..))`, `global_filter(F::boxed())`, `with_scheduler(..)`. Path parameters use `/{id}`.
 - Register routes, global filters and jobs in `fn routes(app, config) -> App` in the app's `src/main.rs`; `cargo spark routes` runs it too, so keep side effects (such as `with_scheduler`) in `main`. The list shows `Filter::name()` (defaults to the type name).
 - A filter that needs the DB cannot be `Default`: build it from `app.db_handle()` (a `DbPool` clone, like `cache_handle()`) and bind the `Arc` it returns.
 - A filter is `#[derive(Default)]` + `impl Filter` (`before`/`after`), bound with `XxxFilter::boxed()`. The **first filter in the array runs first**. Use `make:filter`.
@@ -131,7 +131,7 @@ paths:
 - Paths under `/api` are stateless: no session, CSRF or flash.
 
 ### ⑦ Realtime, queue and cron
-- SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`; on public routes cap the incoming size with `app.ws_with_limits("/ws", WsLimits::new(64 * 1024), |socket, state| async move {..})`. To read the session user, IP, headers or path params, use `app.ws_with_ctx("/ws/:room", WsLimits::new(64 * 1024), |socket, ctx| async move {..})`: cross-site `Origin` gets 403 (must match `Host`, or be in `CORS_ORIGINS` with `CORS_CREDENTIALS=true`), the session is a connect-time snapshot (logout does not close the socket) and session writes in the handler are not saved.
+- SSE: in the controller `ctx.sse(Some("event"))`, publish with `ctx.broadcast("event", "<div>html</div>")` / `broadcast_json`. WebSocket: `app.ws("/ws", |socket, state| async move {..})`; on public routes cap the incoming size with `app.ws_with_limits("/ws", WsLimits::new(64 * 1024), |socket, state| async move {..})`. To read the session user, IP, headers or path params, use `app.ws_with_ctx("/ws/{room}", WsLimits::new(64 * 1024), |socket, ctx| async move {..})`: cross-site `Origin` gets 403 (must match `Host`, or be in `CORS_ORIGINS` with `CORS_CREDENTIALS=true`), the session is a connect-time snapshot (logout does not close the socket) and session writes in the handler are not saved.
 - **Job:** after `make:job`, `ctx.dispatch(job).await`. It is a **persistent queue**: jobs are stored as JSON in the `queue_jobs` table of the app's DB (auto-created at boot). Job structs must derive `Serialize + Deserialize` and provide `fn name() -> &'static str` (associated function; never change it once chosen). **To run after a restart, register with `app.register_job::<XxxJob>()` in `main.rs`** (before `run()`/`into_router`). Failures retry `max_retries()` (default 2) times with exponential backoff (1, 2, 4… seconds, capped at 1 hour); past the limit the row stays as `status='dead'` (check `last_error`). A job not finished within 5 minutes of being claimed can be reclaimed by another worker, so write jobs to be **idempotent** (at-least-once).
 - **Shutdown:** on SIGTERM/Ctrl+C the server stops accepting connections, closes SSE streams at once and waits up to `SHUTDOWN_TIMEOUT_SECS` (10) for in-flight requests, running jobs and running cron tasks; no new job is claimed and no new cron occurrence starts. On timeout an unfinished job is stopped at its next `.await` and put back to `pending` (the cut run does not count as an attempt; it restarts from the beginning), and a cut cron task releases its lock but that occurrence is not replayed. Releasing can take up to 2 s more, so set the container/systemd kill timeout at least 3 s above it. CPU-bound code without `.await` cannot be stopped and is re-claimed after its lease.
 - **Cron:** `Scheduler::new().cron("name", "0 0 3 * * *", |state| async move {..})`, then `app.with_scheduler(s)`. Expressions have **6–7 fields including seconds**. A `(name, scheduled time)` lock in the `cron_locks` table (auto-created) runs each occurrence once even with multiple instances (if the lock or DB fails, that occurrence is skipped).
@@ -218,12 +218,12 @@ use app::filters::auth::AuthFilter;
 app.global_filter(CsrfFilter::boxed())
     // 공개 라우트
     .get("/posts", controllers::post_controller::index)
-    .get("/posts/:id", controllers::post_controller::show)
+    .get("/posts/{id}", controllers::post_controller::show)
     // 인증이 필요한 그룹 라우트 (CSRF는 전역 필터로 이미 적용됨)
     .group("/posts", &[AuthFilter::boxed()], |g| {
         g.get("/create", controllers::post_controller::create)
             .post("/store", controllers::post_controller::store)
-            .post("/:id/delete", controllers::post_controller::delete)
+            .post("/{id}/delete", controllers::post_controller::delete)
     })
     // 모바일 앱용 무상태 JWT API 그룹 라우트
     .group("/api/v1", &[JwtAuthFilter::boxed()], |g| {
@@ -231,7 +231,7 @@ app.global_filter(CsrfFilter::boxed())
     })
 ```
 
-> Note: when `/posts/:id` (public) overlaps a static path such as `/create` in the `/posts` group, the static path wins.
+> Note: when `/posts/{id}` (public) overlaps a static path such as `/create` in the `/posts` group, the static path wins.
 
 ### ⑩ App resources (`crates/aileno/src/resources.rs`)
 

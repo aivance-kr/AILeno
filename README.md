@@ -26,7 +26,7 @@ CodeIgniter 4의 문법·구조에 익숙한 개발자가 **PHP 감성 그대로
 | 실시간/백그라운드 | SSE·WebSocket 브로드캐스트, 내장 작업 큐(재시도), 코드 기반 크론 |
 | 개발 도구 | `cargo spark` CLI: 스캐폴딩, 마이그레이션, 시더, `make:auth` |
 
-스택: Axum 0.7 · SQLx 0.8 · MiniJinja 2 · tower-sessions · Tokio
+스택: Axum 0.8 · SQLx 0.8 · MiniJinja 2 · tower-sessions · Tokio
 
 ## 왜 이 프레임워크인가 — 장점과 위험
 

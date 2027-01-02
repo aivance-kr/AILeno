@@ -158,7 +158,7 @@ mod tests {
                         msg = rx.recv() => match msg {
                             Ok(m) => {
                                 let text = format!("{}:{}", m.event, m.data);
-                                if socket.send(Message::Text(text)).await.is_err() {
+                                if socket.send(Message::Text(text.into())).await.is_err() {
                                     break;
                                 }
                             }
@@ -418,13 +418,13 @@ mod tests {
     #[tokio::test]
     async fn ws_limits_pass_message_at_limit_and_cut_over_limit() {
         let (mut ws, mut rx) = connect_recorder(Some(WsLimits::new(1024))).await;
-        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024)))
+        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024).into()))
             .await
             .unwrap();
         assert_eq!(next_received(&mut rx).await, Ok(1024));
 
         // 서버가 먼저 끊으면 전송이 실패할 수 있으므로 결과는 보지 않는다
-        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025))).await;
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025).into())).await;
         assert_cut(&mut ws, &mut rx).await;
     }
 
@@ -449,7 +449,7 @@ mod tests {
             max_frame_size: 1024,
         };
         let (mut ws, mut rx) = connect_recorder(Some(limits)).await;
-        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; 2048])).await;
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; 2048].into())).await;
         assert_cut(&mut ws, &mut rx).await;
     }
 
@@ -457,7 +457,7 @@ mod tests {
     async fn ws_without_limits_keeps_default_size() {
         let (mut ws, mut rx) = connect_recorder(None).await;
         let len = 1024 * 1024;
-        FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; len]))
+        FuturesSinkExt::send(&mut ws, ClientMessage::Binary(vec![0; len].into()))
             .await
             .unwrap();
         assert_eq!(next_received(&mut rx).await, Ok(len));
@@ -500,10 +500,10 @@ mod tests {
                 ctx.ip,
                 ctx.header("x-test").unwrap_or("-"),
             );
-            let _ = socket.send(Message::Text(hello)).await;
+            let _ = socket.send(Message::Text(hello.into())).await;
             while let Some(Ok(msg)) = socket.recv().await {
                 let len = msg.into_data().len().to_string();
-                if socket.send(Message::Text(len)).await.is_err() {
+                if socket.send(Message::Text(len.into())).await.is_err() {
                     break;
                 }
             }
@@ -516,9 +516,9 @@ mod tests {
         App::with_pool(AppConfig::get(), pool)
             .post("/login", login)
             .post("/flash", take_flash)
-            .ws_with_ctx("/ws/:room", WsLimits::new(1024), handler)
+            .ws_with_ctx("/ws/{room}", WsLimits::new(1024), handler)
             .group("/deny", &[DenyFilter::boxed()], |g| {
-                g.ws_with_ctx("/ws/:room", WsLimits::new(1024), handler)
+                g.ws_with_ctx("/ws/{room}", WsLimits::new(1024), handler)
             })
             .into_router()
     }
@@ -563,6 +563,7 @@ mod tests {
             .expect("WS 오류")
             .into_text()
             .unwrap()
+            .to_string()
     }
 
     #[tokio::test]
@@ -631,12 +632,12 @@ mod tests {
         let addr = spawn_server(ctx_router()).await;
         let (mut ws, _) = connect_with(addr, "/ws/a", &[]).await.unwrap();
         next_text(&mut ws).await;
-        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024)))
+        FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1024).into()))
             .await
             .unwrap();
         assert_eq!(next_text(&mut ws).await, "1024");
 
-        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025))).await;
+        let _ = FuturesSinkExt::send(&mut ws, ClientMessage::Text("a".repeat(1025).into())).await;
         let end = timeout(WAIT, FuturesStreamExt::next(&mut ws))
             .await
             .expect("연결이 끊기지 않음");

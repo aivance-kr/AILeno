@@ -5,7 +5,7 @@
 ```rust
 app.global_filter(CsrfFilter::boxed())
     .get("/posts", controllers::post_controller::index)
-    .get("/posts/:id", controllers::post_controller::show)
+    .get("/posts/{id}", controllers::post_controller::show)
     .group("/posts", &[AuthFilter::boxed()], |g| {
         g.get("/create", controllers::post_controller::create)
             .post("/store", controllers::post_controller::store)
@@ -17,7 +17,7 @@ app.global_filter(CsrfFilter::boxed())
     .await;
 ```
 
-메서드: `get` `post` `put` `delete` `ws`, `group(prefix, &[필터..], |g| ..)`, `global_filter(..)`, `with_scheduler(..)`, `register_job::<J>()`. 정적 경로가 `/:id`와 겹치면 정적 경로가 우선합니다.
+메서드: `get` `post` `put` `delete` `ws`, `group(prefix, &[필터..], |g| ..)`, `global_filter(..)`, `with_scheduler(..)`, `register_job::<J>()`. 정적 경로가 `/{id}`와 겹치면 정적 경로가 우선합니다.
 
 ## 필터 작성
 

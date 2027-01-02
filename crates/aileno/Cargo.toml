@@ -14,7 +14,7 @@ categories = ["web-programming", "web-programming::http-server"]
 include = ["src/**", "stubs/**", "Cargo.toml", "README.md", "CHANGELOG.md"]
 
 [dependencies]
-axum = { version = "0.7", features = ["multipart", "ws"] }
+axum = { version = "0.8", features = ["multipart", "ws"] }
 # axum::serve 는 헤더 수신 시간을 제한할 수 없어 연결 처리를 직접 한다(server.rs). 모두 axum 이 이미 쓰는 크레이트다
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -26,14 +26,15 @@ minijinja = { version = "2", features = ["loader"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
-tower-sessions = { version = "0.13", features = ["memory-store"] }
+tower-sessions = { version = "0.15", features = ["memory-store"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "chrono", "json", "migrate"] }
 clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 time = "0.3"
-argon2 = "0.5"
+# std: `make:auth` 가 만드는 코드의 `OsRng` 에 필요하다(다른 의존성이 켜 주기를 기대하지 않는다)
+argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 jsonwebtoken = { version = "12", optional = true, features = ["rust_crypto"] }
 cron = "0.12"
@@ -41,7 +42,7 @@ mime_guess = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 redis = { version = "1.8.3", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
-tower-http = { version = "0.5", features = ["catch-panic", "cors"] }
+tower-http = { version = "0.7", features = ["catch-panic", "cors"] }
 regex = "1"
 infer = "0.22"
 # `testing` feature 전용: 라우터를 포트 없이 호출한다(`oneshot`)
@@ -69,6 +70,6 @@ features = ["testing", "jwt"]
 [dev-dependencies]
 base64 = "0.22"
 tower = { version = "0.5", features = ["util"] }
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.29"
 tempfile = "3"
 sha2 = "0.10"

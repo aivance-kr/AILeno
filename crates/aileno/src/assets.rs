@@ -60,7 +60,7 @@ pub fn configure_jinja_loader(
     });
 }
 
-/// `/public/*path` 핸들러. 개발=디스크 / 운영=바이너리 내장 에셋(런타임 업로드 `uploads/`만 디스크).
+/// `/public/{*path}` 핸들러. 개발=디스크 / 운영=바이너리 내장 에셋(런타임 업로드 `uploads/`만 디스크).
 pub async fn serve_public(Path(path): Path<String>) -> Response {
     let normalized = path.trim_start_matches('/').replace('\\', "/");
     if normalized.split('/').any(|seg| seg == "..") {

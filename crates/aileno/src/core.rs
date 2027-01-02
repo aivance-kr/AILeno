@@ -376,7 +376,7 @@ impl Ctx {
         self.post_data.get(key).or_else(|| self.query.get(key))
     }
 
-    /// 라우트 경로 파라미터 (`/posts/:id` → `ctx.param("id")`)
+    /// 라우트 경로 파라미터 (`/posts/{id}` → `ctx.param("id")`)
     pub fn param(&self, key: &str) -> Option<&String> {
         self.params.get(key)
     }
@@ -640,7 +640,6 @@ fn flashable_input(post: &HashMap<String, String>) -> HashMap<&str, &str> {
         .collect()
 }
 
-#[async_trait]
 impl FromRequest<AppState> for Ctx {
     type Rejection = Response;
 
@@ -959,7 +958,7 @@ impl App {
             queue,
             cache: Cache::memory(),
         };
-        let router = Router::new().route("/public/*path", get(serve_public));
+        let router = Router::new().route("/public/{*path}", get(serve_public));
 
         Self {
             routes: Vec::new(),
@@ -967,7 +966,7 @@ impl App {
             state,
             global_filters: Vec::new(),
         }
-        .record("GET", "/public/*path")
+        .record("GET", "/public/{*path}")
     }
 
     fn record(mut self, method: &'static str, path: &str) -> Self {
@@ -1102,7 +1101,7 @@ impl App {
     ///   값은 저장되지 않는다.
     /// - 연결 자체는 플래시를 소비하거나 새 세션을 만들지 않는다.
     ///
-    /// 예: `app.ws_with_ctx("/ws/:room", WsLimits::new(64 * 1024), |socket, ctx| async move { .. })`
+    /// 예: `app.ws_with_ctx("/ws/{room}", WsLimits::new(64 * 1024), |socket, ctx| async move { .. })`
     pub fn ws_with_ctx<F, Fut>(mut self, path: &str, limits: WsLimits, handler: F) -> Self
     where
         F: Fn(WebSocket, Ctx) -> Fut + Clone + Send + Sync + 'static,
@@ -1389,7 +1388,7 @@ mod route_list_tests {
             .get("/", page)
             .group("/admin", &[Outer::boxed()], |g| {
                 g.get("/", page)
-                    .group("/users", &[Inner::boxed()], |g| g.delete("/:id", page))
+                    .group("/users", &[Inner::boxed()], |g| g.delete("/{id}", page))
             })
             // 라우트 뒤에 등록해도 전역 필터는 전체에 적용된다
             .global_filter(Global::boxed());
@@ -1400,12 +1399,12 @@ mod route_list_tests {
             .map(|r| (r.method, r.path, r.filters))
             .collect();
         let expected: Vec<(&str, String, Vec<&str>)> = vec![
-            ("GET", "/public/*path".into(), vec!["Global"]),
+            ("GET", "/public/{*path}".into(), vec!["Global"]),
             ("GET", "/".into(), vec!["Global"]),
             ("GET", "/admin".into(), vec!["Global", "Outer"]),
             (
                 "DELETE",
-                "/admin/users/:id".into(),
+                "/admin/users/{id}".into(),
                 vec!["Global", "Outer", "Inner"],
             ),
             ("GET", "/healthz".into(), vec![]),
