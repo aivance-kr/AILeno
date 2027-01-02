@@ -4,7 +4,7 @@ use crate::jwt::Claims;
 use crate::{
     assets::{configure_jinja_loader, serve_public},
     cache::Cache,
-    config::{AppConfig, SessionDriver},
+    config::{secs_or_off, AppConfig, SessionDriver},
     cors::{build_cors_layer, ws_origin_allowed},
     csrf::{get_or_create_csrf_token, CsrfPending, CSRF_FIELD_NAME},
     force_https::force_https,
@@ -16,6 +16,7 @@ use crate::{
     server::{panic_response, serve_until, shutdown_signal},
     session_file::FileSessionStore,
     session_store::DbSessionStore,
+    timeouts::{self, ActionLimit, BodyTimedOut, Timeouts},
     upload::UploadedFile,
     validation::Validator,
     worker::{spawn_worker, Job, JobQueue, Scheduler},
@@ -341,6 +342,7 @@ pub struct Ctx {
     headers: HeaderMap,
     /// 뷰 렌더링용으로 요청 시작 시 미리 읽어 둔 값 (CSRF 토큰, 플래시, 검증 에러, 이전 입력)
     shared: ViewShared,
+    action_limit: Option<std::time::Duration>,
 }
 
 #[derive(Default)]
@@ -679,6 +681,8 @@ impl FromRequest<AppState> for Ctx {
         #[cfg(feature = "jwt")]
         let jwt_user = parts.extensions.remove::<Claims>();
         let csrf_pending = parts.extensions.remove::<CsrfPending>();
+        let body_timed_out = parts.extensions.remove::<BodyTimedOut>();
+        let action_limit = parts.extensions.remove::<ActionLimit>().map(|l| l.0);
         let is_ws = parts.extensions.remove::<WsRequest>().is_some();
 
         let mut post_data = HashMap::new();
@@ -725,6 +729,11 @@ impl FromRequest<AppState> for Ctx {
                     post_data = serde_urlencoded::from_bytes(&bytes).unwrap_or_default();
                 }
             }
+        }
+
+        // 멀티파트 해석은 중간에 끊긴 본문도 정상 종료로 본다. 반쪽 폼으로 액션을 실행하지 않는다
+        if body_timed_out.is_some_and(|t| t.get()) {
+            return Err(timeouts::body_timeout_response());
         }
 
         // 폼 본문 기반 CSRF 검증 (CsrfFilter가 표식을 남긴 요청만)
@@ -781,6 +790,7 @@ impl FromRequest<AppState> for Ctx {
             jwt_user,
             headers,
             shared,
+            action_limit,
         })
     }
 }
@@ -884,6 +894,24 @@ pub struct App {
     router: Router<AppState>,
     state: AppState,
     global_filters: Vec<BoxedFilter>,
+}
+
+/// 액션에 `REQUEST_TIMEOUT_SECS` 를 적용한다. `Ctx`를 만든 뒤라 본문 수신 시간은 들어가지 않는다.
+fn limited<F, Fut>(
+    handler: F,
+) -> impl Fn(Ctx) -> std::pin::Pin<Box<dyn Future<Output = AppResult> + Send>>
+       + Clone
+       + Send
+       + Sync
+       + 'static
+where
+    F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = AppResult> + Send + 'static,
+{
+    move |ctx: Ctx| {
+        let limit = ctx.action_limit;
+        Box::pin(timeouts::run_action(handler(ctx), limit))
+    }
 }
 
 impl App {
@@ -990,7 +1018,7 @@ impl App {
         F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = AppResult> + Send + 'static,
     {
-        self.router = self.router.route(path, get(handler));
+        self.router = self.router.route(path, get(limited(handler)));
         self.record("GET", path)
     }
 
@@ -999,7 +1027,7 @@ impl App {
         F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = AppResult> + Send + 'static,
     {
-        self.router = self.router.route(path, post(handler));
+        self.router = self.router.route(path, post(limited(handler)));
         self.record("POST", path)
     }
 
@@ -1008,7 +1036,7 @@ impl App {
         F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = AppResult> + Send + 'static,
     {
-        self.router = self.router.route(path, put(handler));
+        self.router = self.router.route(path, put(limited(handler)));
         self.record("PUT", path)
     }
 
@@ -1017,7 +1045,7 @@ impl App {
         F: Fn(Ctx) -> Fut + Clone + Send + Sync + 'static,
         Fut: Future<Output = AppResult> + Send + 'static,
     {
-        self.router = self.router.route(path, delete(handler));
+        self.router = self.router.route(path, delete(limited(handler)));
         self.record("DELETE", path)
     }
 
@@ -1151,6 +1179,14 @@ impl App {
 
     /// 전역 필터·본문 제한·세션 레이어(지정한 저장소)까지 적용한 최종 라우터.
     pub(crate) fn into_router_with_store<S: SessionStore + Clone>(self, store: S) -> Router {
+        self.into_router_with(store, Timeouts::from_config(AppConfig::get()))
+    }
+
+    pub(crate) fn into_router_with<S: SessionStore + Clone>(
+        self,
+        store: S,
+        timeouts: Timeouts,
+    ) -> Router {
         let config = AppConfig::get();
         let log_patterns: Arc<Vec<String>> = Arc::new(
             self.route_list()
@@ -1178,6 +1214,7 @@ impl App {
         // 세션 레이어가 가장 바깥이어야 필터/핸들러에서 세션을 읽을 수 있다
         let app = apply_filters(self.router, &self.global_filters)
             .layer(DefaultBodyLimit::max(config.max_body_mb * 1024 * 1024))
+            .layer(middleware::from_fn_with_state(timeouts, timeouts::guard))
             .layer(session_layer)
             .layer(middleware::from_fn(pool_exhausted::guard))
             // 패닉은 연결을 끊는 대신 500으로 바꾼다. 세션 바깥이라 중단된 요청의 세션 변경은 저장되지 않고,
@@ -1317,6 +1354,7 @@ impl App {
             realtime,
             background,
             grace,
+            secs_or_off(config.header_timeout_secs),
             shutdown_signal(),
         )
         .await

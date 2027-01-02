@@ -11,10 +11,12 @@
 ### 추가
 
 - DB 풀 설정: `DB_MIN_CONNECTIONS`·`DB_ACQUIRE_TIMEOUT_SECS`·`DB_IDLE_TIMEOUT_SECS`·`DB_MAX_LIFETIME_SECS`. 기본값은 지금까지의 동작과 같다.
+- HTTP 시간 제한: `HEADER_TIMEOUT_SECS`(75), `BODY_TIMEOUT_SECS`(30), `REQUEST_TIMEOUT_SECS`(0 = 제한 없음) 환경 변수와 같은 이름의 `AppConfig` 필드. 액션 실행 제한을 넘으면 503 으로 응답하며, 업로드 수신·SSE·다운로드·WebSocket 은 대상이 아니다.
 
 ### 변경
 
 - DB 연결 풀이 고갈되면 500 대신 503 으로 응답하고 오류 로그를 남긴다. DB 세션을 읽지 못한 요청도 로그인 화면으로 보내지 않고 503 으로 끝낸다.
+- 요청 헤더를 75초 안에 다 보내지 않는 연결과 그동안 쉬는 keep-alive 연결을 닫고, 본문 전송이 30초 멈추거나 평균 500바이트/초보다 느리면 408 로 끊는다(slowloris 방어). 앞단 프록시의 유휴 연결 유지 시간이 75초보다 길면 줄여야 한다. 0 으로 두면 예전 동작이다.
 
 ## [0.6.0] - 2027-01-02
 

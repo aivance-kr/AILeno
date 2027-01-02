@@ -45,6 +45,7 @@ mod session_file;
 mod session_redis;
 mod session_store;
 pub mod theme;
+mod timeouts;
 pub mod upload;
 pub mod validation;
 pub mod view_globals;

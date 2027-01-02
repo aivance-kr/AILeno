@@ -181,6 +181,12 @@ pub struct AppConfig {
     pub cors_credentials: bool,
     pub cors_max_age_secs: u64,
     pub max_body_mb: usize,
+    /// 요청 헤더를 기다리는 최대 시간(초) (`HEADER_TIMEOUT_SECS`, 0이면 제한 없음). 요청 사이에 쉬는 연결도 같이 닫는다
+    pub header_timeout_secs: u64,
+    /// 요청 본문 전송이 멈추거나 지나치게 느릴 때 끊기까지의 시간(초) (`BODY_TIMEOUT_SECS`, 0이면 제한 없음)
+    pub body_timeout_secs: u64,
+    /// 컨트롤러 액션의 최대 실행 시간(초) (`REQUEST_TIMEOUT_SECS`, 기본 0 = 제한 없음)
+    pub request_timeout_secs: u64,
     /// 종료 신호 뒤 처리 중인 요청을 기다리는 최대 시간(초) (`SHUTDOWN_TIMEOUT_SECS`)
     pub shutdown_timeout_secs: u64,
     pub jwt_secret: String,
@@ -338,6 +344,9 @@ impl AppConfig {
             cors_credentials,
             cors_max_age_secs,
             max_body_mb: env_num("MAX_BODY_MB", 20),
+            header_timeout_secs: env_num("HEADER_TIMEOUT_SECS", 75),
+            body_timeout_secs: env_num("BODY_TIMEOUT_SECS", 30),
+            request_timeout_secs: env_num("REQUEST_TIMEOUT_SECS", 0),
             shutdown_timeout_secs: env_num("SHUTDOWN_TIMEOUT_SECS", 10),
             jwt_secret,
             jwt_revocation_fail_open: env_bool("JWT_REVOCATION_FAIL_OPEN", is_dev),

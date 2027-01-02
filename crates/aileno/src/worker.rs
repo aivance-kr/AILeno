@@ -927,6 +927,7 @@ mod tests {
             crate::realtime::RealtimeHub::new(8),
             background,
             grace,
+            None,
             crate::server::shutdown_signal(),
         ));
         wait_until(ready).await;
