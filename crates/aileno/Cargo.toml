@@ -15,6 +15,10 @@ include = ["src/**", "stubs/**", "Cargo.toml", "README.md", "CHANGELOG.md"]
 
 [dependencies]
 axum = { version = "0.7", features = ["multipart", "ws"] }
+# axum::serve 는 헤더 수신 시간을 제한할 수 없어 연결 처리를 직접 한다(server.rs). 모두 axum 이 이미 쓰는 크레이트다
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower-service = "0.3"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = "0.3"

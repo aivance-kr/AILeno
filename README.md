@@ -142,6 +142,9 @@ PostgreSQL 은 `DATABASE_URL` 을 `postgres://…` 로 바꾸고 `cargo run --no
 | `AUTO_MIGRATE` | prod만 true | 부팅 시 마이그레이션 자동 적용 |
 | `SESSION_LIFETIME_HOURS` | 2 | 세션 비활동 만료 |
 | `MAX_BODY_MB` | 20 | 요청 본문(업로드 포함) 제한 |
+| `HEADER_TIMEOUT_SECS` | 75 | 요청 헤더를 다 받을 때까지 기다리는 최대 시간(초). 다음 요청 없이 쉬는 연결도 이 시간이 지나면 닫는다. 0이면 제한 없음. 프록시가 앞에 있으면 [배포 문서](docs/book/src/deploy/deployment.md#느린-연결과-처리-시간-제한) 참고 |
+| `BODY_TIMEOUT_SECS` | 30 | 요청 본문이 이 시간(초) 동안 오지 않거나 평균 500바이트/초보다 느리면 408로 끊는다. 꾸준히 오는 업로드는 오래 걸려도 된다. 0이면 제한 없음 |
+| `REQUEST_TIMEOUT_SECS` | 0 | 컨트롤러 액션의 최대 실행 시간(초). 넘으면 중단하고 503. 업로드 수신, SSE·다운로드 전송, WebSocket 은 제외. 기본 0은 제한 없음 |
 | `SHUTDOWN_TIMEOUT_SECS` | 10 | 종료 신호(SIGTERM·Ctrl+C) 뒤 처리 중인 요청과 실행 중인 큐 작업·크론을 기다리는 최대 시간(초). 컨테이너·systemd 의 강제 종료 시간은 이보다 3초 이상 길게 둔다 |
 | `JWT_SECRET` | (dev 전용 기본값) | **개발 환경 외 필수, 32바이트 이상** |
 | `JWT_EXPIRE_HOURS` | 24 | JWT 만료 |

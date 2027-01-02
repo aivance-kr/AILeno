@@ -32,6 +32,25 @@ FORCE_HTTPS_HOSTS=example.com
 
 `TRUST_PROXY`는 프록시 뒤에서만 켜세요. 직접 노출된 서버에서 켜면 IP 위조로 rate limit을 우회할 수 있습니다.
 
+### 느린 연결과 처리 시간 제한
+
+요청을 일부러 천천히 보내 연결을 붙잡는 공격(slowloris)은 서버가 기본으로 끊습니다.
+
+| 구간 | 설정 | 넘으면 |
+|---|---|---|
+| 요청 헤더 수신, 요청 사이에 쉬는 시간 | `HEADER_TIMEOUT_SECS` (75) | 연결을 닫음 |
+| 요청 본문 수신 | `BODY_TIMEOUT_SECS` (30) | 408 |
+| 컨트롤러 액션 실행 | `REQUEST_TIMEOUT_SECS` (0 = 제한 없음) | 503 |
+
+- **프록시 뒤:** 프록시가 앱과의 유휴 연결을 유지하는 시간은 `HEADER_TIMEOUT_SECS` 보다 **짧아야** 합니다. 더 길면 앱이 닫은 연결로 프록시가 요청을 보내 가끔 502가 납니다. nginx `upstream` 의 `keepalive_timeout` 기본값(60초)은 그대로 두면 됩니다. Apache 는 `ProxyPass` 에 `ttl` 을 적습니다: `ProxyPass "/" "http://127.0.0.1:3000/" ttl=60`
+- **직접 노출:** 프록시가 없으면 `HEADER_TIMEOUT_SECS` 를 10~20초로 낮추세요.
+- **`REQUEST_TIMEOUT_SECS`:** 액션은 다음 `.await` 에서 중단됩니다. 커밋 전 트랜잭션은 롤백되지만 이미 끝난 쓰기, 파일 저장, 외부 호출은 되돌리지 않습니다. 여러 번 쓰는 액션은 트랜잭션으로 묶은 뒤 켜세요. 필터와 `.await` 없는 CPU 작업에는 걸리지 않습니다.
+
+아래는 앱이 막지 않으므로 프록시에서 설정합니다.
+
+- 응답을 아주 느리게 **받는** 클라이언트: nginx `send_timeout`, Apache `Timeout`. SSE 가 끊기지 않을 값으로 둡니다.
+- IP 하나가 여는 동시 연결 수: nginx `limit_conn`
+
 ## 자동 배포 (GitHub Actions)
 
 `main` 에 push 되면 `.github/workflows/deploy.yml` 이 러너의 `rust:1-bookworm` 컨테이너에서 릴리즈 빌드해 바이너리를 서버의 `~/AILeno/incoming/` 으로 보냅니다. 이어서 `~/AILeno` 를 같은 커밋으로 맞추고 `deploy/deploy.sh`(바이너리 교체 → 재시작 → `/readyz` 확인)를 실행합니다. 서버에서는 컴파일하지 않습니다. 서비스는 배포 계정의 systemd 사용자 서비스라 sudo 설정이 필요 없습니다.
