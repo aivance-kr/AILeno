@@ -5,48 +5,52 @@
 2. cargo audit 를 돌린다. 취약점이 있으면 실패하고, 유지보수 중단 같은 경고는 통과한다.
 
 예외 형식(한 줄에 하나): "RUSTSEC-2026-0001", # 사유 | 만료 2026-03-31
+Python 3.11 이상이 필요하다(tomllib).
 """
 import re
 import subprocess
 import sys
+import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".cargo/audit.toml"
-NOTE = re.compile(r"#\s*(?P<reason>[^|]*[^|\s])\s*\|\s*만료\s+(?P<until>\d{4}-\d{2}-\d{2})\s*$")
+ENTRY = re.compile(
+    r"""^\s*["'](?P<id>[^"']+)["']\s*,?\s*#\s*(?P<reason>[^|]*[^|\s])\s*\|\s*만료\s+(?P<until>\d{4}-\d{2}-\d{2})\s*$"""
+)
 
 
 def check_exceptions(text, today):
-    """ignore 배열의 예외를 검사해 오류 목록을 돌려준다. 만료일 당일까지는 유효하다."""
+    """audit.toml 을 검사해 오류 목록을 돌려준다. 만료일 당일까지는 유효하다.
+
+    예외 목록은 cargo audit 와 똑같이 TOML 로 읽는다. 줄 모양만 보면 다른 표기로 검사를 피할 수 있다.
+    """
+    try:
+        config = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return [f"{CONFIG.name}: TOML 오류: {e}"]
+    advisories = config.get("advisories", {})
+    if set(config) - {"advisories"} or not isinstance(advisories, dict) or set(advisories) - {"ignore"}:
+        return [f"{CONFIG.name}: [advisories] 의 ignore 만 쓸 수 있다 (severity_threshold 등은 검사를 약하게 한다)"]
+    ids = advisories.get("ignore", [])
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        return [f"{CONFIG.name}: ignore 는 문자열 배열이어야 한다"]
+
     errors = []
-    inside = False
-    for no, line in enumerate(text.splitlines(), 1):
-        code = line.split("#", 1)[0]
-        if re.match(r"\s*ignore\s*=", code):
-            inside = True
-            code = code.split("=", 1)[1]
-        if not inside:
+    notes = [m for m in map(ENTRY.match, text.splitlines()) if m]
+    for id_ in sorted(set(ids)):
+        found = [m for m in notes if m["id"] == id_]
+        if ids.count(id_) != 1 or len(found) != 1:
+            errors.append(f"{id_}: 한 줄에 하나씩, 한 번만 `\"{id_}\", # 사유 | 만료 YYYY-MM-DD` 로 적는다")
             continue
-        ids = re.findall(r"""["']([^"']+)["']""", code)
-        if "]" in code:
-            inside = False
-        if not ids:
+        try:
+            until = datetime.strptime(found[0]["until"], "%Y-%m-%d").date()
+        except ValueError:
+            errors.append(f"{id_}: 없는 날짜 {found[0]['until']}")
             continue
-        where = f"{CONFIG.name}:{no} {', '.join(ids)}"
-        note = NOTE.search(line)
-        if len(ids) > 1:
-            errors.append(f"{where}: 예외는 한 줄에 하나만 적는다")
-        elif not note:
-            errors.append(f"{where}: `# 사유 | 만료 YYYY-MM-DD` 가 없다")
-        else:
-            try:
-                until = datetime.strptime(note["until"], "%Y-%m-%d").date()
-            except ValueError:
-                errors.append(f"{where}: 없는 날짜 {note['until']}")
-                continue
-            if until < today:
-                errors.append(f"{where}: {until} 에 만료됐다. 의존성을 올리거나 사유를 다시 검토해 연장한다")
+        if until < today:
+            errors.append(f"{id_}: {until} 에 만료됐다. 의존성을 올리거나 사유를 다시 검토해 연장한다")
     return errors
 
 
